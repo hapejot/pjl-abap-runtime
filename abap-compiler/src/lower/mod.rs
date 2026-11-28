@@ -26,7 +26,7 @@ use crate::ast::{
     err, literal_content, parse_call_args, parse_cond, parse_expr, CompileError, Cond, Expr,
     NamedArg,
 };
-use crate::ddic::{Ddic, DdicType};
+use crate::ddic::{Ddic, DdicType, TableType};
 use crate::symbols::SymbolCatalog;
 
 /// Parst und übersetzt ein ABAP-Programm in die IR.
@@ -123,6 +123,12 @@ struct Lowerer {
     field_types: HashMap<String, FieldType>,
     /// Dynpro-Typen der Komponenten je Struktur (siehe `Ir::struct_field_types`)
     struct_field_types: HashMap<usize, Vec<FieldType>>,
+    /// DDIC-Datenelemente (Kleinschreibung) mit Dynpro-Typ, FR-007. Ein Element mit Konvertierungsroutine
+    /// fehlt, weil das Dynpro die Routine nicht anwendet (FR-005).
+    ddic_dynpro_types: HashMap<String, FieldType>,
+    /// Nicht abbildbare DDIC-Typen (Kleinschreibung) mit der fertigen Fehlermeldung. Der Fehler kommt erst,
+    /// wenn ein Programm den Typ benutzt (FR-007).
+    ddic_unsupported: HashMap<String, String>,
     /// MODULE-Blöcke des Programms
     modules: Vec<ModuleDef>,
     /// Verweise auf Dynpros und GUI-Status aus den Anweisungen
@@ -164,6 +170,8 @@ fn parse_l2_program(prog: &Program, ddic: &Ddic) -> Result<Ir, Vec<CompileError>
         external_type_indices: HashMap::new(),
         data_types: HashMap::new(),
         ddic_conversions: HashMap::new(),
+        ddic_dynpro_types: HashMap::new(),
+        ddic_unsupported: HashMap::new(),
         variable_conversions: HashMap::new(),
         scope: None,
         external_parents: HashMap::new(),
@@ -393,7 +401,9 @@ impl Lowerer {
                             }
                             Node::S(f) if f.keyword() == kw => {
                                 fields.push(self.field(f)?);
-                                dynpro_types.push(screen::component_field_type(f));
+                                let dynpro_type = screen::component_type_tokens(f)
+                                    .map_or(FieldType::Other, |toks| self.dynpro_field_type(toks));
+                                dynpro_types.push(dynpro_type);
                             }
                             Node::S(f) => return err(f.line, "Structure incomplete"),
                             Node::B(h, _) => {
@@ -457,11 +467,13 @@ impl Lowerer {
         Ty::External(self.external_type_index(name))
     }
 
-    /// Trägt DDIC-Datenelemente und -Strukturen als bekannte Typen ein.
+    /// Trägt DDIC-Datenelemente, -Strukturen und -Tabellentypen als bekannte Typen ein (FR-007).
+    /// Nicht abbildbare Typen kommen in `ddic_unsupported` und werden beim Gebrauch gemeldet.
     fn preload_ddic(&mut self, ddic: &Ddic) {
-        fn ty(t: &DdicType) -> Ty {
-            match t {
-                DdicType::Char(n) => Ty::Char(*n),
+        fn ty(t: &DdicType) -> Option<Ty> {
+            Some(match t {
+                DdicType::Char(n) | DdicType::Numc(n) => Ty::Char(*n),
+                DdicType::Time => Ty::Char(6),
                 DdicType::Date => Ty::Date,
                 DdicType::Int => Ty::Int,
                 DdicType::Packed { bytes, scale } => Ty::Packed {
@@ -469,20 +481,126 @@ impl Lowerer {
                     scale: *scale,
                 },
                 DdicType::Str => Ty::Str,
+                DdicType::Unsupported(_) => return None,
+            })
+        }
+        // Dynpro-Typ wie bei einer Deklaration mit dem ABAP-Basistyp (`c`, `n`, `d`, `t`, `i`, `p`, `string`)
+        fn dynpro(t: &DdicType) -> Option<FieldType> {
+            Some(match t {
+                DdicType::Char(n) => FieldType::Char(*n),
+                DdicType::Numc(n) => FieldType::Numc(*n),
+                DdicType::Date => FieldType::Date,
+                DdicType::Time => FieldType::Time,
+                DdicType::Int => FieldType::Int,
+                DdicType::Packed { bytes, scale } => FieldType::Packed {
+                    bytes: *bytes,
+                    decimals: *scale,
+                },
+                DdicType::Str => FieldType::String,
+                DdicType::Unsupported(_) => return None,
+            })
+        }
+        fn reason(t: &DdicType) -> &str {
+            match t {
+                DdicType::Unsupported(r) => r,
+                _ => "",
             }
         }
         for (name, t) in &ddic.elements {
-            self.names.insert(name.clone(), ty(t));
+            match ty(t) {
+                Some(ty) => {
+                    self.names.insert(name.clone(), ty);
+                    if let Some(field) = dynpro(t) {
+                        self.ddic_dynpro_types.insert(name.clone(), field);
+                    }
+                }
+                None => {
+                    let msg = format!("Type '{}' {}", name.to_uppercase(), reason(t));
+                    self.ddic_unsupported.insert(name.clone(), msg);
+                }
+            }
         }
         for (name, routine) in &ddic.conversions {
             self.ddic_conversions.insert(name.clone(), routine.clone());
         }
         for (name, fields) in &ddic.structs {
-            let fields: Vec<(String, Ty)> =
-                fields.iter().map(|(f, t)| (f.clone(), ty(t))).collect();
-            if let Ok(index) = self.define_struct(name, fields, 0) {
+            let mut out: Vec<(String, Ty)> = Vec::new();
+            let mut bad: Option<String> = None;
+            for (f, t) in fields {
+                match ty(t) {
+                    Some(ty) => out.push((f.clone(), ty)),
+                    None => {
+                        bad.get_or_insert_with(|| {
+                            format!(
+                                "Type '{}' is not supported: component '{}' {}",
+                                name.to_uppercase(),
+                                f.to_uppercase(),
+                                reason(t)
+                            )
+                        });
+                    }
+                }
+            }
+            if let Some(msg) = bad {
+                self.ddic_unsupported.insert(name.clone(), msg);
+                continue;
+            }
+            if let Ok(index) = self.define_struct(name, out, 0) {
                 self.names.insert(name.clone(), Ty::Struct(index));
             }
+        }
+        for (name, table) in &ddic.table_types {
+            match table {
+                TableType::Standard { row } => {
+                    let elem = match self.names.get(row).copied() {
+                        Some(Ty::Struct(i)) => Some(Elem::Struct(i)),
+                        Some(Ty::Char(n)) => Some(Elem::Char(n)),
+                        Some(Ty::Int) => Some(Elem::Int),
+                        Some(Ty::Date) => Some(Elem::Date),
+                        Some(Ty::Str) => Some(Elem::Str),
+                        _ => None,
+                    };
+                    match elem {
+                        Some(elem) => {
+                            self.names.insert(name.clone(), Ty::Table(elem));
+                        }
+                        None => {
+                            let msg = format!(
+                                "Type '{}' has row type '{}', which is not supported as a table row",
+                                name.to_uppercase(),
+                                row.to_uppercase()
+                            );
+                            self.ddic_unsupported.insert(name.clone(), msg);
+                        }
+                    }
+                }
+                TableType::Unsupported(r) => {
+                    let msg = format!("Type '{}' {r}", name.to_uppercase());
+                    self.ddic_unsupported.insert(name.clone(), msg);
+                }
+            }
+        }
+    }
+
+    /// Dynpro-Typ aus den Tokens nach `TYPE` (FR-007). Ein ABAP-Basistyp wie bisher. Ein einzelner Name, der ein
+    /// DDIC-Datenelement ist, bekommt den Dynpro-Typ seines Basistyps. Hat das Element eine Konvertierungsroutine,
+    /// ist der Typ `Other`: das Dynpro wendet Routinen nicht an (FR-005, Eingabe und Dynpro offen).
+    fn dynpro_field_type(&self, toks: &[Token]) -> FieldType {
+        match screen::field_type_of(toks) {
+            FieldType::Other => match toks {
+                [token] => {
+                    let name = word(token);
+                    if self.ddic_conversions.contains_key(&name) {
+                        return FieldType::Other;
+                    }
+                    self.ddic_dynpro_types
+                        .get(&name)
+                        .copied()
+                        .unwrap_or(FieldType::Other)
+                }
+                _ => FieldType::Other,
+            },
+            ty => ty,
         }
     }
 
@@ -1461,6 +1579,7 @@ INCLUDE zinc.
             structs: Vec::new(),
             elements: vec![("zkonv_nr".into(), crate::ddic::DdicType::Char(18))],
             conversions: vec![("zkonv_nr".into(), routine.into())],
+            table_types: Vec::new(),
             skipped: Vec::new(),
         }
     }

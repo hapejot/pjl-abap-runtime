@@ -49,6 +49,34 @@ Eine eigenständige Numerik für `n` gibt es nicht.
 - Die SAP-Doku belegt im Wesentlichen den Initialwert `00000000` (Keyword-Dokumentation, als Snippet). Alle übrigen
   Aussagen oben sind Festlegungen oder Annahmen, siehe `doc/feature-requests/FR-011-datum-initialwert.md`.
 
+**DDIC-Basistypen (FR-007, Stufe 1) und Tabellentypen (Stufe 2):**
+
+| DDIC | Im Compiler | Bemerkung |
+|---|---|---|
+| `CHAR`, `CLNT`, `LANG`, `CUKY`, `UNIT` | `c` (`Ty::Char`, Länge LENG) | |
+| `NUMC`, `ACCP` | `n` (`Ty::Char`, Dynpro-Typ `n`) | `ACCP` mit LENG 6. Initialwert numerischer Zeichenfelder offen (siehe FR-007) |
+| `TIMS` | `t` (`Ty::Char(6)`) | Dynpro-Typ `t` |
+| `DATS` | `d` (`Ty::Date`) | FR-011 |
+| `INT4` | `i` | |
+| `STRG` | `string` | |
+| `DEC` | `p` (Bytezahl aus INTLEN oder LENG / 2 + 1, Nachkommastellen aus DECIMALS) | |
+| `INT1`, `INT2`, `INT8`, `CURR`, `QUAN`, `FLTP`, `RAW`, `RAWSTRING`, `XSTRING` | nicht abgebildet, Übersetzungsfehler | siehe unten |
+
+- Die Struktur bleibt beim Export erhalten, auch wenn ein Feld einen nicht abgebildeten Typ hat. Der Fehler kommt erst
+  beim Gebrauch des Typs, mit Typ- und Feldname: `Type 'ZS2' is not supported: component 'MENGE' has DDIC type INT2,
+  which is not supported yet`. Belegt: `m25_error_int2_component`, `m25_error_fltp_element`.
+- Abgewiesen wird, weil der Codegen keine passende Breite und kein passendes Verhalten hat. `INT1` und `INT2` haben
+  eigene Bereiche (0 bis 255, -32768 bis 32767), `INT8` hat 8 Byte, `FLTP` ist Gleitkomma. Ein Abbild als `i` würde den
+  Bereich still ändern. `RAW`, `RAWSTRING` und `XSTRING` brauchen eine Byte-Darstellung. `CURR` und `QUAN` brauchen ein
+  Referenzfeld (Währungs- und Mengenformat), das ist ein eigener Punkt.
+- Tabellentypen (TTYP): nur Zeilenart Struktur mit Standardzugriff. `DATA x TYPE zt_tab.`, Parameter `TYPE zt_tab` und
+  Attribut `TYPE zt_tab` sind Tabellen mit dieser Zeile. Belegt: `m25_ttyp_param_attr`. Sortierte und gehashte Tabellen
+  werden beim Gebrauch abgewiesen (`m25_error_ttyp_sorted`).
+- INCLUDE in einer Struktur (`.INCLUDE`) wird an seiner Stelle flach eingefügt, auch verschachtelt. Belegt:
+  `m25_include_struct`. Gruppen- und Suffixnamen werden nicht ausgewertet (offen, siehe FR-007).
+- Ein Dynpro-Feld mit DDIC-Datenelement ist erlaubt, wenn der Basistyp im Dynpro darstellbar ist (`c`, `n`, `d`, `t`,
+  `i`, `p`). Hat das Datenelement eine Konvertierungsroutine, bleibt es abgewiesen (FR-005).
+
 Unbekannte Typnamen sind ein Übersetzungsfehler mit Zeile (FR-010): `DATA x TYPE zfoo.` meldet `Unknown type 'zfoo'`,
 `DATA x TYPE zcl_nix=>ty_foo.` meldet `Type 'zcl_nix=>ty_foo' is not defined`. Bekannt sind Quelle, Includes und
 DDIC aus `--ddic`. Ausgenommen bleiben Builtins, Systemfelder `sy-...` und SAP-Systemtypen (`cl_`, `if_`, `cx_`,

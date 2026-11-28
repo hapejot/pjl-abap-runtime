@@ -1,0 +1,1 @@
+Type 'ZS2' is not supported: component 'MENGE' has DDIC type INT2, which is not supported yet

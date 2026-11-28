@@ -15,7 +15,7 @@ Nutzer. Der Compiler wird nicht still erweitert.
 | [FR-005](FR-005-konvertierungsroutinen.md) | Konvertierungsroutinen für Ausgabe und Eingabe (Domäne) | offen, Beispiel noch nicht untersucht | umgesetzt (Stufe 1: `ALPHA` bei `WRITE`, Eingabe und Dynpro offen; siehe FR-005) |
 
 | [FR-006](FR-006-append-auf-objektattribut.md) | `APPEND` auf ein Tabellenattribut eines Objekts (stiller Laufzeitabbruch, Exit 78) | keines direkt (Mock-Prüfung) | umgesetzt (Fehlerfälle für Zeilentyp sind Projektfestlegung; siehe FR-006) |
-| [FR-007](FR-007-ddic-typen-vollstaendig.md) | DDIC-Typen aus dem Paket vollständig als TYPE nutzen (Basistypen, INCLUDE, Tabellentypen) | keines direkt | offen |
+| [FR-007](FR-007-ddic-typen-vollstaendig.md) | DDIC-Typen aus dem Paket vollständig als TYPE nutzen (Basistypen, INCLUDE, Tabellentypen) | keines direkt | umgesetzt (Stufen 1 und 2, Dynpro für Datenelemente; Einschränkungen siehe FR-007) |
 | [FR-008](FR-008-typen-und-klassen-aus-dem-paket.md) | Typen, Konstanten und Klassen anderer Objekte des Pakets nutzen | keines direkt | offen |
 | [FR-009](FR-009-mehrere-pakete-als-quelle.md) | Mehrere Pakete als Quelle für Typen und Klassen | keines direkt | offen |
 | [FR-010](FR-010-unbekannte-typnamen-melden.md) | Unbekannte Typnamen als Übersetzungsfehler melden (stiller Fehler) | keines direkt | umgesetzt |
@@ -63,6 +63,14 @@ hier festgehalten, bis sie behoben sind.
   `DATA ls TYPE ts.` `ls = 'abcde'.` ergibt `ls-a` und `ls-b` leer. Stelle: `store`, Zweig `Dest::Mem`
   (`abap-compiler/src/codegen/`). Erwartung nach ABAP-Standard (Vermutung, zu belegen): Ein zeichenartiger Wert wird
   von links auf die Komponenten einer flachen Struktur verteilt, `ls-a` = `abc`, `ls-b` = `de`. Status: offen.
+
+- **B-6 (stiller Typfehler, Programm)**: Die Schlüsselwörter `int1`, `int2`, `int8`, `f` und `p` ohne Länge werden
+  in `elem_of` (`abap-compiler/src/lower/decl.rs`) still auf `i` (`Ty::Int`, 4 Byte) abgebildet. Bereich und Typ sind
+  dann falsch, ohne Meldung. Beim Lesen des Quelltextes gefunden, nicht ausgeführt. Nicht Teil von FR-007 (dort geht
+  es um DDIC-Typen), daher nicht geändert. Status: offen. Fix-Art offen: wie FR-007 (Abweisung) oder Breitenstufen.
+- **B-7 (unklare Ablehnung)**: Eine lokale Variable in einer Methode mit dem Namen einer globalen Variable wird mit
+  `Field 'ls' is already declared` abgelehnt. In ABAP verdeckt die lokale Variable die globale. Beobachtet am
+  2026-11-28 bei `tests/acceptance/m25_ttyp_param_attr` (Erstfassung). Status: offen.
 
 ## Vorlage
 

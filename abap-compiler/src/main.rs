@@ -54,7 +54,7 @@ struct Cli {
     /// connections and capabilities. Without this option no check takes place.
     #[clap(long = "db-config")]
     db_config: Option<PathBuf>,
-    /// DDIC directory with abapGit XML files (*.doma.xml, *.dtel.xml, *.tabl.xml) for a single ABAP file.
+    /// DDIC directory with abapGit XML files (*.doma.xml, *.dtel.xml, *.tabl.xml, *.ttyp.xml) for a single ABAP file.
     /// Not used with a ZIP export, which carries its own DDIC.
     #[clap(long = "ddic")]
     ddic: Option<PathBuf>,

@@ -303,6 +303,7 @@ pub fn load_ddic_dir(dir: &Path) -> Result<Ddic, String> {
             name.ends_with(".tabl.xml")
                 || name.ends_with(".dtel.xml")
                 || name.ends_with(".doma.xml")
+                || name.ends_with(".ttyp.xml")
         })
         .collect();
     paths.sort();
@@ -325,7 +326,10 @@ pub fn load_ddic(zip_path: &Path) -> Result<Ddic, String> {
             .by_index(i)
             .map_err(|e| format!("ZIP entry {i}: {e}"))?;
         let name = entry.name().to_string();
-        if name.ends_with(".tabl.xml") || name.ends_with(".dtel.xml") || name.ends_with(".doma.xml")
+        if name.ends_with(".tabl.xml")
+            || name.ends_with(".dtel.xml")
+            || name.ends_with(".doma.xml")
+            || name.ends_with(".ttyp.xml")
         {
             let mut text = String::new();
             entry

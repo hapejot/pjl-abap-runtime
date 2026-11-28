@@ -392,18 +392,16 @@ fn dynpro_number_or_zero(t: &Token, line: usize) -> Result<u32, CompileError> {
     }
 }
 
-/// Dynpro-Typ einer Strukturkomponente aus `name TYPE typ` bzw. `name(len) TYPE typ` (Spec 4.7).
-/// `LIKE` und andere Formen sind `Other`: der Typ ist dem Dynpro dann nicht bekannt.
-pub(super) fn component_field_type(f: &Statement) -> FieldType {
+/// Tokens des Typs nach `TYPE` einer Strukturkomponente, ohne Zusatz nach `#`. `None` ohne `TYPE`.
+/// Der Dynpro-Typ wird daraus in `Lowerer::dynpro_field_type` bestimmt (mit DDIC-Datenelementen).
+pub(super) fn component_type_tokens(f: &Statement) -> Option<&[Token]> {
     let toks = &f.tokens;
-    let Some(p) = toks.iter().position(|t| t.is_word("TYPE")) else {
-        return FieldType::Other;
-    };
+    let p = toks.iter().position(|t| t.is_word("TYPE"))?;
     let end = toks[p + 1..]
         .iter()
         .position(|t| t.is_punct("#"))
         .map_or(toks.len(), |e| p + 1 + e);
-    field_type_of(&toks[p + 1..end])
+    Some(&toks[p + 1..end])
 }
 
 /// Dynpro-Typ aus den Tokens nach `TYPE` (Spec 4.7). Alles, was das Dynpro nicht abbildet, ist `Other`.

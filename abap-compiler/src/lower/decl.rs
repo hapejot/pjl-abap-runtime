@@ -897,7 +897,10 @@ impl Lowerer {
                 None if is_builtin_type_name(&source) || is_unsupported_abap_type(&source) => {
                     Ok(self.external_type(&format!("line-of=>{qualified}")))
                 }
-                None => err(line, format!("Unknown type '{}'", toks[2].text)),
+                None => match self.ddic_unsupported.get(&source).cloned() {
+                    Some(msg) => err(line, msg),
+                    None => err(line, format!("Unknown type '{}'", toks[2].text)),
+                },
             };
         }
         if toks.len() == 3 && (toks[1].is_punct("=>") || toks[1].is_punct("~")) {
@@ -981,6 +984,9 @@ impl Lowerer {
                 && !self.names.contains_key(&name)
                 && !self.names.contains_key(&qualified)
             {
+                if let Some(msg) = self.ddic_unsupported.get(&name) {
+                    return err(line, msg.clone());
+                }
                 if is_unsupported_abap_type(&name) {
                     return Ok(self.external_type(&qualified));
                 }
@@ -1238,6 +1244,9 @@ impl Lowerer {
                     err(line, "DEC fields as table elements not supported yet")
                 }
                 None => {
+                    if let Some(msg) = self.ddic_unsupported.get(&word(t)) {
+                        return err(line, msg.clone());
+                    }
                     let name = self.qualified_type(&word(t));
                     match self.names.get(&name).copied() {
                         Some(Ty::Int) => Ok(Elem::Int),

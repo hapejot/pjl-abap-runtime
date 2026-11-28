@@ -152,7 +152,7 @@ impl Lowerer {
                 }
                 // Der Dynpro-Typ (c, n, d, t, i, p) geht im IR verloren, daher wird er hier festgehalten
                 let field_type = if toks[2].is_word("TYPE") {
-                    super::screen::field_type_of(&toks[3..])
+                    self.dynpro_field_type(&toks[3..])
                 } else {
                     crate::dynpro::FieldType::Other
                 };

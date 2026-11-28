@@ -1,8 +1,12 @@
-//! DDIC-Definitionen aus einem abapGit-Export: Strukturen (TABL) und Datenelemente (DTEL, DOMA).
+//! DDIC-Definitionen aus einem abapGit-Export: Strukturen (TABL), Datenelemente (DTEL), Domänen (DOMA)
+//! und Tabellentypen (TTYP).
 //!
-//! Nur Typen, die der Compiler abbilden kann, werden übernommen: `CHAR`, `NUMC`, `DATS`, `TIMS`,
-//! `INT4`, `STRG`. Eine Struktur mit einem anderen Feldtyp (z.B. `DEC`) oder einem unbekannten
-//! Datenelement wird nicht übernommen; der Grund steht in `Ddic::skipped`.
+//! Abgebildet werden `CHAR`, `NUMC`, `ACCP`, `CLNT`, `LANG`, `CUKY`, `UNIT`, `DATS`, `TIMS`, `INT4`, `STRG`
+//! und `DEC` (FR-007 Stufe 1). Jeder andere Typ (`INT1`, `INT2`, `INT8`, `CURR`, `QUAN`, `FLTP`, `RAW`,
+//! `RAWSTRING`, ...) wird als `DdicType::Unsupported` mit Grund gespeichert. Die Struktur bleibt erhalten;
+//! der Übersetzer meldet den Fehler erst, wenn der Typ benutzt wird (mit Typ- und Feldname).
+//! `.INCLUDE` wird flach an der Stelle des Includes aufgelöst (FR-007 Stufe 2). Tabellentypen mit
+//! Zeilenart Struktur und Standardzugriff werden übernommen; andere Tabellentypen sind nicht unterstützt.
 
 use std::collections::BTreeMap;
 
@@ -11,16 +15,32 @@ use crate::inspect::model::{xml_blocks, xml_value};
 /// Typ eines DDIC-Felds, soweit der Compiler ihn abbildet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DdicType {
-    /// Zeichenfeld fester Länge (CHAR, NUMC, TIMS, ...)
+    /// Zeichenfeld fester Länge (CHAR, CLNT, LANG, CUKY, UNIT)
     Char(usize),
+    /// Ziffernfeld (NUMC, ACCP): Zeichenfeld fester Länge mit Ziffern, Dynpro-Typ `n`
+    Numc(usize),
     /// Datum (DATS): 8 Zeichen, Initialwert `00000000` (FR-011)
     Date,
+    /// Uhrzeit (TIMS): 6 Zeichen
+    Time,
     /// 4-Byte-Ganzzahl (INT4)
     Int,
     /// Variable Zeichenkette (STRG)
     Str,
     /// Gepackte Dezimalzahl (DEC): Bytezahl und Nachkommastellen
     Packed { bytes: usize, scale: usize },
+    /// Typ, den abapc nicht abbildet. Der Text ist der Grund ohne Namen, z. B.
+    /// `has DDIC type FLTP, which is not supported yet`.
+    Unsupported(String),
+}
+
+/// Tabellentyp (TTYP). Nur Standardtabellen mit einer Struktur als Zeilentyp sind abgebildet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TableType {
+    /// Standardtabelle mit diesem Zeilentyp (Name in Kleinbuchstaben)
+    Standard { row: String },
+    /// Nicht abgebildet, Grund als Text (ohne Namen)
+    Unsupported(String),
 }
 
 /// Konvertierungsroutinen, die `abapc` und `abap-rt` kennen (FR-005 Stufe 1). Eine andere Routine in einer
@@ -29,27 +49,32 @@ pub const SUPPORTED_CONVERSION_ROUTINES: &[&str] = &["ALPHA", "DATUM"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ddic {
-    /// Strukturen (Name in Kleinbuchstaben) mit ihren Feldern in Reihenfolge
+    /// Strukturen (Name in Kleinbuchstaben) mit ihren Feldern in Reihenfolge. INCLUDE ist aufgelöst.
+    /// Ein nicht abbildbares Feld steht mit `DdicType::Unsupported` in der Liste.
     pub structs: Vec<(String, Vec<(String, DdicType)>)>,
     /// Elementare Typen (Datenelemente) in Kleinbuchstaben
     pub elements: Vec<(String, DdicType)>,
     /// Konvertierungsroutinen (CONVEXIT der Domäne, FR-005): Datenelement in Kleinbuchstaben, Routine in
     /// Großbuchstaben, z. B. `("zkonv_nr", "ALPHA")`. Nur Elemente mit einer Domäne, die eine Routine hat.
     pub conversions: Vec<(String, String)>,
-    /// Übersprungene Objekte mit Grund
+    /// Tabellentypen (Name in Kleinbuchstaben)
+    pub table_types: Vec<(String, TableType)>,
+    /// Objekte, die gar nicht lesbar waren, mit Grund. Nicht abbildbare Typen stehen dagegen mit
+    /// `Unsupported` in den Listen und werden erst beim Gebrauch gemeldet.
     pub skipped: Vec<String>,
 }
 
 /// Abbildung eines DDIC-Datentyps auf einen Compilertyp. `block` ist der XML-Abschnitt mit LENG,
 /// DECIMALS und (bei Feldern aus DD03P) INTLEN.
-fn base_type(block: &str, datatype: &str) -> Option<DdicType> {
+fn base_type(block: &str, datatype: &str) -> DdicType {
     let leng = leng(block);
     match datatype {
-        "CHAR" | "NUMC" | "CLNT" | "LANG" | "ACCP" | "CUKY" | "UNIT" => Some(DdicType::Char(leng)),
-        "DATS" => Some(DdicType::Date),
-        "TIMS" => Some(DdicType::Char(6)),
-        "STRG" => Some(DdicType::Str),
-        "INT4" => Some(DdicType::Int),
+        "CHAR" | "CLNT" | "LANG" | "CUKY" | "UNIT" => DdicType::Char(leng),
+        "NUMC" | "ACCP" => DdicType::Numc(leng),
+        "DATS" => DdicType::Date,
+        "TIMS" => DdicType::Time,
+        "STRG" => DdicType::Str,
+        "INT4" => DdicType::Int,
         "DEC" => {
             // Länge in Ziffern (LENG); INTLEN ist die Bytezahl, sonst gilt LENG / 2 + 1.
             let bytes = xml_value(block, "INTLEN")
@@ -59,9 +84,12 @@ fn base_type(block: &str, datatype: &str) -> Option<DdicType> {
             let scale = xml_value(block, "DECIMALS")
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(0);
-            Some(DdicType::Packed { bytes, scale })
+            DdicType::Packed { bytes, scale }
         }
-        _ => None,
+        "" => DdicType::Unsupported("has no data type in the export".into()),
+        other => {
+            DdicType::Unsupported(format!("has DDIC type {other}, which is not supported yet"))
+        }
     }
 }
 
@@ -71,16 +99,82 @@ fn leng(block: &str) -> usize {
         .unwrap_or(0)
 }
 
+/// Ein Feld oder ein `.INCLUDE` in der Reihenfolge der TABL-Datei, vor der Auflösung der Includes.
+#[derive(Debug, Clone)]
+enum RawComp {
+    Field(String, DdicType),
+    /// Name der eingebundenen Struktur (Kleinbuchstaben)
+    Include(String),
+}
+
+/// Ein Feldeintrag aus DD03P. Ein Include steht in `PRECFIELD` (Strukturname) und hat `FIELDNAME` `.INCLUDE`.
+fn raw_component(block: &str, elements: &BTreeMap<String, DdicType>) -> RawComp {
+    let field = xml_value(block, "FIELDNAME").unwrap_or_default();
+    if field.starts_with('.') || xml_value(block, "COMPTYPE").as_deref() == Some("S") {
+        let target = xml_value(block, "PRECFIELD").unwrap_or_default();
+        return RawComp::Include(target.to_lowercase());
+    }
+    let datatype = xml_value(block, "DATATYPE").unwrap_or_default();
+    let ty = if datatype.is_empty() {
+        let rollname = xml_value(block, "ROLLNAME").unwrap_or_default();
+        match elements.get(&rollname.to_lowercase()) {
+            Some(t) => t.clone(),
+            None => DdicType::Unsupported(format!(
+                "refers to data element {}, which is not in the export",
+                rollname.to_uppercase()
+            )),
+        }
+    } else {
+        base_type(block, &datatype)
+    };
+    RawComp::Field(field.to_lowercase(), ty)
+}
+
+/// Löst die Komponenten einer Struktur auf. Ein Include wird an seiner Stelle flach eingefügt; Includes von
+/// Includes werden rekursiv aufgelöst. `stack` hält die gerade aufgelösten Strukturen (Zyklenprüfung).
+fn flatten(
+    name: &str,
+    raw: &BTreeMap<String, Vec<RawComp>>,
+    stack: &mut Vec<String>,
+) -> Vec<(String, DdicType)> {
+    stack.push(name.to_string());
+    let mut fields = Vec::new();
+    for comp in raw.get(name).map(Vec::as_slice).unwrap_or_default() {
+        match comp {
+            RawComp::Field(field, ty) => fields.push((field.clone(), ty.clone())),
+            RawComp::Include(inner) => {
+                let upper = inner.to_uppercase();
+                if stack.contains(inner) {
+                    fields.push((
+                        inner.clone(),
+                        DdicType::Unsupported(format!("includes {upper}, which includes itself")),
+                    ));
+                } else if raw.contains_key(inner) {
+                    fields.extend(flatten(inner, raw, stack));
+                } else {
+                    fields.push((
+                        inner.clone(),
+                        DdicType::Unsupported(format!(
+                            "includes {upper}, which is not in the export"
+                        )),
+                    ));
+                }
+            }
+        }
+    }
+    stack.pop();
+    fields
+}
+
 /// Baut das DDIC aus den XML-Dateien eines Exports: `(Pfad, Inhalt)`.
 pub fn from_files(files: &[(String, String)]) -> Ddic {
     let mut domains: BTreeMap<String, DdicType> = BTreeMap::new();
     let mut domain_exits: BTreeMap<String, String> = BTreeMap::new();
     let mut elements: BTreeMap<String, DdicType> = BTreeMap::new();
     let mut conversions: BTreeMap<String, String> = BTreeMap::new();
-    let mut skipped = Vec::new();
 
     // Domänen: Datentyp, Länge und Konvertierungsroutine (CONVEXIT, z. B. ALPHA)
-    for (path, xml) in files.iter().filter(|(p, _)| p.ends_with(".doma.xml")) {
+    for (_, xml) in files.iter().filter(|(p, _)| p.ends_with(".doma.xml")) {
         let Some(block) = xml_blocks(xml, "DD01V").first().copied() else {
             continue;
         };
@@ -91,18 +185,11 @@ pub fn from_files(files: &[(String, String)]) -> Ddic {
         if let Some(exit) = xml_value(block, "CONVEXIT").filter(|e| !e.trim().is_empty()) {
             domain_exits.insert(name.clone(), exit.trim().to_uppercase());
         }
-        match base_type(block, &datatype) {
-            Some(t) => {
-                domains.insert(name, t);
-            }
-            None => skipped.push(format!(
-                "{path}: domain {name} has type {datatype}, which is not supported"
-            )),
-        }
+        domains.insert(name, base_type(block, &datatype));
     }
 
     // Datenelemente: direkter Datentyp oder über die Domäne
-    for (path, xml) in files.iter().filter(|(p, _)| p.ends_with(".dtel.xml")) {
+    for (_, xml) in files.iter().filter(|(p, _)| p.ends_with(".dtel.xml")) {
         let Some(block) = xml_blocks(xml, "DD04V").first().copied() else {
             continue;
         };
@@ -110,73 +197,83 @@ pub fn from_files(files: &[(String, String)]) -> Ddic {
             .unwrap_or_default()
             .to_lowercase();
         let datatype = xml_value(block, "DATATYPE").unwrap_or_default();
-        let dom = xml_value(block, "DOMNAME")
-            .unwrap_or_default()
-            .to_lowercase();
+        let dom_raw = xml_value(block, "DOMNAME").unwrap_or_default();
+        let dom = dom_raw.to_lowercase();
         if let Some(exit) = domain_exits.get(&dom) {
             conversions.insert(name.clone(), exit.clone());
         }
         let ty = if datatype.is_empty() {
-            domains.get(&dom).cloned()
+            match domains.get(&dom) {
+                Some(t) => t.clone(),
+                None => DdicType::Unsupported(format!(
+                    "refers to domain {}, which is not in the export",
+                    dom_raw.to_uppercase()
+                )),
+            }
         } else {
             base_type(block, &datatype)
         };
-        match ty {
-            Some(t) => {
-                elements.insert(name, t);
-            }
-            None if datatype.is_empty() => {
-                let dom = xml_value(block, "DOMNAME").unwrap_or_default();
-                skipped.push(format!("{path}: data element {name} refers to domain {dom}, which is not in the export"));
-            }
-            None => skipped.push(format!(
-                "{path}: data element {name} has type {datatype}, which is not supported"
-            )),
-        }
+        elements.insert(name, ty);
     }
 
-    // Strukturen: nur wenn alle Felder abbildbar sind
-    let mut structs = Vec::new();
-    for (path, xml) in files.iter().filter(|(p, _)| p.ends_with(".tabl.xml")) {
+    // Strukturen: Rohkomponenten einsammeln, Includes danach auflösen (Reihenfolge der Datei bleibt erhalten)
+    let mut raw_structs: BTreeMap<String, Vec<RawComp>> = BTreeMap::new();
+    for (_, xml) in files.iter().filter(|(p, _)| p.ends_with(".tabl.xml")) {
         let Some(head) = xml_blocks(xml, "DD02V").first().copied() else {
             continue;
         };
         let name = xml_value(head, "TABNAME")
             .unwrap_or_default()
             .to_lowercase();
-        let mut fields = Vec::new();
-        let mut reason: Option<String> = None;
-        for block in xml_blocks(xml, "DD03P") {
-            let field = xml_value(block, "FIELDNAME").unwrap_or_default();
-            if field.starts_with('.') || xml_value(block, "COMPTYPE").as_deref() == Some("S") {
-                reason = Some("contains an INCLUDE structure".into());
-                break;
-            }
-            let ty = match xml_value(block, "DATATYPE") {
-                Some(dt) => base_type(block, &dt),
-                None => xml_value(block, "ROLLNAME")
-                    .and_then(|r| elements.get(&r.to_lowercase()).cloned()),
-            };
-            match ty {
-                Some(t) => fields.push((field.to_lowercase(), t)),
-                None => {
-                    reason = Some(format!("field {field} has an unsupported type"));
-                    break;
-                }
-            }
+        let comps = xml_blocks(xml, "DD03P")
+            .into_iter()
+            .map(|block| raw_component(block, &elements))
+            .collect();
+        raw_structs.insert(name, comps);
+    }
+    let mut structs = Vec::new();
+    for name in raw_structs.keys() {
+        let fields = flatten(name, &raw_structs, &mut Vec::new());
+        if !fields.is_empty() {
+            structs.push((name.clone(), fields));
         }
-        match reason {
-            None if !fields.is_empty() => structs.push((name, fields)),
-            None => {}
-            Some(r) => skipped.push(format!("{path}: {r}")),
-        }
+    }
+
+    // Tabellentypen: nur Zeilenart Struktur mit Standardzugriff (ACCESSMODE T). Der Zeilentyp wird beim
+    // Übersetzen aufgelöst, weil er eine Struktur oder ein Datenelement des Exports sein muss.
+    let mut table_types = Vec::new();
+    for (_, xml) in files.iter().filter(|(p, _)| p.ends_with(".ttyp.xml")) {
+        let Some(block) = xml_blocks(xml, "DD40V").first().copied() else {
+            continue;
+        };
+        let name = xml_value(block, "TYPENAME")
+            .unwrap_or_default()
+            .to_lowercase();
+        let row = xml_value(block, "ROWTYPE")
+            .unwrap_or_default()
+            .to_lowercase();
+        let rowkind = xml_value(block, "ROWKIND").unwrap_or_default();
+        let access = xml_value(block, "ACCESSMODE").unwrap_or_default();
+        let ty = if rowkind != "S" {
+            TableType::Unsupported(format!(
+                "has row kind {rowkind}, which is not supported yet"
+            ))
+        } else if access != "T" {
+            TableType::Unsupported(format!(
+                "has table access mode {access}, which is not supported yet"
+            ))
+        } else {
+            TableType::Standard { row }
+        };
+        table_types.push((name, ty));
     }
 
     Ddic {
         structs,
         elements: elements.into_iter().collect(),
         conversions: conversions.into_iter().collect(),
-        skipped,
+        table_types,
+        skipped: Vec::new(),
     }
 }
 
@@ -188,6 +285,44 @@ mod tests {
 <DD03P_TABLE><DD03P><FIELDNAME>MANDT</FIELDNAME><ROLLNAME>MANDT</ROLLNAME></DD03P>\
 <DD03P><FIELDNAME>MENGE</FIELDNAME><ROLLNAME>ZMENGE</ROLLNAME></DD03P>\
 <DD03P><FIELDNAME>NAME</FIELDNAME><DATATYPE>CHAR</DATATYPE><LENG>000020</LENG></DD03P></DD03P_TABLE>";
+
+    /// Ein Datenelement mit direktem Datentyp, als Datei des Exports.
+    fn dtel(name: &str, datatype: &str, leng: &str) -> (String, String) {
+        (
+            format!("{}.dtel.xml", name.to_lowercase()),
+            format!(
+                "<DD04V><ROLLNAME>{name}</ROLLNAME><DATATYPE>{datatype}</DATATYPE><LENG>{leng}</LENG></DD04V>"
+            ),
+        )
+    }
+
+    /// Eine Struktur mit einer Zeile je Komponente (XML-Ausschnitt).
+    fn tabl(name: &str, rows: &str) -> (String, String) {
+        (
+            format!("{}.tabl.xml", name.to_lowercase()),
+            format!("<DD02V><TABNAME>{name}</TABNAME></DD02V><DD03P_TABLE>{rows}</DD03P_TABLE>"),
+        )
+    }
+
+    fn field(name: &str, datatype: &str, leng: &str) -> String {
+        format!(
+            "<DD03P><FIELDNAME>{name}</FIELDNAME><DATATYPE>{datatype}</DATATYPE><LENG>{leng}</LENG></DD03P>"
+        )
+    }
+
+    fn include(target: &str) -> String {
+        format!(
+            "<DD03P><FIELDNAME>.INCLUDE</FIELDNAME><PRECFIELD>{target}</PRECFIELD><COMPTYPE>S</COMPTYPE></DD03P>"
+        )
+    }
+
+    fn struct_fields(d: &Ddic, name: &str) -> Vec<(String, DdicType)> {
+        d.structs
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, f)| f.clone())
+            .unwrap_or_else(|| panic!("structure {name} missing: {:?}", d.structs))
+    }
 
     #[test]
     fn struct_with_char_and_element_fields() {
@@ -217,13 +352,78 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_field_skips_whole_struct_with_reason() {
-        let tabl = "<DD02V><TABNAME>ZD</TABNAME></DD02V>\
-<DD03P_TABLE><DD03P><FIELDNAME>PREIS</FIELDNAME><DATATYPE>FLTP</DATATYPE><LENG>000016</LENG></DD03P></DD03P_TABLE>";
-        let d = from_files(&[("zd.tabl.xml".into(), tabl.into())]);
-        assert!(d.structs.is_empty());
-        assert_eq!(d.skipped.len(), 1);
-        assert!(d.skipped[0].contains("PREIS"));
+    fn unsupported_field_keeps_struct_and_marks_the_component() {
+        // FR-007: die Struktur bleibt, nur das Feld ist nicht abbildbar. Der Fehler kommt beim Gebrauch.
+        let tabl = tabl(
+            "ZD",
+            &(field("PREIS", "FLTP", "000016") + &field("NAME", "CHAR", "000020")),
+        );
+        let d = from_files(&[tabl]);
+        assert!(d.skipped.is_empty());
+        let fields = struct_fields(&d, "zd");
+        assert_eq!(fields[0].0, "preis");
+        assert!(matches!(&fields[0].1, DdicType::Unsupported(r) if r.contains("FLTP")));
+        assert_eq!(fields[1], ("name".to_string(), DdicType::Char(20)));
+    }
+
+    #[test]
+    fn unsupported_basic_types_are_marked_not_mapped() {
+        // INT1 und INT2 (eigene Bytebreite und Bereich), INT8 (kein 8-Byte-Typ), FLTP (kein Gleitkomma),
+        // RAW, RAWSTRING, XSTRING (Initialwert und Hexdarstellung nicht abgebildet), CURR und QUAN
+        // (Referenzfeld ist eigener Punkt).
+        for datatype in [
+            "INT1",
+            "INT2",
+            "INT8",
+            "FLTP",
+            "RAW",
+            "RAWSTRING",
+            "XSTRING",
+            "CURR",
+            "QUAN",
+        ] {
+            let d = from_files(&[dtel("ZE_X", datatype, "000010")]);
+            assert_eq!(d.elements.len(), 1);
+            assert!(
+                matches!(&d.elements[0].1, DdicType::Unsupported(r) if r.contains(datatype)),
+                "{datatype}: {:?}",
+                d.elements
+            );
+        }
+    }
+
+    #[test]
+    fn numc_accp_and_tims_are_mapped() {
+        let d = from_files(&[
+            dtel("ZE_N", "NUMC", "000004"),
+            dtel("ZE_A", "ACCP", "000006"),
+            dtel("ZE_T", "TIMS", "000006"),
+        ]);
+        assert!(d.skipped.is_empty());
+        assert_eq!(
+            d.elements,
+            vec![
+                ("ze_a".to_string(), DdicType::Numc(6)),
+                ("ze_n".to_string(), DdicType::Numc(4)),
+                ("ze_t".to_string(), DdicType::Time),
+            ]
+        );
+    }
+
+    #[test]
+    fn element_via_unsupported_domain_is_unsupported() {
+        let files = vec![
+            (
+                "zdom.doma.xml".into(),
+                "<DD01V><DOMNAME>ZDOM</DOMNAME><DATATYPE>INT2</DATATYPE><LENG>000005</LENG></DD01V>".into(),
+            ),
+            (
+                "zel.dtel.xml".into(),
+                "<DD04V><ROLLNAME>ZEL</ROLLNAME><DOMNAME>ZDOM</DOMNAME></DD04V>".into(),
+            ),
+        ];
+        let d = from_files(&files);
+        assert!(matches!(&d.elements[0].1, DdicType::Unsupported(r) if r.contains("INT2")));
     }
 
     #[test]
@@ -342,6 +542,107 @@ mod tests {
             d.conversions,
             vec![("ze_datum".to_string(), "DATUM".to_string())]
         );
+    }
+
+    #[test]
+    fn include_is_flattened_at_its_position() {
+        let files = vec![
+            tabl(
+                "ZINC",
+                &(field("X", "CHAR", "000002") + &field("Y", "INT4", "000010")),
+            ),
+            tabl(
+                "ZOUT",
+                &(field("A", "CHAR", "000001") + &include("ZINC") + &field("C", "CHAR", "000003")),
+            ),
+        ];
+        let d = from_files(&files);
+        assert!(d.skipped.is_empty());
+        assert_eq!(
+            struct_fields(&d, "zout"),
+            vec![
+                ("a".to_string(), DdicType::Char(1)),
+                ("x".to_string(), DdicType::Char(2)),
+                ("y".to_string(), DdicType::Int),
+                ("c".to_string(), DdicType::Char(3)),
+            ]
+        );
+    }
+
+    #[test]
+    fn include_chain_is_resolved_recursively_even_when_declared_later() {
+        // ZA bindet ZB ein, ZB bindet ZC ein. ZA steht in der Datei vor ZB und ZC.
+        let files = vec![
+            tabl("ZA", &(include("ZB") + &field("A", "CHAR", "000001"))),
+            tabl("ZB", &include("ZC")),
+            tabl("ZC", &field("C", "INT4", "000010")),
+        ];
+        let d = from_files(&files);
+        assert_eq!(
+            struct_fields(&d, "za"),
+            vec![
+                ("c".to_string(), DdicType::Int),
+                ("a".to_string(), DdicType::Char(1)),
+            ]
+        );
+    }
+
+    #[test]
+    fn include_cycle_is_marked_unsupported() {
+        let files = vec![
+            tabl("ZA", &include("ZB")),
+            tabl("ZB", &(include("ZA") + &field("B", "CHAR", "000001"))),
+        ];
+        let d = from_files(&files);
+        let fields = struct_fields(&d, "za");
+        assert!(
+            matches!(&fields[0].1, DdicType::Unsupported(r) if r.contains("includes itself")),
+            "{fields:?}"
+        );
+    }
+
+    #[test]
+    fn include_of_struct_not_in_export_is_marked_unsupported() {
+        let files = vec![tabl("ZA", &include("ZFEHLT"))];
+        let d = from_files(&files);
+        let fields = struct_fields(&d, "za");
+        assert!(
+            matches!(&fields[0].1, DdicType::Unsupported(r) if r.contains("ZFEHLT")),
+            "{fields:?}"
+        );
+    }
+
+    fn ttyp(name: &str, rowkind: &str, access: &str, row: &str) -> (String, String) {
+        (
+            format!("{}.ttyp.xml", name.to_lowercase()),
+            format!(
+                "<DD40V><TYPENAME>{name}</TYPENAME><ROWTYPE>{row}</ROWTYPE><ROWKIND>{rowkind}</ROWKIND>\
+<ACCESSMODE>{access}</ACCESSMODE></DD40V>"
+            ),
+        )
+    }
+
+    #[test]
+    fn standard_table_type_with_structure_row_is_mapped() {
+        let d = from_files(&[ttyp("ZTT", "S", "T", "ZS")]);
+        assert_eq!(
+            d.table_types,
+            vec![(
+                "ztt".to_string(),
+                TableType::Standard {
+                    row: "zs".to_string()
+                }
+            )]
+        );
+    }
+
+    #[test]
+    fn sorted_table_type_is_unsupported() {
+        let d = from_files(&[ttyp("ZTT", "S", "S", "ZS")]);
+        assert!(matches!(
+            &d.table_types[0].1,
+            TableType::Unsupported(r) if r.contains("access mode S")
+        ));
     }
 
     #[test]
