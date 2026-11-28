@@ -413,14 +413,6 @@ fn class_words(c: &ClassDef, out: &mut BTreeSet<String>) {
     items_words(&c.other, out);
 }
 
-/// Wörter der Definition (Kopf und Deklarationen ohne Methodenrümpfe).
-fn definition_words(c: &ClassDef, out: &mut BTreeSet<String>) {
-    statement_words(&c.head, out);
-    for m in &c.members {
-        statement_words(&m.statement, out);
-    }
-}
-
 fn statement_words(s: &Statement, out: &mut BTreeSet<String>) {
     for t in s.tokens.iter().filter(|t| t.kind == Kind::Word) {
         out.insert(t.text.to_lowercase());
@@ -434,6 +426,23 @@ fn items_words(items: &[Item], out: &mut BTreeSet<String>) {
             Item::Block { head, body } => {
                 statement_words(head, out);
                 items_words(body, out);
+            }
+        }
+    }
+}
+
+/// Wörter der Definition, die beim Anlegen einen Wert brauchen: Oberklasse, Interface, `Name=>typ`, `TYPE Name`.
+/// Ein Name direkt nach `REF TO` braucht nur den Klassenindex (FR-008, Zyklen über Typverweise), daher zählt er hier
+/// nicht als Abhängigkeit. Ein Name, der in einer anderen Stelle als Wert vorkommt, zählt.
+fn definition_value_words(c: &ClassDef, out: &mut BTreeSet<String>) {
+    let statements = std::iter::once(&c.head).chain(c.members.iter().map(|m| &m.statement));
+    for s in statements {
+        let tokens = &s.tokens;
+        for (i, token) in tokens.iter().enumerate() {
+            let after_ref_to =
+                i >= 2 && tokens[i - 2].is_word("REF") && tokens[i - 1].is_word("TO");
+            if token.kind == Kind::Word && !after_ref_to {
+                out.insert(token.text.to_lowercase());
             }
         }
     }
@@ -492,11 +501,11 @@ pub fn referenced_definitions(
             }
         }
     }
-    // Topologische Sortierung (Tiefensuche), Reihenfolge stabil nach Name. Nur die Definitionen zählen: Verweise
-    // aus Methodenrümpfen (auch gegenseitige Aufrufe) verlangen keine Reihenfolge (FR-008 Stufe 2).
+    // Topologische Sortierung (Tiefensuche), Reihenfolge stabil nach Name. Nur Wertverweise der Definitionen zählen:
+    // Verweise aus Methodenrümpfen (auch gegenseitige Aufrufe) und `REF TO` verlangen keine Reihenfolge (FR-008).
     let deps = |name: &str| -> Vec<String> {
         let mut words = BTreeSet::new();
-        definition_words(&by_name[name], &mut words);
+        definition_value_words(&by_name[name], &mut words);
         words
             .into_iter()
             .filter(|w| w != name && selected.contains(w))
@@ -514,7 +523,7 @@ pub fn referenced_definitions(
             Some(true) => return Ok(()),
             Some(false) => {
                 return Err(format!(
-                    "Cyclic reference between global definitions involving '{name}' is not supported yet"
+                    "Cyclic reference between global definitions involving '{name}' (inheritance, interface or embedded type)"
                 ))
             }
             None => {}
@@ -774,7 +783,28 @@ mod global_definition_tests {
     }
 
     #[test]
-    fn selection_reports_a_cycle_between_definitions() {
+    fn selection_reports_a_cycle_between_value_references() {
+        // Beide Verweise sind Wertverweise (`Name=>typ`): zcl_a braucht zcl_b und umgekehrt
+        let objects = vec![
+            global_definition(
+                "zcl_a.clas.abap",
+                "CLASS zcl_a DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    TYPES t TYPE zcl_b=>u.\nENDCLASS.\n",
+            )
+            .unwrap(),
+            global_definition(
+                "zcl_b.clas.abap",
+                "CLASS zcl_b DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    TYPES u TYPE zcl_a=>t.\nENDCLASS.\n",
+            )
+            .unwrap(),
+        ];
+        let prog = program("DATA lv TYPE zcl_a=>t.\n");
+        let error = referenced_definitions(objects, &prog).expect_err("cycle");
+        assert!(error.contains("Cyclic reference"), "{error}");
+    }
+
+    #[test]
+    fn selection_allows_a_cycle_through_ref_to() {
+        // `TYPE REF TO` braucht nur den Klassenindex: zyklisch erlaubt (FR-008, Zyklen über Typverweise)
         let objects = vec![
             global_definition(
                 "zcl_a.clas.abap",
@@ -788,6 +818,45 @@ mod global_definition_tests {
             .unwrap(),
         ];
         let prog = program("DATA lv TYPE zcl_a=>t.\n");
+        let picked = referenced_definitions(objects, &prog).expect("no cycle over REF TO");
+        assert_eq!(names(&picked).len(), 2);
+    }
+
+    #[test]
+    fn selection_reports_an_inheritance_cycle() {
+        let objects = vec![
+            global_definition(
+                "zcl_a.clas.abap",
+                "CLASS zcl_a DEFINITION PUBLIC INHERITING FROM zcl_b.\nENDCLASS.\n",
+            )
+            .unwrap(),
+            global_definition(
+                "zcl_b.clas.abap",
+                "CLASS zcl_b DEFINITION PUBLIC INHERITING FROM zcl_a.\nENDCLASS.\n",
+            )
+            .unwrap(),
+        ];
+        let prog = program("DATA lo TYPE REF TO zcl_a.\n");
+        let error = referenced_definitions(objects, &prog).expect_err("cycle");
+        assert!(error.contains("Cyclic reference"), "{error}");
+    }
+
+    #[test]
+    fn selection_reports_a_cycle_through_interface_and_value_type() {
+        // zcl_y implementiert zif_x (Wertabhängigkeit y -> x), zif_x verweist als Wert auf zcl_y (x -> y): Zyklus.
+        let objects = vec![
+            global_definition(
+                "zif_x.intf.abap",
+                "INTERFACE zif_x PUBLIC.\n  TYPES t TYPE zcl_y=>u.\nENDINTERFACE.\n",
+            )
+            .unwrap(),
+            global_definition(
+                "zcl_y.clas.abap",
+                "CLASS zcl_y DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES zif_x.\n    TYPES u TYPE i.\nENDCLASS.\n",
+            )
+            .unwrap(),
+        ];
+        let prog = program("DATA lv TYPE zif_x=>t.\n");
         let error = referenced_definitions(objects, &prog).expect_err("cycle");
         assert!(error.contains("Cyclic reference"), "{error}");
     }

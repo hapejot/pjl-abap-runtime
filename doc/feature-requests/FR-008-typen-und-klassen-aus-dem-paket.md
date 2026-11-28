@@ -1,6 +1,6 @@
 # FR-008: Typen, Konstanten und Klassen anderer Objekte des Pakets nutzen
 
-Status: Stufe 1 umgesetzt (Definitionen), Stufe 2 umgesetzt (Rümpfe, Methodenaufrufe, CREATE mit Konstruktor, Zyklen über Rümpfe). Offen: Zyklen über Kopf und Deklarationen
+Status: Stufe 1 umgesetzt (Definitionen), Stufe 2 umgesetzt (Rümpfe, Methodenaufrufe, CREATE mit Konstruktor, Zyklen über Rümpfe), Stufe 3 umgesetzt (Zyklen über Typverweise `TYPE REF TO`; Wertzyklen bleiben Fehler)
 Beispiel: keines direkt. Aus der Analyse der Paketnutzung (Stand 2026-11-28).
 Stelle im Compiler: `abap-compiler/src/project.rs` (`load_programs` liest nur PROG-Objekte; `load_ddic` nur TABL,
 DTEL, DOMA), `abap-compiler/src/lower/decl.rs` (`ty_of`, Zweig für `zcl=>typ` und `zcl->attr`).
@@ -91,9 +91,38 @@ Festlegung: Regel für nicht übersetzbare Methoden (Weg a)
   anfordert (Begründung im Code, `emit_program_body`).
 
 Offen aus Stufe 2:
-- Zyklen über Kopf und Deklarationen (z. B. `TYPE REF TO` aufeinander, siehe unten) bleiben ein Fehler. Eine Lösung
-  braucht reservierte Klassenindizes in der Lowering-Schicht (Namen vor den Definitionen eintragen). Der Fall
-  `m30_error_global_cycle` verlangt noch den Zyklusfehler und wurde deshalb nicht geändert.
+- (Erledigt in Stufe 3, siehe unten.) Zyklen über Kopf und Deklarationen.
+
+### Stufe 3: Zyklen über Typverweise (umgesetzt)
+
+Umsetzung:
+- Lowering in zwei Schichten: `lower::Lowerer::reserve_global_slots` reserviert zuerst die Indizes aller globalen
+  Klassen und Interfaces (Platzhalter), danach trägt jede Definition Kopf, Typen, Attribute und Signaturen in den
+  reservierten Index ein. Platzhalter sind über `class_reserved` markiert und werden nicht gelesen, bevor sie
+  definiert sind.
+- Auswahl: `project::referenced_definitions` ordnet nach Wertverweisen (`definition_value_words`). Ein Name direkt nach
+  `REF TO` zählt nicht als Abhängigkeit. Die Reihenfolge bleibt topologisch, daher gilt weiter `parent < index`
+  (Codegen, `iface.rs`).
+- Guards: Eine Oberklasse, die noch nicht definiert ist, und Selbstvererbung sind Fehler (`cannot inherit from
+  itself`, `Superclass of '<c>' is not defined before it`). Ein Interface, das per `INTERFACES` ein noch nicht
+  definiertes Interface nennt (auch sich selbst), ist ein Fehler.
+
+Grenze (begründet):
+- Erlaubt ist ein Zyklus, wenn alle Verweise `TYPE REF TO` sind. Eine Referenz braucht nur den Index, nicht die
+  Größe der Zielklasse (`Ty::Ref` ist im Codegen ein Zeiger, `codegen/layout.rs`).
+- Wertverweise (`zcl=>typ`, `zcl=>konstante`, `TYPE zcl` ohne REF, `INHERITING FROM`, `INTERFACES`) brauchen die
+  fertige Definition. Ein Zyklus darüber bleibt Fehler (`Cyclic reference between global definitions involving ...`):
+  - Vererbung: eine Klasse, die direkt oder indirekt von sich selbst erbt, ist ungültig.
+  - Interface-Zyklus über `INTERFACES`: Fehler.
+  - Struktur: eine Wertkomponente, die die eigene Struktur über einen Zyklus einbettet, hat keine bestimmbare Größe.
+- Belegstand: Der sap-specialist konnte kein SAP-System erreichen. Die Gültigkeit der Zyklen und die Fehlerfälle sind
+  Annahmen, belegt nur über Doku-Spiegel (Stand: `DEFERRED`-Muster, Hierarchie der Interfaces, Vererbungsbaum).
+  Keine Meldungstexte aus dem Standard.
+
+Offen aus Stufe 3:
+- Selbstbezug ohne REF (`TYPE zcl_x` in `zcl_x`) wird wie bisher still als Referenz übersetzt. Der Standard erlaubt das
+  vermutlich nicht (Annahme). Eine Änderung braucht die Klärung, ob die Kopfzeile ausgenommen wird.
+- Die Meldungstexte der Zyklusfehler sind eigene Formulierungen, nicht aus dem Standard.
 
 ### Testfälle
 
@@ -133,8 +162,8 @@ Alle anderen 291 bestehenden Fälle laufen unverändert.
 
 ### Offene Punkte
 
-- Zyklische Verweise über Kopf und Deklarationen (z. B. zwei Klassen mit `TYPE REF TO` aufeinander) sind abgewiesen.
-  In ABAP sind sie gültig. Lösung: reservierte Klassenindizes, offen (siehe Stufe 2).
+- Zyklen über Typverweise (`TYPE REF TO`) sind umgesetzt (Stufe 3). Wertzyklen bleiben Fehler; Selbstbezug ohne REF
+  siehe Offen aus Stufe 3.
 - Zu prüfen: Ausgabebreite von `WRITE` für `TYPE i` (eine Quelle nennt 11 Zeichen). Die bestehende Erwartung in
   `m30_global_class_static_attr` (10 Zeichen) ist nicht geändert. Die neuen Tests vermeiden Zahlenausgaben.
 - Ein Attribut, das erst im Rumpf einer Oberklasse per Interface-Attribut entsteht, fehlt in der Struktur einer schon

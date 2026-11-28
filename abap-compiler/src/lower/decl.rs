@@ -3,6 +3,50 @@
 use super::*;
 
 impl Lowerer {
+    /// Reserviert die Indizes der globalen Klassen und Interfaces, bevor eine Definition eingetragen wird (FR-008,
+    /// Zyklen über `TYPE REF TO`). Ein Verweis braucht nur den Index; die Definition folgt in der übergebenen
+    /// Reihenfolge. Die Reihenfolge bestimmt die Indizes. Sie ist topologisch (Oberklassen und Interfaces zuerst,
+    /// siehe `project::referenced_definitions`), damit gilt weiter `parent < index` (Codegen, `iface.rs`).
+    /// Ein Name, der schon belegt ist, wird nicht reserviert; seine Definition meldet den Fehler wie bisher.
+    pub(super) fn reserve_global_slots(&mut self, globals: &[AbapClass]) {
+        for def in globals {
+            let name = def.name.to_lowercase();
+            if def.kind == ClassKind::Interface {
+                if self.iface_index.contains_key(&name) || self.interfaces.contains_key(&name) {
+                    continue;
+                }
+                self.iface_index.insert(name.clone(), self.iface_defs.len());
+                // Platzhalter ohne Methoden bis zur Definition; bis dahin wird nur der Index gebraucht
+                self.iface_defs.push(InterfaceDef {
+                    name,
+                    methods: Vec::new(),
+                    parents: Vec::new(),
+                });
+            } else {
+                if self.names.contains_key(&name) {
+                    continue;
+                }
+                let idx = self.classes.len();
+                self.names.insert(name.clone(), Ty::Ref(idx));
+                // Platzhalter; `class_reserved` markiert ihn, bis `define_class_inner` ihn ersetzt
+                self.classes.push(ClassDef {
+                    name,
+                    struct_idx: usize::MAX,
+                    parent: None,
+                    interfaces: Vec::new(),
+                    aliases: Vec::new(),
+                    is_abstract: false,
+                    static_fields: Vec::new(),
+                    attr_visibility: Vec::new(),
+                    methods: Vec::new(),
+                    global: false,
+                });
+                self.sigs.push(HashMap::new());
+                self.class_reserved.push(true);
+            }
+        }
+    }
+
     /// CLASS ... DEFINITION. Schlägt die Definition fehl, wird der vorab eingetragene Klassenname
     /// wieder entfernt, damit spätere Verwendungen keinen ungültigen Klassenindex finden.
     pub(super) fn define_class(&mut self, c: &AbapClass) -> Result<(), CompileError> {
@@ -18,13 +62,17 @@ impl Lowerer {
     fn define_class_inner(&mut self, c: &AbapClass) -> Result<(), CompileError> {
         let line = c.head.line;
         let name = c.name.to_lowercase();
-        if self.names.contains_key(&name) {
-            return err(line, format!("Class '{name}' is already defined"));
-        }
-
-        // Name vorab registrieren, damit Attribute und Methoden die eigene Klasse referenzieren können
-        let idx = self.classes.len();
-        self.names.insert(name.clone(), Ty::Ref(idx));
+        // Vorab reservierter Index (globale Klasse) oder neuer Index. Name vorab registrieren, damit Attribute und
+        // Methoden die eigene Klasse referenzieren können.
+        let idx = match self.names.get(&name).copied() {
+            Some(Ty::Ref(reserved)) if self.class_reserved.get(reserved) == Some(&true) => reserved,
+            Some(_) => return err(line, format!("Class '{name}' is already defined")),
+            None => {
+                let idx = self.classes.len();
+                self.names.insert(name.clone(), Ty::Ref(idx));
+                idx
+            }
+        };
         let parent_name = c
             .head
             .tokens
@@ -42,6 +90,18 @@ impl Lowerer {
                 })
                 .unwrap_or_else(|| ClassParent::External(parent_name.clone()))
         });
+        // Oberklasse muss fertig definiert sein; Selbstvererbung ist ungültig
+        if let Some(ClassParent::Internal(parent_idx)) = &parent {
+            if *parent_idx == idx {
+                return err(line, format!("Class '{name}' cannot inherit from itself"));
+            }
+            if self.class_reserved.get(*parent_idx) == Some(&true) {
+                return err(
+                    line,
+                    format!("Superclass of '{name}' is not defined before it"),
+                );
+            }
+        }
         // Unbekannte Oberklasse mit Kundennamen ist ein Fehler; Systemklassen (cl_, cx_, ...) bleiben extern (FR-010)
         if let Some(ClassParent::External(external)) = &parent {
             if !is_system_type_owner(external) {
@@ -193,7 +253,7 @@ impl Lowerer {
             }
         }
         let struct_idx = self.define_struct(&format!("class {name}"), fields, line)?;
-        self.classes.push(ClassDef {
+        let def = ClassDef {
             name: name.clone(),
             struct_idx,
             parent,
@@ -204,8 +264,17 @@ impl Lowerer {
             attr_visibility,
             methods: Vec::new(),
             global: false,
-        });
-        self.sigs.push(sigs);
+        };
+        if idx == self.classes.len() {
+            self.classes.push(def);
+            self.sigs.push(sigs);
+            self.class_reserved.push(false);
+        } else {
+            // Reservierter Platzhalter (FR-008, Zyklen): durch die Definition ersetzen
+            self.classes[idx] = def;
+            self.sigs[idx] = sigs;
+            self.class_reserved[idx] = false;
+        }
         self.scope = None;
         Ok(())
     }
@@ -313,6 +382,13 @@ impl Lowerer {
                 MemberKind::Interfaces => {
                     let parent = member.statement.tokens[1].text.to_lowercase();
                     if let Some(&index) = self.iface_index.get(&parent) {
+                        // Reserviert, aber noch nicht definiert (auch Selbstbezug): Methoden fehlen sonst still
+                        if !self.interfaces.contains_key(&parent) {
+                            return err(
+                                member.statement.line,
+                                format!("Interface '{parent}' is not defined before '{name}'"),
+                            );
+                        }
                         parents.push(index);
                     }
                     if let Some(parent_methods) = self.interfaces.get(&parent).cloned() {
@@ -346,12 +422,19 @@ impl Lowerer {
             })
             .collect();
         list.sort_by(|a, b| a.name.cmp(&b.name));
-        self.iface_index.insert(name.clone(), self.iface_defs.len());
-        self.iface_defs.push(InterfaceDef {
+        let def = InterfaceDef {
             name: name.clone(),
             methods: list,
             parents,
-        });
+        };
+        match self.iface_index.get(&name).copied() {
+            // Reservierter Platzhalter (FR-008, Zyklen): durch die Definition ersetzen
+            Some(index) => self.iface_defs[index] = def,
+            None => {
+                self.iface_index.insert(name.clone(), self.iface_defs.len());
+                self.iface_defs.push(def);
+            }
+        }
         self.interfaces.insert(name, methods);
         self.interface_fields
             .insert(c.name.to_lowercase(), interface_fields);
@@ -548,7 +631,8 @@ impl Lowerer {
     pub(super) fn check_all_implemented(&self) -> Result<(), CompileError> {
         for (idx, class) in self.classes.iter().enumerate() {
             // Globale Klassen aus dem Paket prüfen ihre Methoden je Methode (FR-008 Stufe 2, `mark_missing_global_methods`)
-            if class.is_abstract || class.global {
+            // Ein Platzhalter ohne Definition (Fehler an anderer Stelle) wird nicht geprüft.
+            if class.is_abstract || class.global || self.class_reserved.get(idx) == Some(&true) {
                 continue;
             }
             for m in self.sigs[idx].keys() {
@@ -1104,6 +1188,10 @@ impl Lowerer {
         let Some(Ty::Ref(index)) = self.names.get(scope) else {
             return None;
         };
+        // Reservierter Platzhalter ohne Definition hat keine Struktur
+        if self.class_reserved.get(*index) == Some(&true) {
+            return None;
+        }
         let class = self.classes.get(*index)?;
         let fields = &self.structs[class.struct_idx].fields;
         match name.split_once('-') {

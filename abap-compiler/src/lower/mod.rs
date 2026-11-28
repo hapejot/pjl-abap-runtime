@@ -123,6 +123,9 @@ struct Lowerer {
     /// Typname (klein) -> Typ; enthält Strukturen, Aliase und Klassen (als Ref)
     names: HashMap<String, Ty>,
     classes: Vec<ClassDef>,
+    /// Je Klassenindex: `true`, solange der Index nur für eine globale Klasse reserviert ist und ihre Definition
+    /// noch fehlt (FR-008, Zyklen über `TYPE REF TO`). Der Platzhalter in `classes` darf dann nicht gelesen werden.
+    class_reserved: Vec<bool>,
     /// Methodensignaturen je Klasse (Index in `classes`), aus der Definition
     sigs: Vec<HashMap<String, MethodSig>>,
     interfaces: HashMap<String, HashMap<String, MethodSig>>,
@@ -185,6 +188,7 @@ fn parse_l2_program(
         structs: Vec::new(),
         names: HashMap::new(),
         classes: Vec::new(),
+        class_reserved: Vec::new(),
         sigs: Vec::new(),
         interfaces: HashMap::new(),
         iface_defs: Vec::new(),
@@ -206,8 +210,10 @@ fn parse_l2_program(
         dynamic_types: Vec::new(),
     };
     lw.preload_ddic(ddic);
-    // Globale Definitionen aus dem Paket (FR-008): vor dem Programm. Zuerst Kopf, Typen und Attribute aller
-    // Klassen und Interfaces, danach die Rümpfe. So sehen Rümpfe alle Definitionen, auch die späteren.
+    // Globale Definitionen aus dem Paket (FR-008): vor dem Programm. Zuerst werden die Indizes aller Klassen und
+    // Interfaces reserviert, dann folgen Kopf, Typen und Attribute, danach die Rümpfe. So können sich Klassen per
+    // `TYPE REF TO` gegenseitig nennen (FR-008, Zyklen). Rümpfe sehen alle Definitionen, auch die späteren.
+    lw.reserve_global_slots(globals);
     let mut defined_globals: Vec<&AbapClass> = Vec::new();
     for def in globals {
         let result = match def.kind {

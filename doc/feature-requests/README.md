@@ -16,7 +16,7 @@ Nutzer. Der Compiler wird nicht still erweitert.
 
 | [FR-006](FR-006-append-auf-objektattribut.md) | `APPEND` auf ein Tabellenattribut eines Objekts (stiller Laufzeitabbruch, Exit 78) | keines direkt (Mock-Prüfung) | umgesetzt (Fehlerfälle für Zeilentyp sind Projektfestlegung; siehe FR-006) |
 | [FR-007](FR-007-ddic-typen-vollstaendig.md) | DDIC-Typen aus dem Paket vollständig als TYPE nutzen (Basistypen, INCLUDE, Tabellentypen) | keines direkt | umgesetzt (Stufen 1 und 2, Dynpro für Datenelemente; Einschränkungen siehe FR-007) |
-| [FR-008](FR-008-typen-und-klassen-aus-dem-paket.md) | Typen, Konstanten und Klassen anderer Objekte des Pakets nutzen | keines direkt | Stufe 1 (Definitionen) und Stufe 2 (Rümpfe, Methodenaufrufe, CREATE mit Konstruktor) umgesetzt; Zyklen über Kopf und Deklarationen offen |
+| [FR-008](FR-008-typen-und-klassen-aus-dem-paket.md) | Typen, Konstanten und Klassen anderer Objekte des Pakets nutzen | keines direkt | Stufe 1 (Definitionen), Stufe 2 (Rümpfe, Methodenaufrufe, CREATE mit Konstruktor) und Stufe 3 (Zyklen über `TYPE REF TO`; Wertzyklen bleiben Fehler) umgesetzt |
 | [FR-009](FR-009-mehrere-pakete-als-quelle.md) | Mehrere Pakete als Quelle für Typen und Klassen | keines direkt | Stufe 1 umgesetzt (`--source`, DDIC und Klassendefinitionen); Stufe 2 (Bibliotheks-JSON) offen |
 | [FR-010](FR-010-unbekannte-typnamen-melden.md) | Unbekannte Typnamen als Übersetzungsfehler melden (stiller Fehler) | keines direkt | umgesetzt |
 | [FR-012](FR-012-ganzzahlen-int1-int2-int8.md) | Ganzzahltypen INT1, INT2, INT8 (und B-6: Programmtypen `int1`, `int2`, `int8` nicht mehr still als `i`) | keines direkt | offen |

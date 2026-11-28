@@ -1,0 +1,3 @@
+INTERFACE zif_node PUBLIC.
+  TYPES ty_owner TYPE REF TO zcl_impl.
+ENDINTERFACE.

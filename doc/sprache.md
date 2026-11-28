@@ -477,8 +477,7 @@ Methoden, den Konstruktor und Interface-Methoden (`zif_x~meth`).
   Klassen gleich; vorher `Field ... is not declared`).
 - Reihenfolge: Erst die Definitionen aller Klassen und Interfaces (Kopf, Typen, Attribute, in Abhängigkeitsreihenfolge),
   danach die Rümpfe. Verweise aus Rümpfen verlangen keine Reihenfolge: gegenseitige Aufrufe zweier Klassen sind
-  kein Zyklus. Zyklen über Kopf oder Deklarationen (z. B. `TYPE REF TO` aufeinander) bleiben ein Fehler
-  (`Cyclic reference ...`, offen).
+  kein Zyklus. Zyklen über Typverweise zwischen Klassen: siehe Stufe 3 unten.
 - Regel für nicht übersetzbare Methoden (Weg a): Ein Fehler in einem Rumpf betrifft nur diese Methode. Ebenso
   betrifft eine deklarierte Methode ohne Implementierung nur sich selbst. Der Fehler kommt erst, wenn ein Aufruf die
   Methode erreicht, an der Aufrufstelle, in englischer Meldung:
@@ -500,6 +499,38 @@ Methoden, den Konstruktor und Interface-Methoden (`zif_x~meth`).
   `method_bodies_that_call_each_other_are_no_cycle`.
 - Nicht belegt: Ausgabebreite von `WRITE` für `TYPE i` (eine Quelle nennt 11 Zeichen, nicht am SAP-System geprüft).
   Die Tests vermeiden deshalb Zahlenausgaben und prüfen mit `IF`.
+
+### 5g, Stufe 3: Zyklen über Typverweise (FR-008)
+
+Umgesetzt: Globale Klassen und Interfaces dürfen sich über Typverweise gegenseitig nennen.
+
+- Erlaubt (Verweis ohne Wertabhängigkeit): `TYPE REF TO zcl_x` und `TYPE REF TO zif_x`, auch in Attributen, Parametern,
+  Typen und Methodensignaturen. Beispiel: `zcl_a` hat `DATA mo TYPE REF TO zcl_b`, `zcl_b` hat `DATA ma TYPE REF TO zcl_a`.
+- Ablauf: Zuerst bekommen alle globalen Klassen und Interfaces ihren Index (`lower::Lowerer::reserve_global_slots`),
+  danach wird Kopf, Typ, Attribut und Signatur je Definition eingetragen. Die Reihenfolge der Indizes ist die
+  Abhängigkeitsreihenfolge der Wertverweise (`project::referenced_definitions`), damit Oberklassen kleinere Indizes
+  haben als Unterklassen.
+- Wertabhängigkeit (`zcl_x=>typ`, `zcl_x=>konstante`, `TYPE zcl_x` ohne REF, `INHERITING FROM`, `INTERFACES`) braucht
+  die fertige Definition. Ein Zyklus über solche Verweise bleibt ein Fehler (`Cyclic reference between global
+  definitions involving '<name>' ...`). Das betrifft:
+  - Vererbungszyklus (A erbt von B, B von A): Fehler.
+  - Selbstvererbung (`INHERITING FROM` der eigenen Klasse): Fehler (`cannot inherit from itself`).
+  - Interface-Zyklus über `INTERFACES` (zif_a enthält zif_b, zif_b enthält zif_a): Fehler.
+  - Strukturzyklus über Wertkomponenten (`b TYPE zcl_b=>ty_t` und `a TYPE zcl_a=>ty_s` in Strukturen): Fehler. Die
+    Größe der Struktur wäre nicht bestimmbar.
+- Ein Verweis, der nicht über `REF TO` läuft, bleibt also ein Zyklus, wenn er die Größe einer Struktur bestimmt.
+- Nicht geändert: Eine Klasse, die sich selbst ohne `REF TO` als Typ nennt (`TYPE zcl_x` in `zcl_x`), wird wie bisher
+  still als Referenz übersetzt. Der Standard erlaubt das vermutlich nicht (Annahme, nicht belegt, siehe Offen in FR-008).
+- Belegt durch die Akzeptanzfälle `m34_global_ref_cycle` (Attribut und Parameter, Ausgabe über Attribut),
+  `m34_global_interface_ref_cycle` (Interface-Typ mit Verweis auf die implementierende Klasse),
+  `m34_error_global_struct_cycle`, `m34_error_global_inherit_cycle`, `m34_error_global_self_inherit`,
+  `m34_error_global_interface_cycle`. Unit-Tests in `project.rs`: `selection_allows_a_cycle_through_ref_to`,
+  `selection_reports_a_cycle_between_value_references`, `selection_reports_an_inheritance_cycle`,
+  `selection_reports_a_cycle_through_interface_and_value_type`.
+- Erwartungsänderung: `m30_error_global_cycle` (zwei `TYPE REF TO` aufeinander) ist jetzt ein Erfolgsfall, Erwartung
+  `ok`. Der Verzeichnisname behält das Präfix `error_` (wie bei Stufe 2).
+- Belegt ist das Verhalten nur über Schlüsselwortdoku-Spiegel (siehe FR-008, Stufe 3). Ein SAP-System war nicht
+  erreichbar. Die Erwartungen der m34-Fälle sind Annahmen, nicht am System geprüft.
 
 ## 5h. Mehrere Quellen für Typen, DDIC und Klassen (FR-009, Stufe 1)
 
