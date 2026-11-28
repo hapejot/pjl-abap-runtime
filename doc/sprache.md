@@ -221,7 +221,7 @@ Zu FR-006 (`APPEND` auf ein öffentliches Tabellenattribut `obj->attr`):
 
 Zu B-4 (`APPEND INITIAL LINE TO tab` auf eine lokale Tabelle):
 
-Angehängt wird eine Zeile, deren Komponenten die Initialwerte ihres Typs haben (`i` 0, `c` Leerzeichen, `d` `00000000`, `string` leer, Strukturen komponentenweise). Es gibt keinen Quellwert. Belegt über die Keyword-Doku zu `APPEND` (Variante `INITIAL LINE`) und die Initialwerte der Datentypen (Ausschnitte, siehe Klärungsbericht zu B-4).
+Angehängt wird eine Zeile, deren Komponenten die Initialwerte ihres Typs haben (`i` 0, `c` Leerzeichen, `d` `00000000`, `string` leer, Strukturen komponentenweise). Es gibt keinen Quellwert. Belegt nur über Ausschnitte aus Suchtreffern der Keyword-Doku zu `APPEND` (Variante `INITIAL LINE`) und zu den Initialwerten der Datentypen (Volltext nicht gelesen).
 
 | Akzeptanzfall | Ausgabe | Quelle |
 |---|---|---|
@@ -487,6 +487,29 @@ die erste Quelle. `--ddic` und `--src` bleiben unverändert.
   `sources/` des Falls, je Unterverzeichnis eine Quelle. Unit-Tests in `project.rs` (`source_merge_tests`), auch für
   ZIP-Quellen, weil der Runner kein ZIP kennt.
 - Offen (Stufe 2): Bibliotheks-JSON als Quelle für Signaturen, siehe FR-009.
+
+## 5i. Zeichenwert an eine flache Struktur (B-5)
+
+Eine flache Struktur (alle Komponenten zeichenartig: `c`, `d` oder eine verschachtelte flache Struktur) ist
+zeichenartig. Ein Zeichenwert wird linksbündig auf ihre volle Länge gebracht (gekürzt bzw. mit Leerzeichen
+aufgefüllt) und danach von links nach rechts auf die Komponenten verteilt. Vorher wurde der Wert ohne Meldung
+verworfen.
+
+Belegt nur über Ausschnitte aus Suchtreffern der Keyword-Doku (Volltext nicht gelesen): Flache Strukturen zählen
+als Typ `c` mit der Länge der Struktur, und Zeichenwerte werden linksbündig übertragen.
+
+Annahme, nicht gegen SAP-Doku belegt: Die Einordnung einer `d`-Komponente als zeichenartig für die flache
+Struktur. Die Verteilung auf `d` folgt der Zuweisung an `d` (FR-011).
+
+Projektfestlegung (Übersetzungsfehler statt stillem Verwerfen):
+- Komponente, die nicht zeichenartig ist (z. B. `i`, `string`, Tabelle): `Character value can only be assigned to a flat structure of character fields (not supported yet)`.
+- `string`-Quelle an eine Struktur: `String cannot be assigned to a structure (not supported yet)`. Das Verhalten ist nicht belegt.
+
+| Akzeptanzfall | Ausgabe bzw. Fehler | Quelle |
+|---|---|---|
+| `m32_char_to_flat_struct` | `a ok`, `b ok`, `short a`, `short b empty`, `k ok`, `date ok` | ABAP-Standard (Verteilung von links, Kürzen und Auffüllen). `d`-Komponente: Annahme, siehe oben |
+| `m32_error_char_to_struct` | `Character value can only be assigned to a flat structure of character fields (not supported yet)` | Projektfestlegung für eine Struktur mit `i`-Komponente. Die Fehlerart der SAP-Regel ist nicht belegt |
+| `m32_error_string_to_struct` | `String cannot be assigned to a structure (not supported yet)` | Projektfestlegung, Verhalten nicht belegt |
 
 ## 6. Ausgabe
 

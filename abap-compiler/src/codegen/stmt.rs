@@ -741,7 +741,13 @@ impl<'ctx> Codegen<'ctx> {
                     line,
                     "Structure can only be assigned to a structure of the same type",
                 ),
-                Val::Str(_) | Val::Chars(_, _) => Ok(()),
+                // Zeichenwert an eine flache Struktur (B-5): links beginnend auf die Länge der Struktur
+                // gebracht und auf die Komponenten verteilt, statt wie früher stillschweigend verworfen
+                Val::Chars(sp, sl) => self.store_chars_to_struct(p, i, sp, sl, line),
+                Val::Str(_) => err(
+                    line,
+                    "String cannot be assigned to a structure (not supported yet)",
+                ),
                 _ => err(line, "Value cannot be assigned to a structure"),
             },
             Dest::Packed(p, bytes, scale) => self.store_packed(p, bytes, scale, v, line),
@@ -821,6 +827,89 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
         }
+    }
+
+    /// Zeichenlänge einer flachen Struktur (B-5): Summe der Längen aller Komponenten, wenn jede
+    /// zeichenartig ist (`c`, `d` oder eine verschachtelte flache Struktur). Sonst `None`.
+    fn flat_char_len(&self, i: usize) -> Option<usize> {
+        let mut total = 0;
+        for (_, fty) in &self.layouts[i].fields {
+            total += match fty {
+                Ty::Char(n) => *n,
+                Ty::Date => DATE_LEN,
+                Ty::Struct(j) => self.flat_char_len(*j)?,
+                _ => return None,
+            };
+        }
+        Some(total)
+    }
+
+    /// Zeichenwert an eine flache Struktur (B-5): Der Wert wird linksbündig auf die volle Länge der
+    /// Struktur gebracht (gekürzt bzw. mit Leerzeichen aufgefüllt) und danach auf die Komponenten verteilt.
+    fn store_chars_to_struct(
+        &mut self,
+        p: PointerValue<'ctx>,
+        i: usize,
+        sp: PointerValue<'ctx>,
+        sl: usize,
+        line: usize,
+    ) -> CResult<()> {
+        let Some(total) = self.flat_char_len(i) else {
+            return err(
+                line,
+                "Character value can only be assigned to a flat structure of character fields (not supported yet)",
+            );
+        };
+        let (tmp, tmp_dst) = self.temp(Elem::Char(total))?;
+        self.store(tmp_dst, Val::Chars(sp, sl), line)?;
+        self.distribute_chars(p, i, tmp, line)
+    }
+
+    /// Verteilt ein Zeichenfeld der Länge der Struktur `i` von links nach rechts auf die Komponenten.
+    fn distribute_chars(
+        &mut self,
+        p: PointerValue<'ctx>,
+        i: usize,
+        src: PointerValue<'ctx>,
+        line: usize,
+    ) -> CResult<()> {
+        let layout = self.layouts[i].clone();
+        let mut off = 0usize;
+        for (k, (_, fty)) in layout.fields.iter().enumerate() {
+            let fp = llvm(
+                self.builder
+                    .build_struct_gep(layout.st, p, k as u32, "flat_comp"),
+            )?;
+            let sub = self.slice_ptr(src, off)?;
+            let n = match fty {
+                Ty::Char(n) => {
+                    self.store(Dest::Chars(fp, *n), Val::Chars(sub, *n), line)?;
+                    *n
+                }
+                Ty::Date => {
+                    self.store(Dest::Date(fp), Val::Chars(sub, DATE_LEN), line)?;
+                    DATE_LEN
+                }
+                Ty::Struct(j) => {
+                    let Some(n) = self.flat_char_len(*j) else {
+                        return err(
+                            line,
+                            "Character value can only be assigned to a flat structure of character fields (not supported yet)",
+                        );
+                    };
+                    self.distribute_chars(fp, *j, sub, line)?;
+                    n
+                }
+                _ => {
+                    return err(
+                        line,
+                        "Character value can only be assigned to a flat structure of character fields (not supported yet)",
+                    )
+                }
+            };
+            off += n;
+        }
+        Ok(())
     }
 
     pub(super) fn emit_if(

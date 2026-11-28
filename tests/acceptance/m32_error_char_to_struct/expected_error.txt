@@ -1,0 +1,1 @@
+Character value can only be assigned to a flat structure of character fields (not supported yet)

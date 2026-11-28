@@ -1,0 +1,1 @@
+String cannot be assigned to a structure (not supported yet)

@@ -69,7 +69,13 @@ hier festgehalten, bis sie behoben sind.
   ohne Meldung. Reproduziert am 2026-11-28: `TYPES: BEGIN OF ts, a TYPE c LENGTH 3, b TYPE c LENGTH 2, END OF ts.`
   `DATA ls TYPE ts.` `ls = 'abcde'.` ergibt `ls-a` und `ls-b` leer. Stelle: `store`, Zweig `Dest::Mem`
   (`abap-compiler/src/codegen/`). Erwartung nach ABAP-Standard (Vermutung, zu belegen): Ein zeichenartiger Wert wird
-  von links auf die Komponenten einer flachen Struktur verteilt, `ls-a` = `abc`, `ls-b` = `de`. Status: offen.
+  von links auf die Komponenten einer flachen Struktur verteilt, `ls-a` = `abc`, `ls-b` = `de`.
+  Status: behoben. Fix-Art: Umsetzung für flache Strukturen (`c`, `d`, verschachtelte flache Strukturen):
+  Der Wert wird auf die Länge der Struktur gebracht und von links verteilt (`store`, `Dest::Mem` in
+  `codegen/stmt.rs`, `store_chars_to_struct`). Nicht zeichenartige Komponenten und `string`-Quellen sind
+  Übersetzungsfehler. Die `d`-Komponente ist eine Annahme, nicht gegen SAP-Doku belegt (siehe `doc/sprache.md`,
+  Abschnitt 5i). Testfälle: `m32_char_to_flat_struct` (Verteilung), `m32_error_char_to_struct`,
+  `m32_error_string_to_struct`.
 
 - **B-6 (stiller Typfehler, Programm)**: Die Schlüsselwörter `int1`, `int2`, `int8`, `f` und `p` ohne Länge werden
   in `elem_of` (`abap-compiler/src/lower/decl.rs`) still auf `i` (`Ty::Int`, 4 Byte) abgebildet. Bereich und Typ sind
