@@ -501,7 +501,7 @@ impl Lowerer {
 #[cfg(test)]
 mod tests {
     use super::parse_source;
-    use crate::lower::{ClassParent, Elem, InterfaceRef, Ty};
+    use crate::lower::{ClassParent, Elem, InterfaceRef, Stmt, Target, Ty};
 
     #[test]
     fn lowers_initialization_before_start_of_selection() {
@@ -1489,6 +1489,84 @@ INCLUDE zinc.
             errors.iter().any(|e| e.to_string().contains(
                 "Conversion routine 'ZZUNBEKANNT' of data element 'zkonv_nr' is not supported"
             )),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn append_to_object_attribute_has_attribute_target() {
+        let ir = parse_source(
+            "REPORT zt.\n\
+             CLASS lcl DEFINITION.\n\
+               PUBLIC SECTION.\n\
+                 DATA mt TYPE TABLE OF i.\n\
+             ENDCLASS.\n\
+             CLASS lcl IMPLEMENTATION.\n\
+             ENDCLASS.\n\
+             DATA o TYPE REF TO lcl.\n\
+             DATA lv TYPE i.\n\
+             START-OF-SELECTION.\n\
+               APPEND lv TO o->mt.",
+        )
+        .unwrap();
+
+        assert!(
+            ir.stmts.iter().any(|s| matches!(
+                s,
+                Stmt::Append { table: Target::Attr { obj, attr }, .. } if obj == "o" && attr == "mt"
+            )),
+            "{:?}",
+            ir.stmts
+        );
+    }
+
+    #[test]
+    fn append_with_object_attribute_as_value_keeps_local_table_target() {
+        let ir = parse_source(
+            "REPORT zt.\n\
+             CLASS lcl DEFINITION.\n\
+               PUBLIC SECTION.\n\
+                 DATA mv TYPE i.\n\
+             ENDCLASS.\n\
+             CLASS lcl IMPLEMENTATION.\n\
+             ENDCLASS.\n\
+             DATA o TYPE REF TO lcl.\n\
+             DATA lt TYPE TABLE OF i.\n\
+             START-OF-SELECTION.\n\
+               APPEND o->mv TO lt.",
+        )
+        .unwrap();
+
+        assert!(
+            ir.stmts.iter().any(|s| matches!(
+                s,
+                Stmt::Append { table: Target::Var(name), .. } if name == "lt"
+            )),
+            "{:?}",
+            ir.stmts
+        );
+    }
+
+    #[test]
+    fn append_initial_line_to_object_attribute_is_a_translation_error() {
+        let Err(errors) = parse_source(
+            "REPORT zt.\n\
+             CLASS lcl DEFINITION.\n\
+               PUBLIC SECTION.\n\
+                 DATA mt TYPE TABLE OF i.\n\
+             ENDCLASS.\n\
+             CLASS lcl IMPLEMENTATION.\n\
+             ENDCLASS.\n\
+             DATA o TYPE REF TO lcl.\n\
+             START-OF-SELECTION.\n\
+               APPEND INITIAL LINE TO o->mt.",
+        ) else {
+            panic!("APPEND INITIAL LINE to an object attribute must not translate");
+        };
+        assert!(
+            errors.iter().any(|e| e
+                .to_string()
+                .contains("APPEND INITIAL LINE to an object attribute is not supported yet")),
             "{errors:?}"
         );
     }

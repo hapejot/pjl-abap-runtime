@@ -14,7 +14,7 @@ Nutzer. Der Compiler wird nicht still erweitert.
 | [FR-004](FR-004-zahl-in-zeichenfeld.md) | Zuweisung einer Zahl an ein Zeichenfeld (eigene Regel nach SAP-Testlauf, kein `WRITE`) | poc-crm | umgesetzt (Offenes siehe FR-004; Beispiel poc-crm nicht geändert) |
 | [FR-005](FR-005-konvertierungsroutinen.md) | Konvertierungsroutinen für Ausgabe und Eingabe (Domäne) | offen, Beispiel noch nicht untersucht | umgesetzt (Stufe 1: `ALPHA` bei `WRITE`, Eingabe und Dynpro offen; siehe FR-005) |
 
-| [FR-006](FR-006-append-auf-objektattribut.md) | `APPEND` auf ein Tabellenattribut eines Objekts (stiller Laufzeitabbruch, Exit 78) | keines direkt (Mock-Prüfung) | offen |
+| [FR-006](FR-006-append-auf-objektattribut.md) | `APPEND` auf ein Tabellenattribut eines Objekts (stiller Laufzeitabbruch, Exit 78) | keines direkt (Mock-Prüfung) | umgesetzt (Fehlerfälle für Zeilentyp sind Projektfestlegung; siehe FR-006) |
 | [FR-007](FR-007-ddic-typen-vollstaendig.md) | DDIC-Typen aus dem Paket vollständig als TYPE nutzen (Basistypen, INCLUDE, Tabellentypen) | keines direkt | offen |
 | [FR-008](FR-008-typen-und-klassen-aus-dem-paket.md) | Typen, Konstanten und Klassen anderer Objekte des Pakets nutzen | keines direkt | offen |
 | [FR-009](FR-009-mehrere-pakete-als-quelle.md) | Mehrere Pakete als Quelle für Typen und Klassen | keines direkt | offen |

@@ -158,8 +158,10 @@ pub enum Stmt {
         ty: Ty,
         line: usize,
     },
+    /// `APPEND wert TO tabelle`. Das Ziel ist eine lokale Tabelle (`Target::Var`) oder ein
+    /// Tabellenattribut eines Objekts (`Target::Attr`, FR-006).
     Append {
-        table: String,
+        table: Target,
         value: Expr,
         line: usize,
     },

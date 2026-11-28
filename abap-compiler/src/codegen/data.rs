@@ -254,6 +254,32 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Handle und Zeilentyp eines Tabellenziels aus `APPEND`: lokale Tabelle oder Tabellenattribut
+    /// `obj->attr` (FR-006). Das Attribut wird mit denselben Regeln wie andere Attributzugriffe geprüft
+    /// (Objektreferenz gebunden, Sichtbarkeit).
+    pub(super) fn table_target(
+        &self,
+        target: &Target,
+        line: usize,
+    ) -> CResult<(PointerValue<'ctx>, Elem)> {
+        match target {
+            Target::Var(name) => self.table(name, line),
+            Target::Attr { obj, attr } => {
+                let (p, c) = self.object(obj, line)?;
+                let (fp, fty) = self.field_of(p, c, attr, line)?;
+                match fty {
+                    Ty::Table(e) => {
+                        let h = llvm(self.builder.build_load(self.ptrt, fp, "tab"))?
+                            .into_pointer_value();
+                        Ok((h, e))
+                    }
+                    _ => err(line, format!("'{attr}' is not an internal table")),
+                }
+            }
+            Target::Slice { name, .. } => err(line, format!("'{name}' is not an internal table")),
+        }
+    }
+
     /// Schreibziel auflösen; Typprüfung für Teilfelder.
     pub(super) fn dest(&self, target: &Target, line: usize) -> CResult<Dest<'ctx>> {
         match target {

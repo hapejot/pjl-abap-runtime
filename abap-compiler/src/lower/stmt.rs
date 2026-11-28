@@ -477,9 +477,33 @@ impl Lowerer {
                     });
                     return Ok(());
                 }
-                if toks.iter().any(|token| token.is_punct("->")) {
-                    out.push(Stmt::ExternalOperation {
-                        name: "append_object_attribute".into(),
+                // APPEND wert TO obj->attr: Tabellenattribut eines Objekts (FR-006)
+                let object_target = toks.iter().rposition(|t| t.is_word("TO")).and_then(|to| {
+                    match &toks[to + 1..] {
+                        [obj, arrow, attr]
+                            if obj.kind == Kind::Word
+                                && arrow.is_punct("->")
+                                && attr.kind == Kind::Word =>
+                        {
+                            Some((to, word(obj), word(attr)))
+                        }
+                        _ => None,
+                    }
+                });
+                if let Some((to, obj, attr)) = object_target {
+                    if to < 2 {
+                        return err(line, "APPEND expects 'APPEND value TO obj->attr.'");
+                    }
+                    if toks[1].is_word("INITIAL") {
+                        return err(
+                            line,
+                            "APPEND INITIAL LINE to an object attribute is not supported yet",
+                        );
+                    }
+                    let value = parse_expr(&toks[1..to], line)?;
+                    out.push(Stmt::Append {
+                        table: Target::Attr { obj, attr },
+                        value,
                         line,
                     });
                     return Ok(());
@@ -502,7 +526,7 @@ impl Lowerer {
                 }
                 let value = parse_expr(&toks[1..to], line)?;
                 out.push(Stmt::Append {
-                    table: word(&toks[to + 1]),
+                    table: Target::Var(word(&toks[to + 1])),
                     value,
                     line,
                 });

@@ -1,0 +1,1 @@
+APPEND INITIAL LINE to an object attribute is not supported yet

@@ -69,7 +69,7 @@ Ob ein Schlüsselwort ausführbar ist, hängt vom Fall ab. Unbekannte Anweisunge
 
 - Daten: `DATA`, `CONSTANTS ... VALUE`, `CLEAR`, `MOVE`, `MOVE EXACT`, `SET`, `FIELD-SYMBOLS`, `ASSIGN`, `UNASSIGN`
 - Zeichenketten: `CONCATENATE`, `WRITE`
-- Tabellen: `APPEND`, `READ TABLE` (mit `INDEX`, `ASSIGNING`), `DESCRIBE TABLE ... LINES`, `LOOP AT` (`m4_*`)
+- Tabellen: `APPEND` (auch auf Tabellenattribute `obj->attr`, FR-006, `m23_*`), `READ TABLE` (mit `INDEX`, `ASSIGNING`), `DESCRIBE TABLE ... LINES`, `LOOP AT` (`m4_*`)
 - Kontrollfluss: `IF`/`ELSEIF`/`ELSE`, `CASE`/`WHEN`/`OTHERS`, `DO ... TIMES`, `WHILE`, `EXIT`, `CONTINUE`, `CHECK`
 - Unterprogramme: `PERFORM` mit `USING`/`CHANGING` (`m5_*`)
 - Klassen und Methoden: `CLASS`, `INTERFACE`, `CREATE OBJECT`, `CALL METHOD`, Methodenaufrufe in Ausdrücken, `RETURNING` (`m5*`, `m6*`)
@@ -163,6 +163,15 @@ stand für den Abgleich nicht zur Verfügung. Die Quelle je Fall steht in der Sp
 | `m18_error_table_param_type` | `Type does not match formal parameter: 'lt'` | Festlegung 7 (Typprüfung). Der Fehlertext ist eine Projektfestlegung |
 | `m18_error_importing_table_write` | `Importing parameter 'it' is read-only and cannot be changed` | ABAP-Standard: Schreiben auf IMPORTING ist ein Syntaxfehler (Doku-Ausschnitt). Der Fehlertext ist Projektfestlegung |
 | `m18_error_importing_scalar_write` | `Importing parameter 'iv' is read-only and cannot be changed` | wie oben, für einen Skalar `TYPE i` |
+
+Zu FR-006 (`APPEND` auf ein öffentliches Tabellenattribut `obj->attr`):
+
+| Akzeptanzfall | Ausgabe bzw. Fehler | Quelle |
+|---|---|---|
+| `m23_append_object_attribute` | `eins`, `zwei`, `o2` | ABAP-Standard: `APPEND` von außen auf ein Tabellenattribut, Ausgabe über eine Schleife in der Methode. Das Objekt `o2` ist leer |
+| `m23_error_append_wrong_line_type` | `Work area does not match the table type` | Projektfestlegung. Die ABAP-Regel ist je Release unterschiedlich formuliert und nicht belegt (siehe FR-006) |
+| `m23_error_append_chars_to_struct_table` | `Work area does not match the table type` | Projektfestlegung, wie oben. Zeichenfeld an eine lokale Strukturtabelle |
+| `m23_error_append_initial_line_attribute` | `APPEND INITIAL LINE to an object attribute is not supported yet` | Projektfestlegung: nicht umgesetzt, Übersetzungsfehler statt Laufzeitabbruch |
 
 ## 5c. Verkettete Aufrufe und Komponentenzugriff auf Attribute (FR-003)
 

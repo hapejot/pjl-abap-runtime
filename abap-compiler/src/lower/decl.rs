@@ -1581,7 +1581,7 @@ fn written_in(stmt: &Stmt, names: &[&str]) -> Option<(String, usize)> {
         | Stmt::Create {
             name: target, line, ..
         } => hit(target, *line),
-        Stmt::Append { table, line, .. } => hit(table, *line),
+        Stmt::Append { table, line, .. } => target_base(table).and_then(|n| hit(n, *line)),
         Stmt::Loop {
             target: LoopTarget::Into(name),
             body,
