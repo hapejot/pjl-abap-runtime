@@ -1,0 +1,4 @@
+REPORT ztest.
+DATA d TYPE d.
+START-OF-SELECTION.
+  WRITE / d.

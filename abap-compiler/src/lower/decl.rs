@@ -1165,7 +1165,7 @@ impl Lowerer {
             }
             [t] if t.is_word("c") => Ok(Elem::Char(1)),
             [t] if t.is_word("n") => Ok(Elem::Char(1)),
-            [t] if t.is_word("d") => Ok(Elem::Char(8)),
+            [t] if t.is_word("d") => Ok(Elem::Date),
             [t] if t.is_word("t") => Ok(Elem::Char(6)),
             [t] if t.is_word("x") => Ok(Elem::Char(1)),
             [t] if t.is_word("abap_bool") => Ok(Elem::Char(1)),
@@ -1219,6 +1219,7 @@ impl Lowerer {
                 Some(Ty::Int) => Ok(Elem::Int),
                 Some(Ty::Str) => Ok(Elem::Str),
                 Some(Ty::Char(n)) => Ok(Elem::Char(*n)),
+                Some(Ty::Date) => Ok(Elem::Date),
                 Some(Ty::Struct(i)) => Ok(Elem::Struct(*i)),
                 Some(Ty::Table(_)) => err(
                     line,
@@ -1242,6 +1243,7 @@ impl Lowerer {
                         Some(Ty::Int) => Ok(Elem::Int),
                         Some(Ty::Str) => Ok(Elem::Str),
                         Some(Ty::Char(n)) => Ok(Elem::Char(n)),
+                        Some(Ty::Date) => Ok(Elem::Date),
                         Some(Ty::Struct(i)) => Ok(Elem::Struct(i)),
                         Some(Ty::External(i)) => Ok(Elem::External(i)),
                         Some(Ty::Dynamic) => err(
@@ -1279,6 +1281,7 @@ impl Lowerer {
             Some(Ty::Int) => Ok(Elem::Int),
             Some(Ty::Str) => Ok(Elem::Str),
             Some(Ty::Char(n)) => Ok(Elem::Char(*n)),
+            Some(Ty::Date) => Ok(Elem::Date),
             Some(Ty::Struct(i)) => Ok(Elem::Struct(*i)),
             Some(Ty::Table(_)) => err(
                 line,

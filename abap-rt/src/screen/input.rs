@@ -26,7 +26,7 @@ fn field_buf(field: &Field) -> Result<Vec<char>, &'static str> {
     }
     // SAFETY: Vertrag des Prologs: `field.data` zeigt auf `mem_len` Bytes der Programmvariablen.
     let value = unsafe { value::read(field)? };
-    Ok(value::format(&value, field.width))
+    Ok(value::display_chars(field, &value))
 }
 
 /// Position im Dynpro-Bereich, 1-basiert.
@@ -794,7 +794,7 @@ mod tests {
     fn check_reports_required_and_type_errors_with_field_index() {
         let mut req = field(2, 2, AbapType::Char, 3, INPUT | REQUIRED);
         req.name = "REQ".into();
-        let date = field(4, 2, AbapType::Date, 8, INPUT);
+        let date = field(4, 2, AbapType::Date, 10, INPUT);
         let d = dynpro(vec![req, date]);
         let mut e = editor_for(&d);
         assert_eq!(
@@ -805,7 +805,7 @@ mod tests {
             })
         );
         e.bufs[0] = "ok ".chars().collect();
-        e.bufs[1] = "20231301".chars().collect();
+        e.bufs[1] = "13.13.2023".chars().collect();
         assert_eq!(
             e.check(&d),
             Err(Fault {
@@ -813,7 +813,7 @@ mod tests {
                 error: InputError::Date
             })
         );
-        e.bufs[1] = "20240229".chars().collect();
+        e.bufs[1] = "29.02.2024".chars().collect();
         let ok = e.check(&d).unwrap();
         assert_eq!(ok.len(), 2);
         assert_eq!(ok[0].index, 0);

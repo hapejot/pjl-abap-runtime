@@ -11,8 +11,10 @@ use crate::inspect::model::{xml_blocks, xml_value};
 /// Typ eines DDIC-Felds, soweit der Compiler ihn abbildet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DdicType {
-    /// Zeichenfeld fester Länge (CHAR, NUMC, DATS, TIMS, ...)
+    /// Zeichenfeld fester Länge (CHAR, NUMC, TIMS, ...)
     Char(usize),
+    /// Datum (DATS): 8 Zeichen, Initialwert `00000000` (FR-011)
+    Date,
     /// 4-Byte-Ganzzahl (INT4)
     Int,
     /// Variable Zeichenkette (STRG)
@@ -23,7 +25,7 @@ pub enum DdicType {
 
 /// Konvertierungsroutinen, die `abapc` und `abap-rt` kennen (FR-005 Stufe 1). Eine andere Routine in einer
 /// Domäne ist ein Übersetzungsfehler, wenn ein Feld mit dem Datenelement deklariert wird.
-pub const SUPPORTED_CONVERSION_ROUTINES: &[&str] = &["ALPHA"];
+pub const SUPPORTED_CONVERSION_ROUTINES: &[&str] = &["ALPHA", "DATUM"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ddic {
@@ -44,7 +46,7 @@ fn base_type(block: &str, datatype: &str) -> Option<DdicType> {
     let leng = leng(block);
     match datatype {
         "CHAR" | "NUMC" | "CLNT" | "LANG" | "ACCP" | "CUKY" | "UNIT" => Some(DdicType::Char(leng)),
-        "DATS" => Some(DdicType::Char(8)),
+        "DATS" => Some(DdicType::Date),
         "TIMS" => Some(DdicType::Char(6)),
         "STRG" => Some(DdicType::Str),
         "INT4" => Some(DdicType::Int),
@@ -316,5 +318,34 @@ mod tests {
         let d = from_files(&files);
         assert_eq!(d.elements, vec![("zc".to_string(), DdicType::Char(18))]);
         assert!(d.conversions.is_empty());
+    }
+
+    #[test]
+    fn dats_domain_is_a_date_with_datum_conversion() {
+        // FR-011: DATS wird Datum (8 Stellen, Initialwert 00000000), der CONVEXIT der Domäne ist DATUM
+        let files = vec![
+            (
+                "zd_datum.doma.xml".into(),
+                "<DD01V><DOMNAME>ZD_DATUM</DOMNAME><DATATYPE>DATS</DATATYPE><LENG>000008</LENG>\
+<CONVEXIT>DATUM</CONVEXIT></DD01V>"
+                    .into(),
+            ),
+            (
+                "ze_datum.dtel.xml".into(),
+                "<DD04V><ROLLNAME>ZE_DATUM</ROLLNAME><DOMNAME>ZD_DATUM</DOMNAME></DD04V>".into(),
+            ),
+        ];
+        let d = from_files(&files);
+        assert!(d.skipped.is_empty(), "{:?}", d.skipped);
+        assert_eq!(d.elements, vec![("ze_datum".to_string(), DdicType::Date)]);
+        assert_eq!(
+            d.conversions,
+            vec![("ze_datum".to_string(), "DATUM".to_string())]
+        );
+    }
+
+    #[test]
+    fn datum_is_a_supported_conversion_routine() {
+        assert!(SUPPORTED_CONVERSION_ROUTINES.contains(&"DATUM"));
     }
 }

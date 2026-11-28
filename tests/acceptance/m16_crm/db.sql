@@ -31,9 +31,9 @@ INSERT INTO zkontakt (knr, kunnr, vorname, nachname, email, telefon) VALUES (1, 
 INSERT INTO zkontakt (knr, kunnr, vorname, nachname, email, telefon) VALUES (2, 1, 'Jens', 'Meier', 'jens.meier@nordlicht.example', '040 1234501');
 INSERT INTO zkontakt (knr, kunnr, vorname, nachname, email, telefon) VALUES (3, 2, 'Lena', 'Vogel', 'lena.vogel@rheinbau.example', '0221 987600');
 INSERT INTO zkontakt (knr, kunnr, vorname, nachname, email, telefon) VALUES (4, 3, 'Tobias', 'Krause', 'tobias.krause@alpenwerk.example', '089 555000');
-INSERT INTO zchance (cnr, kunnr, titel, wert, phase, abschluss) VALUES (1, 1, 'Lagerhalle Ausbau', 50000, 'offen', '');
+INSERT INTO zchance (cnr, kunnr, titel, wert, phase, abschluss) VALUES (1, 1, 'Lagerhalle Ausbau', 50000, 'offen', '00000000');
 INSERT INTO zchance (cnr, kunnr, titel, wert, phase, abschluss) VALUES (2, 1, 'Software-Wartung', 12000, 'gewonnen', '20260315');
-INSERT INTO zchance (cnr, kunnr, titel, wert, phase, abschluss) VALUES (3, 2, 'Maschinenpark', 80000, 'offen', '');
+INSERT INTO zchance (cnr, kunnr, titel, wert, phase, abschluss) VALUES (3, 2, 'Maschinenpark', 80000, 'offen', '00000000');
 INSERT INTO zchance (cnr, kunnr, titel, wert, phase, abschluss) VALUES (4, 2, 'Gabelstapler', 25000, 'verloren', '20260201');
 INSERT INTO zchance (cnr, kunnr, titel, wert, phase, abschluss) VALUES (5, 3, 'Werkserweiterung', 150000, 'gewonnen', '20260910');
-INSERT INTO zchance (cnr, kunnr, titel, wert, phase, abschluss) VALUES (6, 3, 'Schulungen', 8000, 'offen', '');
+INSERT INTO zchance (cnr, kunnr, titel, wert, phase, abschluss) VALUES (6, 3, 'Schulungen', 8000, 'offen', '00000000');

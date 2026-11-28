@@ -51,7 +51,7 @@ Eine Kopie für den Akzeptanzfall liegt in `tests/acceptance/m16_crm/ddic/`.
 
 | Objekt | Dateien | Inhalt |
 |---|---|---|
-| Domänen `zd_*` (DOMA) | `zd_*.doma.xml` | `INT4` für Nummern und Wert (`ZD_KUNNR`, `ZD_KNR`, `ZD_CNR`, `ZD_WERT`), `CHAR` für Texte und Phase (`ZD_NAME` 30, `ZD_ORT` 30, `ZD_BRANCHE` 20, `ZD_VORNAME` 20, `ZD_NACHNAME` 30, `ZD_EMAIL` 40, `ZD_TELEFON` 20, `ZD_TITEL` 30, `ZD_PHASE` 10, `ZD_DATUM` 8) |
+| Domänen `zd_*` (DOMA) | `zd_*.doma.xml` | `INT4` für Nummern und Wert (`ZD_KUNNR`, `ZD_KNR`, `ZD_CNR`, `ZD_WERT`), `CHAR` für Texte und Phase (`ZD_NAME` 30, `ZD_ORT` 30, `ZD_BRANCHE` 20, `ZD_VORNAME` 20, `ZD_NACHNAME` 30, `ZD_EMAIL` 40, `ZD_TELEFON` 20, `ZD_TITEL` 30, `ZD_PHASE` 10), `DATS` für `ZD_DATUM` mit `CONVEXIT` `DATUM` (FR-011) |
 | Datenelemente `ze_*` (DTEL) | `ze_*.dtel.xml` | je Element eine Domäne, gleicher Name ohne Präfix (`ZE_KUNNR` zeigt auf `ZD_KUNNR`) |
 | Tabellen (TABL) | `zkunde.tabl.xml`, `zkontakt.tabl.xml`, `zchance.tabl.xml` | Felder über die `ze_*`-Elemente. Spaltenfolge und Namen wie in `db.sql` |
 
@@ -73,12 +73,12 @@ Verwendung in `prog.abap`:
 
 Abweichungen von der Vorlage:
 
-- `ZD_DATUM` ist `CHAR 8` und nicht `DATS`. Der Grund ist die Abschlussprüfung: offene Verkaufschancen haben
-  einen leeren Abschluss, und `DATS` würde im SAP-System als `00000000` gelten. Die Beispieldaten bleiben bei
-  Leerzeichen, der Ablauf ist gleich.
+- `ZD_DATUM` ist `DATS` (FR-011), mit der Konvertierungsroutine `CONVEXIT` `DATUM` (Projektroutine). Offene
+  Verkaufschancen haben den Abschluss `00000000` in der Datenbank (Initialwert, wie in ABAP). Im Dynpro und bei der
+  Ausgabe erscheinen sie als Leerzeichen, `20261120` als `20.11.2026`.
 - `ZD_KUNNR` ist `INT4` (Vorgabe des Auftrags, passend zu `INTEGER` in `db.sql`). Im echten System wäre das
   üblicherweise ein Zeichenfeld, das ist eine Vereinfachung.
-- Eine Konvertierungsroutine (`CONVEXIT`) ist nicht gesetzt. Sonst würde `WRITE` die Ausgabe ändern.
+- Die übrigen Domänen haben keine Konvertierungsroutine. Sonst würde `WRITE` die Ausgabe ändern.
 
 Lücken, die der Compiler hat:
 

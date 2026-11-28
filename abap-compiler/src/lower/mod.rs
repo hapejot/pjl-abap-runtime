@@ -462,6 +462,7 @@ impl Lowerer {
         fn ty(t: &DdicType) -> Ty {
             match t {
                 DdicType::Char(n) => Ty::Char(*n),
+                DdicType::Date => Ty::Date,
                 DdicType::Int => Ty::Int,
                 DdicType::Packed { bytes, scale } => Ty::Packed {
                     bytes: *bytes,

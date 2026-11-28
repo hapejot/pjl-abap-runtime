@@ -423,6 +423,12 @@ impl<'ctx> Codegen<'ctx> {
                             ],
                         )?;
                     }
+                    Dest::Date(p) => {
+                        llvm(
+                            self.builder
+                                .build_store(p, self.const_chars(DATE_INITIAL, DATE_LEN)),
+                        )?;
+                    }
                     Dest::Str(p) => {
                         let empty = self.empty_string_now()?;
                         llvm(self.builder.build_store(p, empty))?;
@@ -444,13 +450,21 @@ impl<'ctx> Codegen<'ctx> {
                 let Some(value) = value else {
                     return Ok(());
                 };
+                // Datum `d` wird immer als TT.MM.JJJJ ausgegeben (FR-011), auch ohne Konvertierungsroutine
+                let is_date = self.date_ref(value)?.is_some();
                 let v = self.eval(value, *line)?;
                 match (conversion.as_deref(), v) {
+                    (None, Val::Chars(p, n)) if is_date => {
+                        self.call_void(self.rt.write_date, &[p.into(), self.len(n).into()])
+                    }
                     (None, v) => self.write_value(v, *line),
                     (Some("ALPHA"), Val::Chars(p, n)) => self.call_void(
                         self.rt.write_convexit_alpha,
                         &[p.into(), self.len(n).into()],
                     ),
+                    (Some("DATUM"), Val::Chars(p, n)) => {
+                        self.call_void(self.rt.write_date, &[p.into(), self.len(n).into()])
+                    }
                     (Some(routine), _) => err(
                         *line,
                         format!("Conversion routine '{routine}' needs a character field"),
@@ -595,6 +609,7 @@ impl<'ctx> Codegen<'ctx> {
         let (kind, len): (u64, u64) = match ty {
             Ty::Int => (1, 4),
             Ty::Char(n) => (2, n as u64),
+            Ty::Date => (2, DATE_LEN as u64),
             Ty::Str => (3, 0),
             Ty::Struct(_) => (4, self.size_of(ty)),
             _ => return err(line, "ASSIGN to this type is not supported yet"),
@@ -738,6 +753,18 @@ impl<'ctx> Codegen<'ctx> {
                 Val::Mem(..) => err(line, "Structure cannot be assigned to an integer field"),
                 _ => err(line, "Text cannot be assigned to an integer field"),
             },
+            // Datum (FR-011): Zuweisung wie an ein Zeichenfeld der Länge 8, danach Regel für Leerzeichen
+            Dest::Date(p) => {
+                // Ganze Zahl an d: Verhalten nicht belegt (nur 0 ist in der Doku genannt), daher kein stiller Wert
+                if matches!(v, Val::Int(_)) {
+                    return err(line, "Assignment of an integer to a date field is not supported yet");
+                }
+                self.store(Dest::Chars(p, DATE_LEN), v, line)?;
+                self.call_void(
+                    self.rt.date_normalize,
+                    &[p.into(), self.len(DATE_LEN).into()],
+                )
+            }
             Dest::Chars(p, n) => match v {
                 Val::Ref(..) | Val::Iface(..) => err(
                     line,

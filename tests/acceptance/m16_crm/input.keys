@@ -88,7 +88,7 @@ SNAPSHOT
 KEY F11
 SNAPSHOT
 FIELD ZABSCHLUSS
-TYPE '20261120'
+TYPE '20.11.2026'
 KEY F11
 SNAPSHOT
 ' Verkaufschance 4 (verloren) wählen. Löschen mit Nein (F12), dann mit Ja (F5).

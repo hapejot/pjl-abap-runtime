@@ -9,6 +9,8 @@ pub enum Ty {
     Int,
     /// Zeichenfeld fester Länge (in Zeichen)
     Char(usize),
+    /// Datum `d` (DATS): 8 Zeichen im Speicher, Initialwert `00000000` (FR-011)
+    Date,
     /// Variabel lange Zeichenkette
     Str,
     /// Interne Tabelle mit Zeilen dieses Typs
@@ -42,6 +44,8 @@ pub struct LoopFilter {
 pub enum Elem {
     Int,
     Char(usize),
+    /// Datum `d` (DATS), FR-011
+    Date,
     Str,
     Struct(usize),
     External(usize),
@@ -52,6 +56,7 @@ impl Elem {
         match self {
             Elem::Int => Ty::Int,
             Elem::Char(n) => Ty::Char(n),
+            Elem::Date => Ty::Date,
             Elem::Str => Ty::Str,
             Elem::Struct(i) => Ty::Struct(i),
             Elem::External(i) => Ty::External(i),

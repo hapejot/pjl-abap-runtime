@@ -28,8 +28,26 @@ Akzeptanzfälle unter `tests/acceptance/` (157 Fälle).
 | `REF TO <klasse>` | Zeiger auf Objekt | `CREATE OBJECT` legt es an |
 | Feldsymbole | `FIELD-SYMBOLS`, `ASSIGN`, auch dynamisch | belegt: `m9*`, `m4c_is_assigned` |
 
-`n`, `d` und `t` werden über DDIC als Zeichenfelder fester Länge abgebildet (`NUMC`, `DATS`, `TIMS`).
+`n` und `t` werden über DDIC als Zeichenfelder fester Länge abgebildet (`NUMC`, `TIMS`).
 Eine eigenständige Numerik für `n` gibt es nicht.
+
+**Datum `d` (`DATS`, FR-011):** eigener Typ `Ty::Date`, nicht mehr `c(8)`. Speicher 8 Zeichen `JJJJMMTT`.
+- Initialwert `00000000` bei Deklaration, in Strukturen, Attributen und Tabellenzeilen. `CLEAR` setzt darauf zurück.
+  `IS INITIAL` ist wahr genau bei `00000000`. Belegt: `m24_date_initial_display`, `m24_date_is_initial`,
+  `m24_date_struct_attr_table`, `m24_date_clear`.
+- Zuweisung eines Zeichenwerts: enthält der Wert ein Leerzeichen (auch leer oder blank), wird `00000000` gesetzt.
+  Festlegung des Auftraggebers, belegt: `m24_date_blank_assign`. Die Doku sagt nur, dass die ersten acht Stellen als
+  `JJJJMMTT` gelesen werden.
+- Ganze Zahl an `d`: Übersetzungsfehler. Das Verhalten ist nur für 0 belegt. Belegt: `m24_error_date_from_integer`.
+- Ausgabe (`WRITE`): immer 10 Zeichen. Initialwert als Leerzeichen, sonst `TT.MM.JJJJ` (`20261120` → `20.11.2026`).
+  Projektfestlegung, das SAP-Format ist benutzerabhängig. Belegt: `m24_date_display_format`, `m24_date_ddic_convexit`.
+- Teilfeld `d+4(2)` ist erlaubt (Ergebnis `n`), belegt: `m24_date_display_format`.
+- DDIC: `DATS` wird `d`. Die Domäne `zd_datum` trägt den CONVEXIT `DATUM` (Projektroutine). Belegt:
+  `m24_date_ddic_convexit`.
+- Datenbank: ein `DATS`-Wert mit Leerzeichen wird beim Lesen zu `00000000`. Dynpro: Anzeige 10 Zeichen,
+  Eingabe nur `TT.MM.JJJJ` oder leer (Annahme, siehe FR-011).
+- Die SAP-Doku belegt im Wesentlichen den Initialwert `00000000` (Keyword-Dokumentation, als Snippet). Alle übrigen
+  Aussagen oben sind Festlegungen oder Annahmen, siehe `doc/feature-requests/FR-011-datum-initialwert.md`.
 
 Unbekannte Typnamen sind ein Übersetzungsfehler mit Zeile (FR-010): `DATA x TYPE zfoo.` meldet `Unknown type 'zfoo'`,
 `DATA x TYPE zcl_nix=>ty_foo.` meldet `Type 'zcl_nix=>ty_foo' is not defined`. Bekannt sind Quelle, Includes und

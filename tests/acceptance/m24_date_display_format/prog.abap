@@ -1,0 +1,6 @@
+REPORT ztest.
+DATA d TYPE d.
+START-OF-SELECTION.
+  d = '20261120'.
+  WRITE / d.
+  WRITE / d+4(2).

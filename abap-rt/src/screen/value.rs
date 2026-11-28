@@ -127,6 +127,18 @@ fn right_aligned(text: &str, width: usize) -> Vec<char> {
     out
 }
 
+/// Anzeigetext eines Feldes (FR-011 für `d`): Datum als `TT.MM.JJJJ` auf der festen Anzeigelänge, alle anderen
+/// Typen wie `format`.
+pub fn display_chars(field: &Field, value: &Value) -> Vec<char> {
+    match (field.ty, value) {
+        (AbapType::Date, Value::Text(units)) => crate::date::date_output_field(units)
+            .iter()
+            .map(|&u| unit_char(u))
+            .collect(),
+        _ => format(value, field.width),
+    }
+}
+
 /// Anzeigetext des Werts in der Breite `width` (Abschnitt 4.7). Zeichen links, Zahlen rechts.
 pub fn format(value: &Value, width: usize) -> Vec<char> {
     match value {
@@ -165,7 +177,15 @@ pub fn accepts(field: &Field, buf: &[char], pos: usize, ch: char) -> bool {
     let elsewhere = |c: char| buf.iter().enumerate().any(|(i, &b)| i != pos && b == c);
     match field.ty {
         AbapType::Char => true,
-        AbapType::Num | AbapType::Date | AbapType::Time => ch.is_ascii_digit(),
+        // Datum im Anzeigeformat TT.MM.JJJJ (FR-011): Punkt an Position 2 und 5, sonst Ziffern
+        AbapType::Date => {
+            if pos == 2 || pos == 5 {
+                ch == '.'
+            } else {
+                ch.is_ascii_digit()
+            }
+        }
+        AbapType::Num | AbapType::Time => ch.is_ascii_digit(),
         AbapType::Int => ch.is_ascii_digit() || (ch == '-' && !elsewhere('-')),
         AbapType::Packed => {
             ch.is_ascii_digit()
@@ -192,25 +212,28 @@ pub fn parse(field: &Field, buf: &[char]) -> Result<Value, InputError> {
             }
             Ok(Value::Text(zero_filled(&stripped, field.length)))
         }
+        // Datum (FR-011): Anzeigeformat TT.MM.JJJJ, leeres Feld ist der Initialwert 00000000
         AbapType::Date => {
-            let text = if stripped.is_empty() {
-                "00000000".to_string()
-            } else {
-                buf.iter().collect()
-            };
-            if text == "00000000" {
-                return Ok(units_of(&text));
+            if stripped.is_empty() {
+                return Ok(units_of("00000000"));
             }
-            if text.len() != 8 || !text.bytes().all(|b| b.is_ascii_digit()) {
+            let chars: Vec<char> = buf.to_vec();
+            let shape_ok = chars.len() == 10
+                && chars.iter().enumerate().all(|(i, &c)| match i {
+                    2 | 5 => c == '.',
+                    _ => c.is_ascii_digit(),
+                });
+            if !shape_ok {
                 return Err(InputError::Date);
             }
-            let year: u32 = text[0..4].parse().map_err(|_| InputError::Date)?;
-            let month: u32 = text[4..6].parse().map_err(|_| InputError::Date)?;
-            let day: u32 = text[6..8].parse().map_err(|_| InputError::Date)?;
+            let text: String = chars.iter().collect();
+            let day: u32 = text[0..2].parse().map_err(|_| InputError::Date)?;
+            let month: u32 = text[3..5].parse().map_err(|_| InputError::Date)?;
+            let year: u32 = text[6..10].parse().map_err(|_| InputError::Date)?;
             if !valid_date(year, month, day) {
                 return Err(InputError::Date);
             }
-            Ok(units_of(&text))
+            Ok(units_of(&format!("{year:04}{month:02}{day:02}")))
         }
         AbapType::Time => {
             let text = if stripped.is_empty() {
@@ -384,26 +407,61 @@ mod tests {
     }
 
     #[test]
-    fn date_accepts_valid_calendar_dates() {
-        let f = field(AbapType::Date, 8, 0);
-        assert_eq!(text_of(&parse(&f, &chars("20240229")).unwrap()), "20240229");
-        assert_eq!(text_of(&parse(&f, &chars("00000000")).unwrap()), "00000000");
-        assert!(is_initial(&f, &parse(&f, &chars("        ")).unwrap()));
+    fn date_accepts_valid_calendar_dates_in_display_format() {
+        // FR-011: Eingabe im Anzeigeformat TT.MM.JJJJ, gespeichert als JJJJMMTT
+        let f = field(AbapType::Date, 10, 0);
+        assert_eq!(
+            text_of(&parse(&f, &chars("29.02.2024")).unwrap()),
+            "20240229"
+        );
+        assert_eq!(
+            text_of(&parse(&f, &chars("20.11.2026")).unwrap()),
+            "20261120"
+        );
+    }
+
+    #[test]
+    fn date_blank_input_is_initial_zeros() {
+        // FR-011, Festlegung 2: leere Eingabe ergibt den Initialwert 00000000
+        let f = field(AbapType::Date, 10, 0);
+        assert_eq!(
+            text_of(&parse(&f, &chars("          ")).unwrap()),
+            "00000000"
+        );
+        assert!(is_initial(&f, &parse(&f, &chars("          ")).unwrap()));
     }
 
     #[test]
     fn date_rejects_invalid_dates_and_partial_input() {
-        let f = field(AbapType::Date, 8, 0);
+        let f = field(AbapType::Date, 10, 0);
         for bad in [
-            "20230229", "20231301", "20230001", "20231200", "00001231", "2023123 ", "2023",
+            "29.02.2023",
+            "13.13.2023",
+            "00.01.2023",
+            "31.12.0000",
+            "31.04.2023",
+            "20.11.2026 ",
+            "20.11.202",
+            "20261120  ",
+            "20-11-2026",
         ] {
-            let buf: Vec<char> = if bad.len() == 8 {
-                chars(bad)
-            } else {
-                chars(&format!("{bad:<8}"))
-            };
+            let buf: Vec<char> = chars(&format!("{bad:<10}"));
             assert_eq!(parse(&f, &buf), Err(InputError::Date), "input {bad:?}");
         }
+    }
+
+    #[test]
+    fn date_display_is_ten_characters_with_initial_as_blanks() {
+        // FR-011: Anzeige fest TT.MM.JJJJ, Initialwert als 10 Leerzeichen
+        let f = field(AbapType::Date, 10, 0);
+        let value = Value::Text(units_of_str("20261120"));
+        assert_eq!(display_chars(&f, &value), chars("20.11.2026"));
+        let zero = Value::Text(units_of_str("00000000"));
+        assert_eq!(display_chars(&f, &zero), chars("          "));
+    }
+
+    fn units_of_str(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
     }
 
     #[test]

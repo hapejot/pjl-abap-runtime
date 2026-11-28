@@ -206,7 +206,7 @@ Die Länge kommt immer aus dem ABAP-Datentyp, nicht aus der `.dynp`.
 |---|---|---|
 | `c` (`LENGTH n`) | links, Leerzeichen am Ende | beliebige Zeichen |
 | `n` (`NUMC`, DDIC) | rechts, mit Ziffern | nur Ziffern |
-| `d` (`DATS`, DDIC) | `JJJJMMTT`, Länge 8 | Ziffern, Prüfung als Datum beim PAI |
+| `d` (`DATS`, DDIC) | Anzeige `TT.MM.JJJJ`, Länge 10 (fest). Speicher `JJJJMMTT`, 8 Zeichen (FR-011) | Eingabe `TT.MM.JJJJ` oder leer, Prüfung als Datum beim PAI (Annahme, FR-011) |
 | `t` (`TIMS`, DDIC) | `HHMMSS`, Länge 6 | Ziffern, Prüfung als Uhrzeit beim PAI |
 | `i` | Feldbreite 11: 10 Ziffern rechtsbündig, danach Stelle 11 für `-` (nur bei negativen Werten, sonst Leerzeichen) | Ziffern mit optionalem `-` vorne oder hinten |
 | `p` / `DEC` | rechtsbündig, Nachkommastellen | Ziffern, `.` als Dezimaltrenner |

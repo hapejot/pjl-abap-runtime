@@ -13,6 +13,9 @@ impl<'ctx> Codegen<'ctx> {
                 self.compare(*op, x, y, line)
             }
             Cond::Initial(value) => {
+                if let Some(pointer) = self.date_ref(value)? {
+                    return self.is_initial_date_at(pointer);
+                }
                 let value = self.eval(value, line)?;
                 self.is_initial(value, line)
             }
@@ -432,11 +435,15 @@ impl<'ctx> Codegen<'ctx> {
             }
             Expr::Slice { name, off, len } => {
                 let (p, ty) = self.data(name, line)?;
-                let Ty::Char(n) = ty else {
-                    return err(
-                        line,
-                        format!("Substring only possible for character fields: '{name}'"),
-                    );
+                let n = match ty {
+                    Ty::Char(n) => n,
+                    Ty::Date => DATE_LEN,
+                    _ => {
+                        return err(
+                            line,
+                            format!("Substring only possible for character fields: '{name}'"),
+                        )
+                    }
                 };
                 if *off > n || *len > n - *off {
                     return err(
@@ -539,6 +546,44 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Zeiger auf den Speicher, wenn der Ausdruck ein Datum `d` (Variable, Attribut oder Teilfeld-freie
+    /// Referenz) bezeichnet. `None` für alle anderen Ausdrücke (FR-011).
+    pub(super) fn date_ref(&self, e: &Expr) -> CResult<Option<PointerValue<'ctx>>> {
+        match e {
+            Expr::Var(name) => match self.data(name, 0) {
+                Ok((p, Ty::Date)) => Ok(Some(p)),
+                _ => Ok(None),
+            },
+            Expr::Attr { obj, attr } => {
+                let Ok((p, c)) = self.object(obj, 0) else {
+                    return Ok(None);
+                };
+                match self.field_of(p, c, attr, 0) {
+                    Ok((fp, Ty::Date)) => Ok(Some(fp)),
+                    _ => Ok(None),
+                }
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// `IS INITIAL` für ein Datum im Speicher: wahr bei `00000000` (FR-011).
+    pub(super) fn is_initial_date_at(
+        &mut self,
+        pointer: PointerValue<'ctx>,
+    ) -> CResult<IntValue<'ctx>> {
+        let result = self.call_int(
+            self.rt.is_initial_date,
+            &[pointer.into(), self.len(DATE_LEN).into()],
+        )?;
+        llvm(self.builder.build_int_compare(
+            IntPredicate::NE,
+            result,
+            self.i32t.const_zero(),
+            "is_initial_date",
+        ))
+    }
+
     fn is_initial(&mut self, value: Val<'ctx>, line: usize) -> CResult<IntValue<'ctx>> {
         match value {
             Val::Int(value) => llvm(self.builder.build_int_compare(
@@ -592,8 +637,12 @@ impl<'ctx> Codegen<'ctx> {
                         index as u32,
                         "initial_field",
                     ))?;
-                    let value = self.load_val(field, *ty, line)?;
-                    let initial = self.is_initial(value, line)?;
+                    let initial = if matches!(ty, Ty::Date) {
+                        self.is_initial_date_at(field)?
+                    } else {
+                        let value = self.load_val(field, *ty, line)?;
+                        self.is_initial(value, line)?
+                    };
                     result = llvm(self.builder.build_and(result, initial, "initial_and"))?;
                 }
                 Ok(result)

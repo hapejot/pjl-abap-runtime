@@ -1083,12 +1083,13 @@ mod tests {
 
     #[test]
     fn invalid_date_is_reported_and_value_is_not_written() {
-        let h = Harness::new("FIELD ZDATUM\nTYPE '20231301'\nKEY ENTER\nSNAPSHOT\nKEY F3\n");
+        let h = Harness::new("FIELD ZDATUM\nTYPE '13.13.2023'\nKEY ENTER\nSNAPSHOT\nKEY F3\n");
         install_status();
         let mut mem = chars_mem("00000000", 8);
         let mut field = char_field("ZDATUM", 2, 2, 8, INPUT, &mut mem);
         field.ty = AbapType::Date;
-        field.width = 8;
+        field.length = 10;
+        field.width = 10;
         h.install(dynpro(
             100,
             vec![field],
@@ -1543,7 +1544,7 @@ mod tests {
 
     #[test]
     fn structure_components_are_fields_at_their_own_addresses() {
-        let h = Harness::new("FIELD ZC\nTYPE 'X'\nFIELD ZD\nTYPE '2025'\nKEY ENTER\n");
+        let h = Harness::new("FIELD ZC\nTYPE 'X'\nFIELD ZD\nTYPE '01.01.2025'\nKEY ENTER\n");
         // Struktur ZREC ab Offset 4 im Speicher: CHAR 4 bei 0 (8 Bytes), INT bei 8 (4 Bytes), DATS bei 12 (16 Bytes).
         // Die Bytes davor und danach sind Randmarken und dürfen sich nicht ändern.
         let base = 4usize;
@@ -1582,11 +1583,11 @@ mod tests {
                 row: 4,
                 col: 2,
                 ty: AbapType::Date,
-                length: 8,
+                length: 10,
                 decimals: 0,
                 attrs: INPUT,
                 data: VarPtr(d),
-                width: 8,
+                width: 10,
             },
         ];
         h.install(dynpro(

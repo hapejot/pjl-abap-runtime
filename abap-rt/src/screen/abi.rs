@@ -212,7 +212,16 @@ fn normalize_length(
             }
             Ok((length, 0))
         }
-        AbapType::Date => Ok((8, 0)),
+        // Datum: feste Anzeigelänge TT.MM.JJJJ (FR-011). Der Speicher bleibt 8 Zeichen.
+        AbapType::Date => {
+            if length != crate::date::DATE_DISPLAY_LEN {
+                return Err(format!(
+                    "date length must be {}",
+                    crate::date::DATE_DISPLAY_LEN
+                ));
+            }
+            Ok((length, 0))
+        }
         AbapType::Time => Ok((6, 0)),
         AbapType::Int => Ok((4, 0)),
         AbapType::Packed => {

@@ -853,7 +853,8 @@ ENDGUISTATUS
     #[test]
     fn numeric_types_have_expected_width_and_abi_codes() {
         assert_eq!(FieldType::Numc(4).abi_code(), Some(1));
-        assert_eq!(FieldType::Date.width(), Some(8));
+        assert_eq!(FieldType::Date.width(), Some(10));
+        assert_eq!(FieldType::Date.abi_length(), Some(10));
         assert_eq!(FieldType::Time.abi_length(), Some(6));
         assert_eq!(FieldType::Int.abi_length(), Some(10));
         let packed = FieldType::Packed {

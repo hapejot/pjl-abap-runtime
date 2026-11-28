@@ -7,6 +7,7 @@
 //! Strings (`TYPE string`) sind Handles auf `RtStr`. Sie werden nicht freigegeben (kein GC).
 
 pub mod convexit;
+pub mod date;
 pub mod decimal;
 pub mod packed;
 pub mod screen;

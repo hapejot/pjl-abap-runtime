@@ -61,7 +61,7 @@ pub enum FieldType {
     Char(usize),
     /// `n` mit Länge in Ziffern
     Numc(usize),
-    /// `d` (DATS): 8 Zeichen
+    /// `d` (DATS): Anzeige fest 10 Zeichen `TT.MM.JJJJ`, Speicher 8 Zeichen (FR-011)
     Date,
     /// `t` (TIMS): 6 Zeichen
     Time,
@@ -93,7 +93,7 @@ impl FieldType {
     pub fn abi_length(self) -> Option<usize> {
         match self {
             FieldType::Char(n) | FieldType::Numc(n) => Some(n),
-            FieldType::Date => Some(8),
+            FieldType::Date => Some(10),
             FieldType::Time => Some(6),
             FieldType::Int => Some(10),
             FieldType::Packed { bytes, .. } => Some(2 * bytes - 1),
@@ -113,7 +113,7 @@ impl FieldType {
     pub fn width(self) -> Option<usize> {
         match self {
             FieldType::Char(n) | FieldType::Numc(n) => Some(n),
-            FieldType::Date => Some(8),
+            FieldType::Date => Some(10),
             FieldType::Time => Some(6),
             FieldType::Int => Some(11),
             FieldType::Packed { bytes, decimals } => {

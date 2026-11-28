@@ -1,57 +1,97 @@
 # FR-011: Initialwert des Datumstyps `d` (DATS) wie in ABAP
 
-Status: offen
-Beispiel: poc-crm (Feld `abschluss` der Tabelle `zchance`, Domäne `zd_datum`). Die DDIC-Datei ist noch `CHAR 8`.
-Stelle im Compiler: `abap-compiler/src/ddic.rs` (`base_type`: `DATS` wird heute `Char(8)`),
-`abap-compiler/src/lower/decl.rs` (`d` wird `Elem::Char(8)`, Zeile 1152), `abap-compiler/src/codegen/emit.rs`
-(Initialisierung mit Leerzeichen, Zeile 85), `abap-compiler/src/lower/screen.rs` (Dynpro `d` als `FieldType::Date`).
+Status: umgesetzt (2026-11-28). Offene Punkte siehe unten.
+Beispiel: poc-crm (Feld `abschluss` der Tabelle `zchance`, Domäne `zd_datum`, jetzt DATS).
 
-## Problem
-Ein Datumsfeld wird wie ein Zeichenfeld mit 8 Stellen behandelt. Sein Anfangswert ist deshalb Leerzeichen
-(`'        '`). In ABAP ist der Anfangswert eines Datums `00000000`. Folgen:
-
-- Eine Variable `DATA d TYPE d.` enthält nach der Deklaration `        `, nicht `00000000`.
-- `IS INITIAL` auf ein Datum ist heute wahr für Leerzeichen. Das stimmt mit ABAP nur zufällig überein.
-- Ein Datum aus der Datenbank ohne Wert wird in ABAP zu `00000000`, hier zu Leerzeichen. Die Prüfung
-  „Datum fehlt“ im Beispiel (`IS INITIAL`) würde sonst auf den Datenbankwert `00000000` nicht ansprechen.
+## Problem (vor der Umsetzung)
+Ein Datumsfeld wurde wie ein Zeichenfeld mit 8 Stellen behandelt. Sein Anfangswert war Leerzeichen. In ABAP ist der
+Anfangswert eines Datums `00000000`. Folgen waren: `IS INITIAL` auf frischem Datum war nur zufällig wahr, ein Datum
+aus der Datenbank ohne Wert ergab Leerzeichen statt `00000000`.
 
 ## Echtes ABAP
-Variablen werden bei der Deklaration mit dem typspezifischen Anfangswert gefüllt. Für `d` ist das `00000000`,
-für `t` ist es `000000`, für Ganzzahlen `0`, für Zeichen Leerzeichen. Das gilt ebenso für Attribute, für
-Komponenten von Strukturen und für Zeilen, die mit `INITIAL LINE` erzeugt werden. `CLEAR` setzt nur auf den
-Anfangswert zurück und ist nicht nötig, um ihn zu erhalten. Belegt durch die ABAP-Schlüsselwortdokumentation
-(Stichworte „Initial values“, „Data type d“, „CLEAR“). Die Fundstelle ist noch nicht im Repo festgehalten.
+- Initialwert `00000000` (ABAP-Schlüsselwortdokumentation, Eingebaute Typen). Belegt als Snippet, nicht am Volltext
+  geprüft (Recherche 2026-11-28, kein Fetch-Werkzeug).
+- `IS INITIAL` ist wahr, wenn das Feld den Initialwert seines Typs enthält. Für `d` also genau bei `00000000`
+  (Definition belegt, Folgerung abgeleitet).
+- `CLEAR` setzt auf den typabhängigen Initialwert, also `00000000` (belegt).
+- Offset- und Längenzugriff `d+4(2)` ist erlaubt, das Ergebnis ist `n` (belegt, Snippet).
+- Nicht belegt: Zuweisung von Zeichenwerten mit Leerzeichen, Zuweisung ungültiger Zeichenwerte, Zuweisung von
+  Ganzzahlen (außer 0), Anzeige des Initialwerts, Anzeigeformat (in SAP benutzerabhängig).
 
-## Vorschlag für abapc
-- `DATS` und `d` erhalten einen eigenen Typ im Compiler mit Anfangswert `00000000`, statt `Char(8)`.
-- Der Anfangswert gilt bei der Deklaration für Variablen, Attribute, Strukturkomponenten, Tabellenzeilen
-  (`INITIAL LINE`) und Parameter ohne Vorgabe. `CLEAR` setzt auf denselben Wert zurück.
-- `IS INITIAL` vergleicht mit `00000000`.
-- Datenbank (Festlegung des Nutzers, 2026-11-28): Die Datenbank bekommt den Wert der Variablen 1:1. Ein initiales
-  `d` wird als acht Nullen geschrieben, und so wird es auch gelesen. Keine Sonderabbildung für leere Werte.
-- Anzeige (Festlegung des Nutzers): Bei der Ausgabe (WRITE, Dynpro) setzt eine Konvertierungsroutine den Wert
-  um. Der Initialwert `00000000` wird als Leerzeichen angezeigt. Andere Werte werden im Format `TT.MM.JJJJ`
-  ausgegeben, also `20.11.2026` für `20261120`. Die Routine ist eine Konvertierungsroutine wie bei FR-005
-  (`ALPHA`) und nutzt denselben Mechanismus.
-- Sprachneutralität: Der Kern des Compilers bleibt ohne Sprachabhängigkeiten (`CLAUDE.md`). Eine sprach- oder
-  locale-abhängige Ausgabe ist später über Konvertierungsroutinen denkbar, wird aber nicht in diesem FR umgesetzt.
-  Das Format `TT.MM.JJJJ` ist fest.
-- Abhängigkeit: Die DDIC-Domäne `zd_datum` wird dafür von `CHAR` auf `DATS` umgestellt (eine Datei). Das
-  muss mit dieser FR gemeinsam erfolgen, sonst verhält sich das Datum vorher wie vorher.
+## Umsetzung
+- Compiler: neuer Typ `Ty::Date` und `Elem::Date` (`lower/ir.rs`), `DdicType::Date` für `DATS` (`ddic.rs`). `d` ist
+  kein Zeichenfeld mehr. Speicher 8 Zeichen, Initialwert `00000000` bei Deklaration, Attribut, Strukturkomponente,
+  Tabellenzeile (`codegen/layout.rs`, `codegen/decl.rs`).
+- Zuweisung an `d`: `Dest::Date` schreibt wie an ein Zeichenfeld der Länge 8 und setzt danach die Regel für
+  Leerzeichen (`abap_rt_date_normalize`). `CLEAR` setzt `00000000`.
+- `IS INITIAL`: bei Variablen, Attributen und Strukturkomponenten über `abap_rt_is_initial_date`
+  (`codegen/expr.rs`).
+- `WRITE` eines Datums: `abap_rt_write_date`, immer 10 Zeichen. Auch ohne Konvertierungsroutine (`codegen/stmt.rs`).
+- Konvertierungsroutine `DATUM` (FR-005-Mechanismus): In `SUPPORTED_CONVERSION_ROUTINES` eingetragen. Der CONVEXIT
+  der Domäne wählt sie (Festlegung 6). Sie ruft dieselbe Funktion auf wie die Anzeige.
+- Laufzeit (`abap-rt/src/date.rs`): Anzeige, Initialprüfung, Zuweisungsregel. Die Routine ist kein SAP-Standardname.
+- SQL (`lower/sql.rs`, `abap-rt/src/sql/value.rs`): `d` ist `DATS` mit 8 Zeichen. Ein `DATS`-Wert aus der Datenbank,
+  der Leerzeichen enthält, wird beim Lesen zu `00000000`.
+- Dynpro (`dynpro/mod.rs`, `abap-rt/src/screen/`): Anzeigelänge fest 10 (`TT.MM.JJJJ`), Speicher 8 Zeichen. Die
+  ABI bekommt die Länge 10 und prüft, dass sie 10 ist (`abi.rs`).
+- poc-crm: Domäne `zd_datum` auf `DATS` mit `CONVEXIT` `DATUM` (`ddic/zd_datum.doma.xml`, Kopie in
+  `tests/acceptance/m16_crm/ddic/`, identisch). Glue-Variable `zabschluss` ist `TYPE d` statt `c LENGTH 8`
+  (Basistyp, damit fällt sie nicht unter FR-007). Die Beschriftung des Dynpro-Feldes ist `Abschluss TT.MM.JJJJ`.
 
-## Auswirkung
-- `ddic.rs` (`DATS` → neuer Typ), `lower/decl.rs` (`d`), `codegen/emit.rs` und `codegen/data.rs`
-  (Initialisierung), `codegen/stmt.rs` (`IS INITIAL`), `lower/sql.rs` und `abap-rt/src/sql/` (Datenbankabbildung),
-  `lower/screen.rs` und `abap-rt/src/screen/` (Anzeige).
-- Beispiel `poc-crm`: `db.sql` enthält für offene Chancen `abschluss = ''`. Nach der Umstellung entsteht
-  `00000000` oder die festgelegte Abbildung. `expected_screen.txt` ändert sich in den Zeilen mit offenen Chancen.
-  Die Erwartung wird dann mit dem Nutzer abgestimmt, nicht stillschweigend angepasst.
-- Akzeptanzfälle: Deklaration `d` ohne Wert ergibt `00000000` (Ausgabe); `IS INITIAL` auf frischem Datum ist wahr;
-  Datum in Struktur, Attribut und Tabellenzeile initial; `CLEAR` setzt auf `00000000` zurück; Datenbankzeile ohne
-  Datum.
+## Festlegungen des Auftraggebers (2026-11-28, verbindlich)
+1. `IS INITIAL` prüft auf den Initialwert des Typs: für `d` `00000000`. Kein Datum mit Leerzeichen.
+2. Zuweisung eines Zeichenwerts mit Leerzeichen an `d` ergibt `00000000`. Leerer oder blanker Wert wird zum Initialwert.
+3. Ausgabe und Dynpro: Ausgabelänge für `d` fest 10 (`TT.MM.JJJJ`). Dynpro-Felder bekommen eine explizite Länge.
+4. Die Konvertierung erzeugt immer 10 Zeichen. Initialwert als 10 Leerzeichen, sonst `TT.MM.JJJJ`.
+5. Datenbank: `d` ohne Wert wird als `00000000` geschrieben und gelesen. In poc-crm/db.sql (und der Kopie in
+   `m16_crm`) ist `abschluss` für offene Chancen `00000000` statt `''`.
+6. Konvertierungsroutine über die Domäne: `zd_datum` trägt CONVEXIT `DATUM`.
+
+## Annahmen (nicht belegt, vom Compiler gesetzt)
+- Eingabe im Dynpro: nur das Anzeigeformat `TT.MM.JJJJ` (zehn Zeichen) oder ein leeres Feld. Die Eingabe `20261120`
+  wird abgewiesen (`Invalid date in field ...`). Die Festlegung 3 nennt nur die Ausgabe; diese Annahme folgt daraus,
+  dass das Feld das Format anzeigt.
+- Zuweisung eines Zeichenwerts ohne Leerzeichen, der kein gültiges Datum ist (z. B. `abcdefgh`): der Rohinhalt wird
+  übernommen. Die Doku sagt nur, dass kein Laufzeitfehler entsteht.
+- Ausgabe eines Werts ohne Ziffern (z. B. `abcdefgh`): unverändert, auf 10 Zeichen aufgefüllt.
+- Zuweisung einer Ganzzahl an `d` ist ein Übersetzungsfehler (`Assignment of an integer to a date field is not
+  supported yet`). Das Verhalten ist nur für den Wert 0 belegt.
+- Das Anzeigeformat `TT.MM.JJJJ` ist eine Projektfestlegung. In SAP richtet es sich nach dem Benutzer.
+- Die Routine `DATUM` ist ein Projektname. Ein SAP-Standard-CONVEXIT dieses Namens ist nicht bekannt.
+
+## Erwartungsänderungen (mit Begründung je Zeile)
+`tests/acceptance/m16_crm/expected_screen.txt` (je Bildschirmabzug):
+- 15 Zeilen `Abschluss JJJJMMTT` → `Abschluss TT.MM.JJJJ`: Festlegung 3 (Anzeigeformat des Feldes). Die
+  Beschriftung steht in `prog.dynp`.
+- Zeile mit `20261120` → `20.11.2026`: Festlegung 3 und 4 (Ausgabe `TT.MM.JJJJ`). Die Eingabe im Akzeptanzskript
+  `input.keys` ist entsprechend `20.11.2026` (Annahme oben).
+- 3 Zeilen mit `20260201` → `01.02.2026`: Festlegung 3 und 4.
+- Die Zeilen mit offenen Chancen (Abschluss leer) bleiben unverändert: `00000000` wird als 10 Leerzeichen angezeigt
+  (Festlegung 4, Festlegung 5 für die Datenbank).
+- `expected.txt` (Bericht) ist unverändert. Der Bericht gibt keine Datumsfelder aus.
+
+## Testfälle
+Neue Akzeptanzfälle (`tests/acceptance/m24_*`):
+- `m24_date_initial_display`: `WRITE` eines frischen `d` gibt 10 Leerzeichen aus.
+- `m24_date_is_initial`: `IS INITIAL` ist wahr für frisches `d`, nach Zuweisung von `20261120` nicht mehr.
+- `m24_date_display_format`: `20261120` wird als `20.11.2026` ausgegeben, `d+4(2)` ergibt `11`.
+- `m24_date_blank_assign`: Zuweisung von blankem Zeichenwert und von `2026 1120` ergibt `00000000` (Festlegung 2).
+- `m24_date_struct_attr_table`: Datum in Struktur, Klassenattribut und Tabellenzeile ist initial.
+- `m24_date_clear`: `CLEAR` setzt auf `00000000` zurück.
+- `m24_date_ddic_convexit`: Element mit Domäne `DATS` und CONVEXIT `DATUM`: Ausgabe `20.11.2026`, danach 10 Leerzeichen.
+- `m24_error_date_from_integer`: Übersetzungsfehler bei `d = 5.` (bewusst nicht umgesetzt, siehe Annahmen).
+- Unit-Tests: `abap-rt/src/date.rs` (acht Tests), `abap-rt/src/screen/value.rs` (Datum-Tests),
+  `abap-compiler/src/ddic.rs` (`dats_domain_is_a_date_with_datum_conversion`,
+  `datum_is_a_supported_conversion_routine`).
+- Headless-Lauf poc-crm: `m16_crm` (Bericht und alle Bildschirmabzüge) über den Akzeptanzlauf.
 
 ## Offen
-- Die Konvertierungsroutine für `DATS` ist Teil von FR-005. Abhängigkeit: FR-011 Anzeige setzt FR-005 voraus.
-- Beispiel `poc-crm`: Die Datenbank bekommt für offene Chancen dann `00000000` statt `''`. `db.sql` und
-  `expected_screen.txt` ändern sich. Das wird mit dem Nutzer abgestimmt, nicht stillschweigend angepasst.
-- Erwartungen für die genannten Akzeptanzfälle: sind aus dem ABAP-Standard zu belegen, nicht aus der aktuellen Ausgabe.
+- Eingabe im Dynpro in anderen Formaten (JJJJMMTT): nicht umgesetzt, Entscheidung nötig.
+- Kalenderprüfung in poc-crm: die Validierung `lcl_validator` prüft nur die Ziffern. Die Dynpro-Eingabe prüft das
+  Datum jetzt beim PAI. Die Texte `Abschlussdatum muss JJJJMMTT sein.` und `Abschlussdatum hat 8 Ziffern` sind durch
+  das Format überholt. Sie sind im Programm noch vorhanden, aber nicht mehr erreichbar.
+- `poc-crm/zu-pruefen.txt` beschreibt die Datumsprüfung noch im alten Stand (nur 8 Ziffern). Nicht geändert.
+- `poc-crm/crm.sqlite` (lokal, nicht eingecheckt) enthält noch `''`. Beim Lesen wird das zu `00000000`. Neu
+  erzeugen aus `db.sql` ist sinnvoll.
+- `SUPPORTED_CONVERSION_ROUTINES` enthält `DATUM`. Die Eingabe-Konvertierung (FR-005 Stufe 2) ist weiter offen.
+- Verhalten für ungültige Zeichenwerte in `d` (Rohinhalt) und für `WRITE` von Nicht-Ziffern: Annahme, keine SAP-Belege.

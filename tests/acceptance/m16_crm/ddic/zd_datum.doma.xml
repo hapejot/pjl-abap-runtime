@@ -4,8 +4,9 @@
   <asx:values>
    <DD01V>
     <DOMNAME>ZD_DATUM</DOMNAME>
-    <DATATYPE>CHAR</DATATYPE>
+    <DATATYPE>DATS</DATATYPE>
     <LENG>000008</LENG>
+    <CONVEXIT>DATUM</CONVEXIT>
    </DD01V>
   </asx:values>
  </asx:abap>

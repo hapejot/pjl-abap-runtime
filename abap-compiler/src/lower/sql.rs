@@ -361,6 +361,7 @@ impl Lowerer {
                     Ty::Struct(i) => Elem::Struct(i),
                     Ty::Int => Elem::Int,
                     Ty::Char(n) => Elem::Char(n),
+                    Ty::Date => Elem::Date,
                     _ => {
                         return err(
                             line,
@@ -501,7 +502,7 @@ impl Lowerer {
                 }
                 Ok((comps, offsets, size))
             }
-            Ty::Int | Ty::Char(_) | Ty::Packed { .. } => {
+            Ty::Int | Ty::Char(_) | Ty::Date | Ty::Packed { .. } => {
                 let bytes = sql_size(row).ok_or_else(|| unsupported_target(line))?;
                 Ok((vec![(row, dtype)], vec![0], bytes))
             }
@@ -1384,6 +1385,11 @@ fn open_type(ty: Ty, dtype: sqlir::CharType) -> Option<sqlir::AbapType> {
             length: n as u32,
             dtype,
         }),
+        // Datum `d` (FR-011): 8 Zeichen, immer DATS
+        Ty::Date => Some(sqlir::AbapType::Char {
+            length: 8,
+            dtype: sqlir::CharType::Dats,
+        }),
         Ty::Packed { bytes, scale } => Some(sqlir::AbapType::Packed {
             bytes: bytes as u32,
             scale: scale as u32,
@@ -1405,6 +1411,7 @@ fn sql_size(ty: Ty) -> Option<u64> {
     match ty {
         Ty::Int => Some(4),
         Ty::Char(n) => Some(2 * n as u64),
+        Ty::Date => Some(2 * 8),
         Ty::Packed { bytes, .. } => Some(bytes as u64),
         _ => None,
     }
@@ -1414,6 +1421,7 @@ fn sql_size(ty: Ty) -> Option<u64> {
 fn field_type_for(ty: Ty, dtype: sqlir::CharType) -> FieldType {
     match ty {
         Ty::Int => FieldType::Int,
+        Ty::Date => FieldType::Date,
         Ty::Char(n) => match dtype {
             sqlir::CharType::Numc => FieldType::Numc(n),
             sqlir::CharType::Dats => FieldType::Date,

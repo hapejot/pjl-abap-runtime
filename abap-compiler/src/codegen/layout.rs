@@ -22,6 +22,7 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Dynamic => self.ptrt.into(),
             Ty::Int => self.i32t.into(),
             Ty::Char(n) => self.char_array(n).into(),
+            Ty::Date => self.char_array(DATE_LEN).into(),
             Ty::Packed { bytes, .. } => self.ctx.i8_type().array_type(bytes as u32).into(),
             Ty::Str | Ty::Table(_) | Ty::Ref(_) | Ty::Iface(_) | Ty::External(_) => {
                 self.ptrt.into()
@@ -46,6 +47,7 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Dynamic => 8,
             Ty::Int => 4,
             Ty::Char(n) => 2 * n as u64,
+            Ty::Date => 2 * DATE_LEN as u64,
             Ty::Packed { bytes, .. } => bytes as u64,
             Ty::Str | Ty::Table(_) | Ty::Ref(_) | Ty::Iface(_) | Ty::External(_) => 8,
             Ty::Struct(i) => self.layouts[i]
@@ -90,6 +92,9 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Char(n) => {
                 llvm(b.build_store(slot, self.const_chars("", n)))?;
             }
+            Ty::Date => {
+                llvm(b.build_store(slot, self.const_chars(DATE_INITIAL, DATE_LEN)))?;
+            }
             Ty::Packed { bytes, .. } => {
                 llvm(b.build_store(slot, self.packed_zero(bytes)))?;
             }
@@ -114,7 +119,12 @@ impl<'ctx> Codegen<'ctx> {
                 for (k, (_, fty)) in layout.fields.iter().enumerate() {
                     if matches!(
                         fty,
-                        Ty::Str | Ty::Char(_) | Ty::Packed { .. } | Ty::Table(_) | Ty::Struct(_)
+                        Ty::Str
+                            | Ty::Char(_)
+                            | Ty::Date
+                            | Ty::Packed { .. }
+                            | Ty::Table(_)
+                            | Ty::Struct(_)
                     ) {
                         let fp = llvm(b.build_struct_gep(layout.st, slot, k as u32, "fi"))?;
                         self.init_value(b, fp, *fty)?;
@@ -147,6 +157,10 @@ impl<'ctx> Codegen<'ctx> {
             Elem::Char(n) => {
                 let p = llvm(self.alloca.build_alloca(self.char_array(n), "tmp"))?;
                 Ok((p, Dest::Chars(p, n)))
+            }
+            Elem::Date => {
+                let p = llvm(self.alloca.build_alloca(self.char_array(DATE_LEN), "tmp"))?;
+                Ok((p, Dest::Date(p)))
             }
             Elem::Str => {
                 let p = llvm(self.alloca.build_alloca(self.ptrt, "tmp"))?;

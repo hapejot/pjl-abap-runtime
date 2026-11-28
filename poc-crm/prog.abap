@@ -1389,7 +1389,7 @@ DATA: zkunnr     TYPE i,
       ztitel     TYPE c LENGTH 30,
       zwert      TYPE i,
       zphase     TYPE c LENGTH 10,
-      zabschluss TYPE c LENGTH 8,
+      zabschluss TYPE d,
       zcpos      TYPE c LENGTH 20,
       zfrage     TYPE c LENGTH 56.
 

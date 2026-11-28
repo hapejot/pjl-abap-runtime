@@ -37,7 +37,7 @@ pub enum AbapType {
     Char,
     /// `n`: NUMC, nur Ziffern.
     Num,
-    /// `d`: DATS, Länge 8.
+    /// `d`: DATS. Speicher 8 Zeichen, Anzeige 10 Zeichen `TT.MM.JJJJ` (FR-011).
     Date,
     /// `t`: TIMS, Länge 6.
     Time,
@@ -64,7 +64,9 @@ impl AbapType {
     /// Speicherbedarf in Bytes bei der Länge `length`. Zeichen sind UTF-16-Einheiten (2 Bytes).
     pub fn mem_len(self, length: usize) -> usize {
         match self {
-            AbapType::Char | AbapType::Num | AbapType::Date | AbapType::Time => length * 2,
+            // Datum: der Speicher hat immer 8 Zeichen, unabhängig von der Anzeigelänge (FR-011)
+            AbapType::Date => crate::date::DATE_LEN * 2,
+            AbapType::Char | AbapType::Num | AbapType::Time => length * 2,
             AbapType::Int => 4,
             AbapType::Packed => length,
         }

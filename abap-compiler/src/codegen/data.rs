@@ -294,11 +294,15 @@ impl<'ctx> Codegen<'ctx> {
             }
             Target::Slice { name, off, len } => {
                 let (p, ty) = self.data(name, line)?;
-                let Ty::Char(n) = ty else {
-                    return err(
-                        line,
-                        format!("Substring only possible for character fields: '{name}'"),
-                    );
+                let n = match ty {
+                    Ty::Char(n) => n,
+                    Ty::Date => DATE_LEN,
+                    _ => {
+                        return err(
+                            line,
+                            format!("Substring only possible for character fields: '{name}'"),
+                        )
+                    }
                 };
                 if off + len > n {
                     return err(
@@ -325,6 +329,7 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Int => Ok(Dest::Int(p)),
             Ty::Packed { bytes, scale } => Ok(Dest::Packed(p, bytes, scale)),
             Ty::Char(n) => Ok(Dest::Chars(p, n)),
+            Ty::Date => Ok(Dest::Date(p)),
             Ty::Str => Ok(Dest::Str(p)),
             Ty::Table(_) => err(line, "Table cannot be assigned directly"),
             Ty::Struct(i) => Ok(Dest::Mem(p, i)),
@@ -366,6 +371,7 @@ impl<'ctx> Codegen<'ctx> {
             )),
             Ty::Packed { bytes, scale } => self.load_packed(p, bytes, scale),
             Ty::Char(n) => Ok(Val::Chars(p, n)),
+            Ty::Date => Ok(Val::Chars(p, DATE_LEN)),
             Ty::Str => Ok(Val::Str(
                 llvm(self.builder.build_load(self.ptrt, p, "lds"))?.into_pointer_value(),
             )),

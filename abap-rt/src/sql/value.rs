@@ -147,6 +147,19 @@ fn write_text(dst: &mut [u8], text: &str, dtype: CharType) -> Result<(), ConvErr
         let unit = units.get(index).copied().unwrap_or(BLANK);
         pair.copy_from_slice(&unit.to_ne_bytes());
     }
+    // Datum (FR-011): ein Wert mit Leerzeichen ist der Initialwert 00000000, wie bei der Zuweisung
+    if dtype == CharType::Dats {
+        let mut written: Vec<u16> = dst
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_ne_bytes(*c))
+            .collect();
+        crate::date::normalize_date(&mut written);
+        for (pair, unit) in dst.as_chunks_mut::<2>().0.iter_mut().zip(written) {
+            pair.copy_from_slice(&unit.to_ne_bytes());
+        }
+    }
     Ok(())
 }
 

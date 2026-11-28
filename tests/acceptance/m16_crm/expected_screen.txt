@@ -139,7 +139,7 @@ Kontakte und Verkaufschancen
  Titel                 Maschinenpark                                            
  Wert (EUR)                 80000                                               
  Phase                 offen                                                    
- Abschluss JJJJMMTT                                                             
+ Abschluss TT.MM.JJJJ                                                           
  Position              1 von 2                                                  
                                                                                 
                                                                                 
@@ -164,7 +164,7 @@ Kontakte und Verkaufschancen
  Titel                 Maschinenpark                                            
  Wert (EUR)                 80000                                               
  Phase                 offen                                                    
- Abschluss JJJJMMTT                                                             
+ Abschluss TT.MM.JJJJ                                                           
  Position              1 von 2                                                  
                                                                                 
  Gespeichert.                                                                   
@@ -189,7 +189,7 @@ Kontakte und Verkaufschancen
  Titel                 Maschinenpark Ost                                        
  Wert (EUR)                 80000                                               
  Phase                 offen                                                    
- Abschluss JJJJMMTT                                                             
+ Abschluss TT.MM.JJJJ                                                           
  Position              1 von 2                                                  
                                                                                 
  Gespeichert.                                                                   
@@ -214,7 +214,7 @@ Kontakte und Verkaufschancen
  Titel                 Maschinenpark Ost                                        
  Wert (EUR)                 80000                                               
  Phase                 offen                                                    
- Abschluss JJJJMMTT                                                             
+ Abschluss TT.MM.JJJJ                                                           
  Position              1 von 2                                                  
                                                                                 
  E-Mail muss ein @ enthalten.                                                   
@@ -239,7 +239,7 @@ Kontakte und Verkaufschancen
  Titel                 Maschinenpark Ost                                        
  Wert (EUR)                 80000                                               
  Phase                 offen                                                    
- Abschluss JJJJMMTT                                                             
+ Abschluss TT.MM.JJJJ                                                           
  Position              1 von 2                                                  
                                                                                 
  Gespeichert.                                                                   
@@ -264,7 +264,7 @@ Kontakte und Verkaufschancen
  Titel                 Pumpenlieferung                                          
  Wert (EUR)                     0                                               
  Phase                 offen                                                    
- Abschluss JJJJMMTT                                                             
+ Abschluss TT.MM.JJJJ                                                           
  Position              neu                                                      
                                                                                 
  Wert muss groesser 0 sein.                                                     
@@ -289,7 +289,7 @@ Kontakte und Verkaufschancen
  Titel                 Pumpenlieferung                                          
  Wert (EUR)            15000                                                    
  Phase                 gewonnen                                                 
- Abschluss JJJJMMTT                                                             
+ Abschluss TT.MM.JJJJ                                                           
  Position              neu                                                      
                                                                                 
  Wert muss groesser 0 sein.                                                     
@@ -314,7 +314,7 @@ Kontakte und Verkaufschancen
  Titel                 Pumpenlieferung                                          
  Wert (EUR)                 15000                                               
  Phase                 gewonnen                                                 
- Abschluss JJJJMMTT                                                             
+ Abschluss TT.MM.JJJJ                                                           
  Position              neu                                                      
                                                                                 
  Abschlussdatum fehlt.                                                          
@@ -339,7 +339,7 @@ Kontakte und Verkaufschancen
  Titel                 Pumpenlieferung                                          
  Wert (EUR)                 15000                                               
  Phase                 gewonnen                                                 
- Abschluss JJJJMMTT    20261120                                                 
+ Abschluss TT.MM.JJJJ  20.11.2026                                               
  Position              3 von 3                                                  
                                                                                 
  Gespeichert.                                                                   
@@ -364,7 +364,7 @@ Kontakte und Verkaufschancen
  Titel                 Gabelstapler                                             
  Wert (EUR)                 25000                                               
  Phase                 verloren                                                 
- Abschluss JJJJMMTT    20260201                                                 
+ Abschluss TT.MM.JJJJ  01.02.2026                                               
  Position              2 von 3                                                  
                                                                                 
                                                                                 
@@ -389,7 +389,7 @@ Kontakte und Verkaufschancen
  Titel   +------------------------------------------------------------+         
  Wert (EUR)                 25000                                               
  Phase                 verloren                                                 
- Abschluss JJJJMMTT    20260201                                                 
+ Abschluss TT.MM.JJJJ  01.02.2026                                               
  Position              2 von 3                                                  
                                                                                 
                                                                                 
@@ -414,7 +414,7 @@ Kontakte und Verkaufschancen
  Titel                 Gabelstapler                                             
  Wert (EUR)                 25000                                               
  Phase                 verloren                                                 
- Abschluss JJJJMMTT    20260201                                                 
+ Abschluss TT.MM.JJJJ  01.02.2026                                               
  Position              2 von 3                                                  
                                                                                 
                                                                                 
@@ -439,7 +439,7 @@ Kontakte und Verkaufschancen
  Titel                 Maschinenpark Ost                                        
  Wert (EUR)                 80000                                               
  Phase                 offen                                                    
- Abschluss JJJJMMTT                                                             
+ Abschluss TT.MM.JJJJ                                                           
  Position              1 von 2                                                  
                                                                                 
  Verkaufschance gelöscht.                                                       
@@ -464,7 +464,7 @@ Kontakte und Verkaufschancen
  Titel   +------------------------------------------------------------+         
  Wert (EUR)                 80000                                               
  Phase                 offen                                                    
- Abschluss JJJJMMTT                                                             
+ Abschluss TT.MM.JJJJ                                                           
  Position              1 von 2                                                  
                                                                                 
  Verkaufschance gelöscht.                                                       
@@ -489,7 +489,7 @@ Kontakte und Verkaufschancen
  Titel                 Maschinenpark Ost                                        
  Wert (EUR)                 80000                                               
  Phase                 offen                                                    
- Abschluss JJJJMMTT                                                             
+ Abschluss TT.MM.JJJJ                                                           
  Position              1 von 2                                                  
                                                                                 
  Kontakt gelöscht.                                                              

@@ -86,6 +86,11 @@ struct ClassInfo<'ctx> {
     implements: Vec<usize>,
 }
 
+/// Speicherlänge eines Datums `d` in Zeichen (FR-011).
+const DATE_LEN: usize = 8;
+/// Initialwert eines Datums `d` (FR-011).
+const DATE_INITIAL: &str = "00000000";
+
 /// Ausgewerteter Ausdruck.
 #[derive(Clone, Copy)]
 enum Val<'ctx> {
@@ -117,6 +122,8 @@ enum Dest<'ctx> {
     /// Gepackte Zahl: Speicherplatz, Bytezahl, Nachkommastellen
     Packed(PointerValue<'ctx>, usize, usize),
     Chars(PointerValue<'ctx>, usize),
+    /// Datum `d` (8 Zeichen): Zuweisung wie Zeichen, danach Regel für Leerzeichen (FR-011)
+    Date(PointerValue<'ctx>),
     /// Slot, der das String-Handle hält
     Str(PointerValue<'ctx>),
 }
@@ -168,6 +175,12 @@ struct Rt<'ctx> {
     write_chars: FunctionValue<'ctx>,
     /// WRITE eines Zeichenfelds mit Konvertierungsroutine ALPHA (FR-005)
     write_convexit_alpha: FunctionValue<'ctx>,
+    /// WRITE eines Datums `d` (10 Zeichen, FR-011)
+    write_date: FunctionValue<'ctx>,
+    /// Zuweisung an ein Datum: Leerzeichen im Wert ergeben den Initialwert (FR-011)
+    date_normalize: FunctionValue<'ctx>,
+    /// `IS INITIAL` für ein Datum (FR-011)
+    is_initial_date: FunctionValue<'ctx>,
     write_str: FunctionValue<'ctx>,
     newline: FunctionValue<'ctx>,
     newfield: FunctionValue<'ctx>,
@@ -368,6 +381,18 @@ impl<'ctx> Codegen<'ctx> {
             write_convexit_alpha: f(
                 "abap_rt_write_convexit_alpha",
                 void.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
+            write_date: f(
+                "abap_rt_write_date",
+                void.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
+            date_normalize: f(
+                "abap_rt_date_normalize",
+                void.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
+            is_initial_date: f(
+                "abap_rt_is_initial_date",
+                i32t.fn_type(&[ptrt.into(), i64t.into()], false),
             ),
             write_str: f("abap_rt_write_str", void.fn_type(&[ptrt.into()], false)),
             newline: f("abap_rt_newline", void.fn_type(&[], false)),

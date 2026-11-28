@@ -107,6 +107,7 @@ impl<'ctx> Codegen<'ctx> {
         let init: BasicValueEnum<'ctx> = match ty {
             Ty::Int => self.i32t.const_zero().into(),
             Ty::Char(n) => self.const_chars("", n).into(),
+            Ty::Date => self.const_chars(DATE_INITIAL, DATE_LEN).into(),
             Ty::Packed { bytes, .. } => self.packed_zero(bytes).into(),
             Ty::Str | Ty::Table(_) | Ty::Ref(_) | Ty::Iface(_) | Ty::External(_) | Ty::Dynamic => {
                 self.ptrt.const_null().into()
