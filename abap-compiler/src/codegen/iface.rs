@@ -108,6 +108,19 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
 
+        // Globale Definition ohne Rumpf: ein Konstruktor oder ein Interface wäre still ohne Wirkung (FR-008 Stufe 1)
+        if let Some(owner) = self.bodyless_class_in_chain(c, &|k| {
+            k.declared_methods.iter().any(|m| m == "constructor") || !k.implements.is_empty()
+        }) {
+            return err(
+                line,
+                format!(
+                    "Global class '{}' cannot be instantiated: its constructor or interfaces are not implemented, which is not supported yet",
+                    self.classes[owner].name
+                ),
+            );
+        }
+
         let st = self.classes[c].struct_idx;
         let size = self.size_of(Ty::Struct(st)) as usize + OBJECT_HEADER;
         let base = self.call_ptr(self.rt.obj_new, &[self.len(size).into()])?;

@@ -7,6 +7,7 @@
 //! - `db.sql`: Datenbank-Fall. Die Datenbank wird vor der Übersetzung angelegt und mit `--db-config` geprüft
 //! - `db-config.toml`: Konfiguration, die `abapc` mit `--db-config` prüft (ohne `db.sql`)
 //! - `ddic/`: DDIC-Fall. Verzeichnis mit abapGit-XML (`*.doma.xml`, `*.dtel.xml`, `*.tabl.xml`, `*.ttyp.xml`), geht an `abapc --ddic`
+//! - `src/`: Klassen-Fall (FR-008). Verzeichnis mit abapGit-Quellen (`*.clas.abap`, `*.intf.abap`), geht an `abapc --src`
 //! - `zu-pruefen.txt`: Erwartung, die gegen den ABAP-Standard noch nicht belegt ist (nur Hinweis im Bericht)
 
 use std::fs;
@@ -93,6 +94,10 @@ fn run_case(dir: &Path, work: &Path) -> Result<(), String> {
     // DDIC-Fall: `ddic/` enthält abapGit-XML (DOMA, DTEL, TABL) als synthetische Testdaten
     if dir.join("ddic").is_dir() {
         compile_command.arg("--ddic").arg(dir.join("ddic"));
+    }
+    // Klassen-Fall: `src/` enthält abapGit-Quellen (`*.clas.abap`, `*.intf.abap`), geht an `abapc --src` (FR-008)
+    if dir.join("src").is_dir() {
+        compile_command.arg("--src").arg(dir.join("src"));
     }
     if let Some(path) = &check_config {
         compile_command.arg("--db-config").arg(path);

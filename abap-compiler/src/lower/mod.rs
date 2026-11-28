@@ -45,17 +45,41 @@ pub fn parse_source_with(src: &str, ddic: &Ddic) -> Result<Ir, Vec<CompileError>
     for e in prog.errors.iter() {
         error!("L1 Error: {} {}", e.line, e.message);
     }
-    parse_l2_program(&prog, ddic)
+    parse_l2_program(&prog, ddic, &[])
+}
+
+/// Wie `parse_source_with`, zusätzlich mit globalen Klassen und Interfaces aus dem Paket (FR-008 Stufe 1).
+/// `globals` sind die ausgewählten Definitionen (siehe `project::referenced_definitions`), in der Reihenfolge,
+/// in der sie definiert werden.
+pub fn parse_source_with_globals(
+    src: &str,
+    ddic: &Ddic,
+    globals: &[AbapClass],
+) -> Result<Ir, Vec<CompileError>> {
+    let prog = parse_l1(src);
+    for e in prog.errors.iter() {
+        error!("L1 Error: {} {}", e.line, e.message);
+    }
+    parse_l2_program(&prog, ddic, globals)
 }
 
 /// Übersetzt ein bereits geparstes Programm (z.B. mit aufgelösten Includes) in die IR.
 pub fn lower_program(prog: &Program) -> Result<Ir, Vec<CompileError>> {
-    parse_l2_program(prog, &Ddic::default())
+    parse_l2_program(prog, &Ddic::default(), &[])
 }
 
 /// Wie `lower_program`, mit DDIC-Strukturen und Datenelementen aus dem Export.
 pub fn lower_program_with(prog: &Program, ddic: &Ddic) -> Result<Ir, Vec<CompileError>> {
-    parse_l2_program(prog, ddic)
+    parse_l2_program(prog, ddic, &[])
+}
+
+/// Wie `lower_program_with`, zusätzlich mit globalen Klassen und Interfaces aus dem Paket (FR-008 Stufe 1).
+pub fn lower_program_with_globals(
+    prog: &Program,
+    ddic: &Ddic,
+    globals: &[AbapClass],
+) -> Result<Ir, Vec<CompileError>> {
+    parse_l2_program(prog, ddic, globals)
 }
 
 /// Eine Anweisung im Ablauf: einfaches Statement oder Block mit Körper.
@@ -145,7 +169,11 @@ struct MethodSig {
     is_static: bool,
 }
 
-fn parse_l2_program(prog: &Program, ddic: &Ddic) -> Result<Ir, Vec<CompileError>> {
+fn parse_l2_program(
+    prog: &Program,
+    ddic: &Ddic,
+    globals: &[AbapClass],
+) -> Result<Ir, Vec<CompileError>> {
     let _symbols = SymbolCatalog::from_program(prog).map_err(|e| vec![e])?;
     let mut lw = Lowerer {
         field_types: HashMap::new(),
@@ -178,6 +206,33 @@ fn parse_l2_program(prog: &Program, ddic: &Ddic) -> Result<Ir, Vec<CompileError>
         dynamic_types: Vec::new(),
     };
     lw.preload_ddic(ddic);
+    // Globale Definitionen aus dem Paket (FR-008 Stufe 1): vor dem Programm, nur Definitionen ohne Rümpfe
+    for def in globals {
+        let result = match def.kind {
+            ClassKind::Interface => lw.define_interface(def),
+            _ => lw.define_class(def),
+        };
+        match result {
+            Ok(()) => {
+                if let Some(Ty::Ref(idx)) = lw.names.get(&def.name.to_lowercase()).copied() {
+                    let mut declared: Vec<String> = lw.sigs[idx].keys().cloned().collect();
+                    declared.sort();
+                    lw.classes[idx].definition_only = true;
+                    lw.classes[idx].declared_methods = declared;
+                }
+            }
+            Err(e) => {
+                lw.scope = None;
+                lw.errors.push(CompileError {
+                    line: 0,
+                    message: format!(
+                        "Global object '{}', line {}: {}",
+                        def.name, e.line, e.message
+                    ),
+                });
+            }
+        }
+    }
     let mut stmts = Vec::new();
     let mut form_items: Vec<&TopItem> = Vec::new();
     let mut inactive_events: Vec<InactiveEvent> = Vec::new();

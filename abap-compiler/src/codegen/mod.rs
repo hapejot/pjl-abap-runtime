@@ -84,6 +84,10 @@ struct ClassInfo<'ctx> {
     is_abstract: bool,
     /// Indizes aller Interfaces, die die Klasse implementiert (auch geerbt und über Unter-Interfaces)
     implements: Vec<usize>,
+    /// Globale Definition ohne Rümpfe aus dem Paket (FR-008 Stufe 1)
+    definition_only: bool,
+    /// Methodennamen der Definition, nur bei `definition_only`
+    declared_methods: Vec<String>,
 }
 
 /// Speicherlänge eines Datums `d` in Zeichen (FR-011).
@@ -819,6 +823,8 @@ impl<'ctx> Codegen<'ctx> {
                 attr_visibility: c.attr_visibility.clone(),
                 is_abstract: c.is_abstract,
                 implements: Vec::new(),
+                definition_only: c.definition_only,
+                declared_methods: c.declared_methods.clone(),
             });
         }
         // Methodentabellen (Interfaces): Offsets je Interface und Tabelle je Klasse

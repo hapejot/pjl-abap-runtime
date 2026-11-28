@@ -8,8 +8,9 @@ use abap_compiler::{
     analyze,
     ast::CompileError,
     codegen::Codegen,
+    ddic::Ddic,
     dynpro, inspect, library,
-    lower::{lower_program_with, parse_source, parse_source_with, Ir},
+    lower::{lower_program_with_globals, parse_source_with_globals, Ir},
     project, sqlcheck,
 };
 use abap_rt::sql::adapter::Capabilities;
@@ -58,6 +59,11 @@ struct Cli {
     /// Not used with a ZIP export, which carries its own DDIC.
     #[clap(long = "ddic")]
     ddic: Option<PathBuf>,
+    /// Directory with abapGit source files (*.clas.abap, *.intf.abap) for a single ABAP file: global classes and
+    /// interfaces of the package, definitions only (FR-008). Only the definitions the program reaches are used.
+    /// Not used with a ZIP export, which carries its own sources.
+    #[clap(long = "src")]
+    src: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -87,6 +93,7 @@ struct Args {
     dynp: Option<PathBuf>,
     db_config: Option<PathBuf>,
     ddic: Option<PathBuf>,
+    src: Option<PathBuf>,
 }
 
 /// Prüft die SQL-Anfragen des Programms gegen die Datenbank-Konfiguration (`--db-config`). Fehler gehen nach
@@ -245,9 +252,18 @@ fn link(obj: &Path, runtime: &Path, exe: &Path) -> Result<(), String> {
 }
 
 /// Übersetzt die Eingabe bis zur IR: Hauptprogramm aus einem ZIP-Export mit DDIC, sonst eine ABAP-Datei.
-fn lower_input(input: &Path, is_zip: bool, program: Option<&str>, ddic: Option<&Path>) -> Ir {
+fn lower_input(
+    input: &Path,
+    is_zip: bool,
+    program: Option<&str>,
+    ddic: Option<&Path>,
+    src: Option<&Path>,
+) -> Ir {
     if is_zip && ddic.is_some() {
         fail("--ddic is not used with a ZIP export (the export carries its own DDIC)");
+    }
+    if is_zip && src.is_some() {
+        fail("--src is not used with a ZIP export (the export carries its own sources)");
     }
     if is_zip {
         // Hauptprogramm aus dem Export, INCLUDEs aus demselben Export aufgelöst
@@ -261,24 +277,36 @@ fn lower_input(input: &Path, is_zip: bool, program: Option<&str>, ddic: Option<&
         for skipped in &ddic.skipped {
             eprintln!("abapc: note: DDIC object skipped: {skipped}");
         }
-        match lower_program_with(&prog, &ddic) {
+        // Globale Klassen und Interfaces aus dem Export: nur Definitionen, nur die erreichten (FR-008 Stufe 1)
+        let objects = project::load_global_definitions(input).unwrap_or_else(|e| fail(e));
+        let globals = project::referenced_definitions(objects, &prog).unwrap_or_else(|e| fail(e));
+        match lower_program_with_globals(&prog, &ddic, &globals) {
             Ok(ir) => ir,
             Err(errors) => fail_all(errors),
         }
     } else {
-        let src = std::fs::read_to_string(input)
+        let text = std::fs::read_to_string(input)
             .unwrap_or_else(|e| fail(format!("{}: {e}", input.display())));
-        let result = match ddic {
+        let ddic = match ddic {
             Some(dir) => {
                 let ddic = project::load_ddic_dir(dir).unwrap_or_else(|e| fail(e));
                 for skipped in &ddic.skipped {
                     eprintln!("abapc: note: DDIC object skipped: {skipped}");
                 }
-                parse_source_with(&src, &ddic)
+                ddic
             }
-            None => parse_source(&src),
+            None => Ddic::default(),
         };
-        match result {
+        // Globale Klassen und Interfaces aus dem Verzeichnis: nur Definitionen, nur die erreichten (FR-008 Stufe 1)
+        let globals = match src {
+            Some(dir) => {
+                let objects = project::load_global_definitions_dir(dir).unwrap_or_else(|e| fail(e));
+                let prog = inspect::abap::parse_l1(&text);
+                project::referenced_definitions(objects, &prog).unwrap_or_else(|e| fail(e))
+            }
+            None => Vec::new(),
+        };
+        match parse_source_with_globals(&text, &ddic, &globals) {
             Ok(ir) => ir,
             Err(errors) => fail_all(errors),
         }
@@ -292,7 +320,13 @@ fn main() {
         let is_zip = path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-        let ir = lower_input(path, is_zip, cli.program.as_deref(), cli.ddic.as_deref());
+        let ir = lower_input(
+            path,
+            is_zip,
+            cli.program.as_deref(),
+            cli.ddic.as_deref(),
+            cli.src.as_deref(),
+        );
         let json = serde_json::to_string_pretty(&ir.sql_requests).unwrap_or_else(|e| fail(e));
         println!("{json}");
         return;
@@ -329,6 +363,7 @@ fn main() {
         dynp: cli.dynp,
         db_config: cli.db_config,
         ddic: cli.ddic,
+        src: cli.src,
     };
     tracing_subscriber::registry()
         .with(fmt::layer())
@@ -345,6 +380,7 @@ fn main() {
         is_zip,
         args.program.as_deref(),
         args.ddic.as_deref(),
+        args.src.as_deref(),
     );
 
     if let Some(path) = &args.db_config {

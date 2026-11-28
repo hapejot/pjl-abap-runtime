@@ -18,6 +18,23 @@ impl<'ctx> Codegen<'ctx> {
         false
     }
 
+    /// Globale Definition ohne Rümpfe in der Klassenkette von `class_idx` (FR-008 Stufe 1), auf die `pred` zutrifft.
+    pub(super) fn bodyless_class_in_chain(
+        &self,
+        class_idx: usize,
+        pred: &dyn Fn(&ClassInfo<'ctx>) -> bool,
+    ) -> Option<usize> {
+        let mut current = Some(class_idx);
+        while let Some(index) = current {
+            let class = &self.classes[index];
+            if class.definition_only && pred(class) {
+                return Some(index);
+            }
+            current = class.parent;
+        }
+        None
+    }
+
     /// Erzeugt den Rumpf einer FORM als LLVM-Funktion mit Zeigern als Parametern.
     pub(super) fn emit_form(&mut self, f: &Form) -> CResult<()> {
         let sig = match self.forms.get(&f.name) {
@@ -228,6 +245,22 @@ impl<'ctx> Codegen<'ctx> {
                     .cloned()
                     .map(|method| (method, class_idx))
             });
+        // Statischer Aufruf einer globalen Definition ohne Rumpf (FR-008 Stufe 1)
+        if static_call.is_none() {
+            if let Some(class_idx) = self.classes.iter().position(|class| class.name == recv) {
+                if let Some(owner) = self.bodyless_class_in_chain(class_idx, &|k| {
+                    k.declared_methods.iter().any(|m| m == method)
+                }) {
+                    return err(
+                        line,
+                        format!(
+                            "Method '{method}' of global class '{}' is not implemented: calls to methods of global classes are not supported yet",
+                            self.classes[owner].name
+                        ),
+                    );
+                }
+            }
+        }
         // Interface-Referenz: Aufruf über die Methodentabelle des Objekts
         if static_call.is_none() {
             if let Some((obj, i)) = self.iface_object(recv, line)? {
@@ -276,6 +309,17 @@ impl<'ctx> Codegen<'ctx> {
             class = self.classes[class_idx].parent;
         }
         let Some(mi) = mi else {
+            if let Some(owner) =
+                self.bodyless_class_in_chain(c, &|k| k.declared_methods.iter().any(|m| m == method))
+            {
+                return err(
+                    line,
+                    format!(
+                        "Method '{method}' of global class '{}' is not implemented: calls to methods of global classes are not supported yet",
+                        self.classes[owner].name
+                    ),
+                );
+            }
             return err(line, format!("Method '{method}' unknown"));
         };
         let mut ptrs: Vec<BasicMetadataValueEnum<'ctx>> = match object {

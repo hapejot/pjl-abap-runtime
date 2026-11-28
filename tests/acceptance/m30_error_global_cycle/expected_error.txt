@@ -1,0 +1,1 @@
+Cyclic reference between global definitions

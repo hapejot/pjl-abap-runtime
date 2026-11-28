@@ -435,6 +435,32 @@ nicht aus den SAP-Beispielexporten. Der Runner übergibt das Verzeichnis mit `ab
 Abgrenzung: Die Feldlänge der Ausgabe ist die Länge des Feldes, nicht die `OUTPUTLEN` aus der Domäne (Festlegung,
 offen). Klassenattribute und Strukturkomponenten sind in Stufe 1 nicht erfasst (nur `DATA`-Anweisungen).
 
+## 5g. Klassen und Interfaces aus dem Paket (FR-008, Stufe 1)
+
+Umgesetzt: Globale Klassen (`CLAS`) und Interfaces (`INTF`) aus dem Paket werden als Definition gelesen, aus einem
+ZIP-Export oder mit `--src <verzeichnis>` (abapGit-Dateien `<name>.clas.abap`, `<name>.intf.abap`; bei einer
+einzelnen ABAP-Datei). Nur die Hauptdatei zählt; Rümpfe (IMPLEMENTATION) und `*.locals_def.abap` werden nicht gelesen.
+
+- Ausgewählt werden nur die Definitionen, die das Programm über einen Namen erreicht, direkt oder über eine andere
+  ausgewählte Definition. Sie stehen vor dem Programm, Oberklassen und Interfaces zuerst.
+- Zyklische Verweise zwischen globalen Definitionen sind ein Fehler (`Cyclic reference ...`).
+- Erlaubt: `TYPE zcl_x=>ty`, `zcl_x=>konstante`, `zcl_x=>statisches_attribut` (Wert wie deklariert, Anfangswert),
+  `TYPE REF TO zcl_x`, `TYPE zif_x=>ty`, `INHERITING FROM zcl_x` (Attribute der Oberklasse), `CREATE OBJECT`
+  einer Klasse ohne deklarierten Konstruktor und ohne Interface, Attributzugriff `ref->attr`.
+- Fehler (englische Meldung): Aufruf einer Methode einer globalen Klasse (`is not implemented: calls to methods of
+  global classes are not supported yet`), `CREATE OBJECT` mit Konstruktor oder Interface (`cannot be instantiated`).
+- Die Definitionen der Systemklassen (`cl_`, `if_`, `cx_`, `trwbo_`) bleiben extern, wie in FR-010.
+- Belegt durch: Akzeptanzfälle `m30_global_class_type`, `m30_global_class_constant`, `m30_global_class_ref_attr`,
+  `m30_global_interface_type`, `m30_global_class_inherit`, `m30_global_class_static_attr` (Erwartung aus dem
+  Standard: Typ, Konstante, Anfangswert 0 des Klassenattributs), Fehlerfälle `m30_error_global_class_missing`,
+  `m30_error_global_method_call`, `m30_error_global_create_constructor`, `m30_error_global_cycle`,
+  `m30_error_global_interface_missing`, `m30_error_unknown_superclass`. Unit-Tests in `project.rs`
+  (`global_definition_tests`).
+- Offen (Stufe 2): Methodenaufrufe und `CREATE` mit Konstruktor auf globale Klassen, Mitübersetzen der Rümpfe.
+
+Mit FR-010 geändert: Ein unbekannter Kundenname in `INTERFACES` oder `INHERITING FROM` ist ein Übersetzungsfehler
+(vorher still extern). Akzeptanzfälle: `m30_error_global_interface_missing`, `m30_error_unknown_superclass`.
+
 ## 6. Ausgabe
 
 - `WRITE` schreibt Felder hintereinander auf dieselbe Zeile. `/` beginnt eine neue Zeile

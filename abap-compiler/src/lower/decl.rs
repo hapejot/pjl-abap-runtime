@@ -42,6 +42,12 @@ impl Lowerer {
                 })
                 .unwrap_or_else(|| ClassParent::External(parent_name.clone()))
         });
+        // Unbekannte Oberklasse mit Kundennamen ist ein Fehler; Systemklassen (cl_, cx_, ...) bleiben extern (FR-010)
+        if let Some(ClassParent::External(external)) = &parent {
+            if !is_system_type_owner(external) {
+                return err(line, format!("Class '{external}' not defined"));
+            }
+        }
         match &parent {
             Some(ClassParent::External(external)) => {
                 self.external_parents.insert(name.clone(), external.clone());
@@ -144,6 +150,10 @@ impl Lowerer {
                             sigs.insert(qualified, sig.clone());
                         }
                     } else {
+                        // Systemnamen (cl_, if_, ...) bleiben extern; ein unbekannter Kundenname ist ein Fehler (FR-010)
+                        if !is_system_type_owner(&interface) {
+                            return err(st.line, format!("Interface '{interface}' not defined"));
+                        }
                         interfaces.push(InterfaceRef::External(interface));
                     }
                 }
@@ -193,6 +203,8 @@ impl Lowerer {
             static_fields,
             attr_visibility,
             methods: Vec::new(),
+            definition_only: false,
+            declared_methods: Vec::new(),
         });
         self.sigs.push(sigs);
         self.scope = None;
@@ -447,7 +459,8 @@ impl Lowerer {
     /// Jede deklarierte Methode braucht eine Implementierung.
     pub(super) fn check_all_implemented(&self) -> Result<(), CompileError> {
         for (idx, class) in self.classes.iter().enumerate() {
-            if class.is_abstract {
+            // Globale Definitionen aus dem Paket haben keine Rümpfe (FR-008 Stufe 1); lokale Klassen brauchen sie
+            if class.is_abstract || class.definition_only {
                 continue;
             }
             for m in self.sigs[idx].keys() {

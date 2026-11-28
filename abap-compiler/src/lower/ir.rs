@@ -392,6 +392,11 @@ pub struct ClassDef {
     /// Attribute ohne Eintrag gelten als öffentlich, auch Interface-Attribute.
     pub attr_visibility: Vec<(String, crate::inspect::abap::Visibility)>,
     pub methods: Vec<ClassMethod>,
+    /// Globale Klasse aus dem Paket nur mit Definition (FR-008 Stufe 1): ohne Methodenrümpfe.
+    /// Aufrufe von Methoden und `CREATE OBJECT` mit Konstruktor oder Interface sind Fehler.
+    pub definition_only: bool,
+    /// Methodennamen (klein) der Definition, nur bei `definition_only` gefüllt.
+    pub declared_methods: Vec<String>,
 }
 
 /// Interface im Programm. Die Reihenfolge in `Ir::interfaces` bestimmt die Offsets in den Methodentabellen.
