@@ -833,6 +833,14 @@ impl Lowerer {
         err(begin.line, format!("END OF {name} missing"))
     }
 
+    /// Ist der einfache Typname im Programm bekannt (Quelle, Includes, DDIC, Schnittstelle)?
+    fn is_known_type(&self, name: &str) -> bool {
+        self.names.contains_key(name)
+            || self.names.contains_key(&self.qualified_type(name))
+            || self.iface_index.contains_key(name)
+            || self.interfaces.contains_key(name)
+    }
+
     /// Typ aus Tokens: Tabelle, Elementtyp oder Typname.
     pub(super) fn ty_of(&mut self, toks: &[Token], line: usize) -> Result<Ty, CompileError> {
         let end = toks
@@ -859,6 +867,15 @@ impl Lowerer {
         }
         if toks.len() >= 3 && toks[0].is_word("RANGE") && toks[1].is_word("OF") {
             let source = &toks[2..];
+            if let Some(first) = source.first() {
+                let element = word(first);
+                if !self.is_known_type(&element)
+                    && !is_builtin_type_name(&element)
+                    && !is_unsupported_abap_type(&element)
+                {
+                    return err(line, format!("Unknown type '{}'", first.text));
+                }
+            }
             let name = format!("range=>{}", source.first().map(word).unwrap_or_default());
             let external = self.external_type_index(&name);
             return Ok(Ty::Table(Elem::External(external)));
@@ -877,14 +894,25 @@ impl Lowerer {
                     line,
                     format!("'{source}' is not an internal table: {other:?}"),
                 ),
-                None => Ok(self.external_type(&format!("line-of=>{qualified}"))),
+                None if is_builtin_type_name(&source) || is_unsupported_abap_type(&source) => {
+                    Ok(self.external_type(&format!("line-of=>{qualified}")))
+                }
+                None => err(line, format!("Unknown type '{}'", toks[2].text)),
             };
         }
         if toks.len() == 3 && (toks[1].is_punct("=>") || toks[1].is_punct("~")) {
             let qualified = format!("{}=>{}", word(&toks[0]), word(&toks[2]));
             return match self.names.get(&qualified).copied() {
                 Some(ty) => Ok(ty),
-                None => Ok(self.external_type(&qualified)),
+                // Systemtypen des SAP-Standards kann abapc nicht prüfen und lässt sie extern
+                None if is_system_type_owner(&qualified) => Ok(self.external_type(&qualified)),
+                None => err(
+                    line,
+                    format!(
+                        "Type '{}{}{}' is not defined",
+                        toks[0].text, toks[1].text, toks[2].text
+                    ),
+                ),
             };
         }
         if toks.len() >= 3 && toks[0].is_word("REF") && toks[1].is_word("TO") {
@@ -908,14 +936,7 @@ impl Lowerer {
                     None if referenced == "data" || referenced == "object" => {
                         self.external_type(&referenced)
                     }
-                    None if ["if_", "zif_", "zcl_", "cl_", "cx_", "zcx_", "trwbo_", "/"]
-                        .iter()
-                        .any(|prefix| referenced.starts_with(prefix))
-                        || referenced.starts_with("ty_")
-                        || referenced == "devclass" =>
-                    {
-                        self.external_type(&referenced)
-                    }
+                    None if is_system_type_owner(&referenced) => self.external_type(&referenced),
                     None => return err(line, format!("Class '{referenced}' not defined")),
                 },
             );
@@ -929,6 +950,12 @@ impl Lowerer {
                 .unwrap_or(elem.len());
             if elem.len() >= 3 && elem[0].is_word("REF") && elem[1].is_word("TO") {
                 let referenced = word(&elem[2]);
+                if !self.is_known_type(&referenced)
+                    && !is_system_type_owner(&referenced)
+                    && !matches!(referenced.as_str(), "data" | "object")
+                {
+                    return err(line, format!("Class '{referenced}' not defined"));
+                }
                 return Ok(Ty::Table(Elem::External(
                     self.external_type_index(&referenced),
                 )));
@@ -950,34 +977,14 @@ impl Lowerer {
             {
                 return Ok(ty);
             }
-            if !matches!(
-                name.as_str(),
-                "i" | "int1"
-                    | "int2"
-                    | "int4"
-                    | "int8"
-                    | "p"
-                    | "f"
-                    | "string"
-                    | "c"
-                    | "n"
-                    | "d"
-                    | "t"
-                    | "x"
-                    | "abap_bool"
-                    | "any"
-                    | "clike"
-                    | "csequence"
-                    | "data"
-                    | "xstring"
-                    | "symsgid"
-                    | "symsgno"
-                    | "symsgv"
-                    | "scx_attrname"
-            ) && !self.names.contains_key(&name)
+            if !is_builtin_type_name(&name)
+                && !self.names.contains_key(&name)
                 && !self.names.contains_key(&qualified)
             {
-                return Ok(self.external_type(&qualified));
+                if is_unsupported_abap_type(&name) {
+                    return Ok(self.external_type(&qualified));
+                }
+                return err(line, format!("Unknown type '{}'", token.text));
             }
         }
         Ok(self.elem_of(toks, line)?.ty())
@@ -1127,6 +1134,15 @@ impl Lowerer {
         if let Some([owner, arrow, type_name]) = toks.get(..3) {
             if arrow.is_punct("=>") || arrow.is_punct("~") {
                 let qualified = format!("{}=>{}", word(owner), word(type_name));
+                if !self.names.contains_key(&qualified) && !is_system_type_owner(&qualified) {
+                    return err(
+                        line,
+                        format!(
+                            "Type '{}{}{}' is not defined",
+                            owner.text, arrow.text, type_name.text
+                        ),
+                    );
+                }
                 return self.elem_named(&qualified, line);
             }
         }
@@ -1246,7 +1262,10 @@ impl Lowerer {
                         None if word(t).len() == 1 => {
                             err(line, format!("Type '{}' is not supported yet", t.text))
                         }
-                        None => Ok(Elem::External(self.external_type_index(&name))),
+                        None if is_unsupported_abap_type(&word(t)) => {
+                            Ok(Elem::External(self.external_type_index(&name)))
+                        }
+                        None => err(line, format!("Unknown type '{}'", t.text)),
                     }
                 }
             },
@@ -1426,6 +1445,63 @@ fn system_field_type(name: &str) -> Option<Ty> {
         "sy-langu" | "sy-msgty" => Some(Ty::Char(1)),
         _ => None,
     }
+}
+
+/// Builtins und Generika, die `ty_of`/`elem_of` ohne Eintrag in den Namen auflösen (Kleinschreibung).
+fn is_builtin_type_name(name: &str) -> bool {
+    matches!(
+        name,
+        "i" | "int1"
+            | "int2"
+            | "int4"
+            | "int8"
+            | "p"
+            | "f"
+            | "string"
+            | "c"
+            | "n"
+            | "d"
+            | "t"
+            | "x"
+            | "abap_bool"
+            | "any"
+            | "clike"
+            | "csequence"
+            | "data"
+            | "xstring"
+            | "symsgid"
+            | "symsgno"
+            | "symsgv"
+            | "scx_attrname"
+    )
+}
+
+/// ABAP-Elementartypen, die abapc noch nicht als eigene Typen führt, und Systemfelder `sy-...`. Sie bleiben
+/// externe Typen wie bisher und sind kein Übersetzungsfehler. Die Liste ist Annahme, siehe FR-010.
+const ABAP_TYPES_WITHOUT_SUPPORT: &[&str] = &[
+    "b",
+    "s",
+    "sstring",
+    "decfloat16",
+    "decfloat34",
+    "utclong",
+    "timestamp",
+    "timestampl",
+    "accp",
+    "numeric",
+    "simple",
+];
+
+fn is_unsupported_abap_type(name: &str) -> bool {
+    name.starts_with("sy-") || ABAP_TYPES_WITHOUT_SUPPORT.contains(&name)
+}
+
+/// Systemklassen und -interfaces des SAP-Standards (`cl_`, `if_`, `cx_`, `trwbo_`). abapc liest sie nicht,
+/// daher bleiben sie externe Typen ohne Namensprüfung. Kundenobjekte (`zcl_`, `zif_`, `/ns/`) gehören nicht dazu.
+fn is_system_type_owner(name: &str) -> bool {
+    ["cl_", "if_", "cx_", "trwbo_"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
 }
 
 fn fields_push_unique(fields: &mut Vec<(String, Ty)>, name: String, ty: Ty) {

@@ -1123,9 +1123,11 @@ mod tests {
     }
 
     #[test]
-    fn resolves_like_qualified_class_attribute_and_external_ddic() {
+    fn resolves_like_qualified_class_attribute_of_known_type() {
+        // progname ist kein Objekt des Exports; ohne Definition wäre es ein Fehler (FR-010)
         let ir = parse_source(
-            "CLASS source DEFINITION.\n\
+            "TYPES progname TYPE c LENGTH 40.\n\
+             CLASS source DEFINITION.\n\
                PUBLIC SECTION.\n\
                  DATA program TYPE progname.\n\
              ENDCLASS.\n\
@@ -1140,15 +1142,95 @@ mod tests {
         )
         .unwrap();
 
-        // Das DDIC-Element gehört zur Klasse source; consumer erbt den Typ über LIKE
-        assert_eq!(ir.dependencies, vec!["source=>progname".to_string()]);
+        // Der Typ ist bekannt, daher bleibt keine externe Abhängigkeit übrig
+        assert!(ir.dependencies.is_empty());
     }
 
     #[test]
-    fn records_external_interface_reference() {
-        let ir = parse_source("DATA log TYPE REF TO zif_external_log.").unwrap();
+    fn rejects_unknown_interface_reference() {
+        // Ein Kundeninterface ohne Definition in Quelle oder Export ist ein Fehler (FR-010)
+        let errors = parse_source("DATA log TYPE REF TO zif_external_log.").unwrap_err();
 
-        assert_eq!(ir.dependencies, vec!["zif_external_log"]);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].line, 1);
+        assert!(errors[0]
+            .message
+            .contains("Class 'zif_external_log' not defined"));
+    }
+
+    #[test]
+    fn rejects_unknown_simple_type_with_line_and_name() {
+        let errors = parse_source("WRITE 'x'.\nDATA x TYPE zfoo.").unwrap_err();
+
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].line, 2);
+        assert_eq!(errors[0].message, "Unknown type 'zfoo'");
+    }
+
+    #[test]
+    fn rejects_unknown_qualified_type() {
+        let errors = parse_source("DATA x TYPE zcl_nix=>ty_foo.").unwrap_err();
+
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].line, 1);
+        assert_eq!(errors[0].message, "Type 'zcl_nix=>ty_foo' is not defined");
+    }
+
+    #[test]
+    fn rejects_unknown_element_type_of_table() {
+        let errors =
+            parse_source("DATA t TYPE STANDARD TABLE OF zfoo WITH DEFAULT KEY.").unwrap_err();
+
+        assert_eq!(errors[0].message, "Unknown type 'zfoo'");
+    }
+
+    #[test]
+    fn rejects_unknown_line_of_source() {
+        let errors = parse_source("DATA t TYPE LINE OF zfoo.").unwrap_err();
+
+        assert_eq!(errors[0].message, "Unknown type 'zfoo'");
+    }
+
+    #[test]
+    fn accepts_type_declared_in_source_and_class_type() {
+        let ir = parse_source(
+            "TYPES zfoo TYPE c LENGTH 3.\n\
+             CLASS zcl_known DEFINITION.\n\
+               PUBLIC SECTION.\n\
+                 TYPES ty_foo TYPE i.\n\
+             ENDCLASS.\n\
+             CLASS zcl_known IMPLEMENTATION.\n\
+             ENDCLASS.\n\
+             DATA x TYPE zfoo.\n\
+             DATA y TYPE zcl_known=>ty_foo.",
+        )
+        .unwrap();
+
+        assert!(ir.dependencies.is_empty());
+    }
+
+    #[test]
+    fn accepts_builtins_system_fields_and_sap_system_types() {
+        let ir = parse_source(
+            "DATA a TYPE string.\n\
+             DATA b TYPE xstring.\n\
+             DATA c TYPE abap_bool.\n\
+             DATA d TYPE sy-datum.\n\
+             DATA e TYPE sy-ucomm.\n\
+             DATA f TYPE REF TO cx_root.\n\
+             DATA g TYPE cl_abap_char_utilities=>newline.",
+        )
+        .unwrap();
+
+        // Nur Systemfeld, Systemklasse und SAP-Systemtyp bleiben extern; Builtins sind bekannt
+        assert_eq!(
+            ir.dependencies,
+            vec![
+                "sy-datum".to_string(),
+                "cx_root".to_string(),
+                "cl_abap_char_utilities=>newline".to_string(),
+            ]
+        );
     }
 
     #[test]

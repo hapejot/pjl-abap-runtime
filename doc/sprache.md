@@ -31,6 +31,12 @@ Akzeptanzfälle unter `tests/acceptance/` (157 Fälle).
 `n`, `d` und `t` werden über DDIC als Zeichenfelder fester Länge abgebildet (`NUMC`, `DATS`, `TIMS`).
 Eine eigenständige Numerik für `n` gibt es nicht.
 
+Unbekannte Typnamen sind ein Übersetzungsfehler mit Zeile (FR-010): `DATA x TYPE zfoo.` meldet `Unknown type 'zfoo'`,
+`DATA x TYPE zcl_nix=>ty_foo.` meldet `Type 'zcl_nix=>ty_foo' is not defined`. Bekannt sind Quelle, Includes und
+DDIC aus `--ddic`. Ausgenommen bleiben Builtins, Systemfelder `sy-...` und SAP-Systemtypen (`cl_`, `if_`, `cx_`,
+`trwbo_`), die abapc nicht liest. Belegt: Akzeptanzfälle `m22_error_unknown_type`, `m22_error_unknown_qualified_type`,
+`m22_error_unknown_ref_to`.
+
 ## 3. Zeichen, Längen und Vergleich
 
 - Intern sind Zeichen UTF-16-Einheiten. Die Ausgabe erfolgt als UTF-8. Längen sind immer Zeichenzahlen.

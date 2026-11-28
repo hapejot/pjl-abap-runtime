@@ -30,9 +30,10 @@ fn ddic_struct_is_usable_in_program() {
 }
 
 #[test]
-fn unknown_ddic_type_is_recorded_as_external_dependency() {
+fn unknown_ddic_type_is_reported_as_error() {
+    // Ein DDIC-Typ, der weder im Export noch in der Quelle steht, ist ein Fehler (FR-010)
     let prog = parse_l1("REPORT zt.\nDATA ls TYPE zunbekannt.\n");
-    // Unbekannte Typnamen gelten als externe DDIC-Typen und werden als Abhängigkeit vermerkt
-    let ir = lower_program_with(&prog, &ddic()).expect("translation continues");
-    assert!(ir.dependencies.iter().any(|d| d.contains("zunbekannt")));
+    let errors = lower_program_with(&prog, &ddic()).unwrap_err();
+    assert_eq!(errors[0].line, 2);
+    assert_eq!(errors[0].message, "Unknown type 'zunbekannt'");
 }

@@ -13,8 +13,10 @@ fn class_of<'a>(r: &'a Report, name: &str) -> Option<&'a str> {
 
 #[test]
 fn parameter_declared_in_source_is_a_compiler_gap() {
+    // if_x ist ein Systemtyp des SAP-Standards (extern, FR-010). Ein Kundeninterface ohne Definition
+    // wäre jetzt ein Übersetzungsfehler und verdeckte die Lücke bei ri_x.
     let src = "REPORT zt.\n\
-CLASS lcl DEFINITION.\n  PUBLIC SECTION.\n    METHODS run IMPORTING VALUE(ri_x) TYPE REF TO zif_x.\nENDCLASS.\n\
+CLASS lcl DEFINITION.\n  PUBLIC SECTION.\n    METHODS run IMPORTING VALUE(ri_x) TYPE REF TO if_x.\nENDCLASS.\n\
 CLASS lcl IMPLEMENTATION.\n  METHOD run.\n    ri_x->go( ).\n  ENDMETHOD.\nENDCLASS.\n";
     let r = report(src);
     assert_eq!(

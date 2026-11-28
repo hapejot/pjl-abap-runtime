@@ -18,7 +18,7 @@ Nutzer. Der Compiler wird nicht still erweitert.
 | [FR-007](FR-007-ddic-typen-vollstaendig.md) | DDIC-Typen aus dem Paket vollständig als TYPE nutzen (Basistypen, INCLUDE, Tabellentypen) | keines direkt | offen |
 | [FR-008](FR-008-typen-und-klassen-aus-dem-paket.md) | Typen, Konstanten und Klassen anderer Objekte des Pakets nutzen | keines direkt | offen |
 | [FR-009](FR-009-mehrere-pakete-als-quelle.md) | Mehrere Pakete als Quelle für Typen und Klassen | keines direkt | offen |
-| [FR-010](FR-010-unbekannte-typnamen-melden.md) | Unbekannte Typnamen als Übersetzungsfehler melden (stiller Fehler) | keines direkt | offen |
+| [FR-010](FR-010-unbekannte-typnamen-melden.md) | Unbekannte Typnamen als Übersetzungsfehler melden (stiller Fehler) | keines direkt | umgesetzt |
 | [FR-011](FR-011-datum-initialwert.md) | Initialwert des Datumstyps `d` (DATS) wie in ABAP (`00000000` bei der Deklaration, nicht erst nach `CLEAR`) | poc-crm (`abschluss`) | offen |
 
 Reihenfolge der Umsetzung (festgelegt vom Nutzer, 2026-11-28): FR-002, FR-003, FR-001, FR-004, FR-005.
