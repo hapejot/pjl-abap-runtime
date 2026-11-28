@@ -19,6 +19,10 @@ Nutzer. Der Compiler wird nicht still erweitert.
 | [FR-008](FR-008-typen-und-klassen-aus-dem-paket.md) | Typen, Konstanten und Klassen anderer Objekte des Pakets nutzen | keines direkt | offen |
 | [FR-009](FR-009-mehrere-pakete-als-quelle.md) | Mehrere Pakete als Quelle für Typen und Klassen | keines direkt | offen |
 | [FR-010](FR-010-unbekannte-typnamen-melden.md) | Unbekannte Typnamen als Übersetzungsfehler melden (stiller Fehler) | keines direkt | umgesetzt |
+| [FR-012](FR-012-ganzzahlen-int1-int2-int8.md) | Ganzzahltypen INT1, INT2, INT8 (und B-6: Programmtypen `int1`, `int2`, `int8` nicht mehr still als `i`) | keines direkt | offen |
+| [FR-013](FR-013-gleitkomma-fltp.md) | Gleitkommatyp FLTP | keines direkt | offen |
+| [FR-014](FR-014-bytetypen-raw-rawstring-xstring.md) | Bytetypen RAW, RAWSTRING, XSTRING | keines direkt | offen |
+| [FR-015](FR-015-waehrung-und-menge-curr-quan.md) | Währungs- und Mengenfelder CURR und QUAN (Referenzfeld) | keines direkt | offen |
 | [FR-011](FR-011-datum-initialwert.md) | Initialwert des Datumstyps `d` (DATS) wie in ABAP (`00000000` bei der Deklaration, nicht erst nach `CLEAR`) | poc-crm (`abschluss`) | umgesetzt |
 
 Reihenfolge der Umsetzung (festgelegt vom Nutzer, 2026-11-28): FR-002, FR-003, FR-001, FR-004, FR-005.
