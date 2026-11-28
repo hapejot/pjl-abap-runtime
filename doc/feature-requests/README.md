@@ -51,6 +51,13 @@ hier festgehalten, bis sie behoben sind.
   Status: behoben (Fix-Art: `TYPE sy-...` und `LIKE sy-...` ergeben denselben festen Typ wie die Systemfelder,
   `sy-ucomm` ist `CHAR 70`; `lower/decl.rs`). Testfälle: `m17_sy_ucomm_parameter`, Unit-Test
   `lower::tests::system_field_type_is_the_same_for_parameter_and_declaration`.
+- **B-4 (stiller Laufzeitabbruch)**: `APPEND INITIAL LINE TO t.` auf eine lokale interne Tabelle wird ohne
+  Übersetzungsfehler übersetzt. Das Programm bricht zur Laufzeit ab mit
+  `abapc runtime: external function module 'append_initial_line' not implemented`, Exit 78. Reproduziert am
+  2026-11-28 mit `DATA t TYPE TABLE OF i. APPEND INITIAL LINE TO t.`. Stelle: ExternalOperation
+  `append_initial_line` (`abap-compiler/src/lower/stmt.rs`). Gleiche Art wie FR-006, dort für Tabellenattribute
+  behoben und mit Übersetzungsfehler für `APPEND INITIAL LINE` auf Attribute. Für lokale Tabellen offen.
+  Status: offen. Fix-Art offen: Umsetzung (initiale Zeile anhängen) oder Übersetzungsfehler.
 
 ## Vorlage
 
