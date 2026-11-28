@@ -322,34 +322,63 @@ fn global_definition(path: &str, src: &str) -> Option<ClassDef> {
 
 /// Globale Klassen und Interfaces (CLAS, INTF) eines ZIP-Exports, nur die Definitionen (FR-008 Stufe 1).
 pub fn load_global_definitions(zip_path: &Path) -> Result<Vec<ClassDef>, String> {
-    let file = File::open(zip_path).map_err(|e| format!("{}: {e}", zip_path.display()))?;
-    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP: {e}"))?;
-    Ok(read_abap_files(&mut archive)
-        .iter()
-        .filter_map(|(path, src)| global_definition(path, src))
+    Ok(global_files_zip(zip_path)?
+        .into_iter()
+        .map(|(_, def)| def)
         .collect())
 }
 
 /// Globale Klassen und Interfaces aus einem Verzeichnis mit abapGit-Dateien (`--src`), nur die Definitionen
 /// (FR-008 Stufe 1). Nur die Dateien unmittelbar in diesem Verzeichnis.
 pub fn load_global_definitions_dir(dir: &Path) -> Result<Vec<ClassDef>, String> {
+    Ok(global_files_dir(dir)?
+        .into_iter()
+        .map(|(_, def)| def)
+        .collect())
+}
+
+/// Fundstelle einer Datei eines ZIP-Exports für Meldungen: `<zip>!<eintrag>` (FR-009).
+fn origin_in_zip(zip_path: &Path, entry: &str) -> String {
+    format!("{}!{entry}", zip_path.display())
+}
+
+/// Dateien unmittelbar in `dir`, deren Pfad `keep` erfüllt, sortiert. Unterverzeichnisse werden nicht gelesen.
+fn sorted_files_in(dir: &Path, keep: fn(&str) -> bool) -> Result<Vec<std::path::PathBuf>, String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut paths: Vec<std::path::PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.to_string_lossy().ends_with(".abap"))
+        .filter(|p| keep(&p.to_string_lossy()))
         .collect();
     paths.sort();
+    Ok(paths)
+}
+
+/// Globale Definitionen eines ZIP-Exports mit Fundstelle (FR-009).
+fn global_files_zip(zip_path: &Path) -> Result<Vec<(String, ClassDef)>, String> {
+    let file = File::open(zip_path).map_err(|e| format!("{}: {e}", zip_path.display()))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP: {e}"))?;
+    Ok(read_abap_files(&mut archive)
+        .into_iter()
+        .filter_map(|(path, src)| {
+            let def = global_definition(&path, &src)?;
+            Some((origin_in_zip(zip_path, &path), def))
+        })
+        .collect())
+}
+
+/// Globale Definitionen aus einem Verzeichnis mit Fundstelle (FR-009). Nur der Dateiname zählt; `object_key`
+/// trennt Pfade nur an `/`.
+fn global_files_dir(dir: &Path) -> Result<Vec<(String, ClassDef)>, String> {
     let mut out = Vec::new();
-    for path in paths {
+    for path in sorted_files_in(dir, |p| p.ends_with(".abap"))? {
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        // Nur der Dateiname zählt; `object_key` trennt Pfade nur an `/`
         let file = path
             .file_name()
             .map(|f| f.to_string_lossy().to_string())
             .unwrap_or_default();
         if let Some(def) = global_definition(&file, &text) {
-            out.push(def);
+            out.push((path.display().to_string(), def));
         }
     }
     Ok(out)
@@ -482,32 +511,28 @@ pub fn referenced_definitions(
         .collect())
 }
 
-/// DDIC-Definitionen (TABL, DTEL, DOMA) aus einem Verzeichnis mit abapGit-XML-Dateien (`--ddic`).
-/// Nur die Dateien unmittelbar in diesem Verzeichnis, sortiert nach Dateiname.
-pub fn load_ddic_dir(dir: &Path) -> Result<Ddic, String> {
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut paths: Vec<std::path::PathBuf> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            let name = p.to_string_lossy();
-            name.ends_with(".tabl.xml")
-                || name.ends_with(".dtel.xml")
-                || name.ends_with(".doma.xml")
-                || name.ends_with(".ttyp.xml")
-        })
-        .collect();
-    paths.sort();
+/// Ist der Dateiname eine DDIC-Datei des abapGit-Exports (TABL, DTEL, DOMA, TTYP)?
+fn is_ddic_file(name: &str) -> bool {
+    name.ends_with(".tabl.xml")
+        || name.ends_with(".dtel.xml")
+        || name.ends_with(".doma.xml")
+        || name.ends_with(".ttyp.xml")
+}
+
+/// DDIC-XML-Dateien aus einem Verzeichnis mit Fundstelle (FR-009). Nur die Dateien unmittelbar in diesem
+/// Verzeichnis, sortiert nach Dateiname.
+fn ddic_files_dir(dir: &Path) -> Result<Vec<(String, String)>, String> {
     let mut files = Vec::new();
-    for path in paths {
+    for path in sorted_files_in(dir, is_ddic_file)? {
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         files.push((path.to_string_lossy().to_string(), text));
     }
-    Ok(ddic::from_files(&files))
+    Ok(files)
 }
 
-/// DDIC-Definitionen (TABL, DTEL, DOMA) eines ZIP-Exports.
-pub fn load_ddic(zip_path: &Path) -> Result<Ddic, String> {
+/// DDIC-XML-Dateien eines ZIP-Exports mit Fundstelle (FR-009).
+fn ddic_files_zip(zip_path: &Path) -> Result<Vec<(String, String)>, String> {
     let file = File::open(zip_path).map_err(|e| format!("{}: {e}", zip_path.display()))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP: {e}"))?;
     let mut files = Vec::new();
@@ -516,19 +541,122 @@ pub fn load_ddic(zip_path: &Path) -> Result<Ddic, String> {
             .by_index(i)
             .map_err(|e| format!("ZIP entry {i}: {e}"))?;
         let name = entry.name().to_string();
-        if name.ends_with(".tabl.xml")
-            || name.ends_with(".dtel.xml")
-            || name.ends_with(".doma.xml")
-            || name.ends_with(".ttyp.xml")
-        {
+        if is_ddic_file(&name) {
             let mut text = String::new();
             entry
                 .read_to_string(&mut text)
                 .map_err(|e| format!("{name}: {e}"))?;
-            files.push((name, text));
+            files.push((origin_in_zip(zip_path, &name), text));
         }
     }
-    Ok(ddic::from_files(&files))
+    Ok(files)
+}
+
+/// DDIC-Definitionen (TABL, DTEL, DOMA) aus einem Verzeichnis mit abapGit-XML-Dateien (`--ddic`).
+/// Nur die Dateien unmittelbar in diesem Verzeichnis, sortiert nach Dateiname.
+pub fn load_ddic_dir(dir: &Path) -> Result<Ddic, String> {
+    Ok(ddic::from_files(&ddic_files_dir(dir)?))
+}
+
+/// DDIC-Definitionen (TABL, DTEL, DOMA) eines ZIP-Exports.
+pub fn load_ddic(zip_path: &Path) -> Result<Ddic, String> {
+    Ok(ddic::from_files(&ddic_files_zip(zip_path)?))
+}
+
+/// Was eine Quelle für Typen, DDIC und Klassen beiträgt (FR-009): DDIC-XML-Dateien und globale Definitionen,
+/// jeweils mit Fundstelle (ZIP: `<zip>!<eintrag>`, Verzeichnis: Pfad der Datei).
+#[derive(Debug, Default)]
+pub struct SourceParts {
+    pub ddic: Vec<(String, String)>,
+    pub globals: Vec<(String, ClassDef)>,
+}
+
+impl SourceParts {
+    /// Alles aus einer Quelle (`--source`): ZIP-Export oder Verzeichnis. Ein Pfad, der kein Verzeichnis ist,
+    /// wird als ZIP gelesen.
+    pub fn read(path: &Path) -> Result<Self, String> {
+        if path.is_dir() {
+            Ok(Self {
+                ddic: ddic_files_dir(path)?,
+                globals: global_files_dir(path)?,
+            })
+        } else {
+            Ok(Self {
+                ddic: ddic_files_zip(path)?,
+                globals: global_files_zip(path)?,
+            })
+        }
+    }
+
+    /// Nur die DDIC-Dateien eines Verzeichnisses (`--ddic`).
+    pub fn ddic_dir(dir: &Path) -> Result<Self, String> {
+        Ok(Self {
+            ddic: ddic_files_dir(dir)?,
+            globals: Vec::new(),
+        })
+    }
+
+    /// Nur die globalen Definitionen eines Verzeichnisses (`--src`).
+    pub fn src_dir(dir: &Path) -> Result<Self, String> {
+        Ok(Self {
+            ddic: Vec::new(),
+            globals: global_files_dir(dir)?,
+        })
+    }
+}
+
+/// Dateiname am Ende einer Fundstelle (`/` oder `\` als Trenner).
+fn file_name_of(origin: &str) -> &str {
+    origin.rsplit(['/', '\\']).next().unwrap_or(origin)
+}
+
+/// Merkt sich den Schlüssel einer Quelle (`index`) und meldet ihn, wenn eine andere Quelle ihn schon hat.
+fn claim_key(
+    seen: &mut BTreeMap<String, (usize, String)>,
+    key: String,
+    index: usize,
+    origin: &str,
+    what: &str,
+) -> Result<(), String> {
+    use std::collections::btree_map::Entry;
+    match seen.entry(key) {
+        Entry::Occupied(e) if e.get().0 != index => Err(format!(
+            "{what} '{}' is defined in two sources: {} and {origin}",
+            e.key(),
+            e.get().1
+        )),
+        Entry::Occupied(_) => Ok(()),
+        Entry::Vacant(v) => {
+            v.insert((index, origin.to_string()));
+            Ok(())
+        }
+    }
+}
+
+/// Führt die Quellen zusammen (FR-009): DDIC-Definitionen und globale Definitionen. Ein Name, der in zwei
+/// verschiedenen Quellen steht, ist ein Fehler, und die Meldung nennt beide Fundstellen. Innerhalb einer Quelle
+/// gilt weiter die bisherige Regel. Schlüssel: bei DDIC der Dateiname (abapGit `<name>.<art>.xml`, also nur
+/// gleiche Art und gleicher Name), bei globalen Definitionen der Objektname (Klassen und Interfaces).
+pub fn merge_sources(parts: Vec<SourceParts>) -> Result<(Ddic, Vec<ClassDef>), String> {
+    let mut ddic_seen = BTreeMap::new();
+    let mut global_seen = BTreeMap::new();
+    for (index, part) in parts.iter().enumerate() {
+        for (origin, _) in &part.ddic {
+            let key = file_name_of(origin).to_lowercase();
+            claim_key(&mut ddic_seen, key, index, origin, "DDIC file")?;
+        }
+        for (origin, def) in &part.globals {
+            let key = def.name.to_lowercase();
+            claim_key(&mut global_seen, key, index, origin, "Global object")?;
+        }
+    }
+    let mut ddic_files = Vec::new();
+    let mut globals = Vec::new();
+    for part in parts {
+        ddic_files.extend(part.ddic);
+        globals.extend(part.globals.into_iter().map(|(_, def)| def));
+    }
+    Ok((ddic::from_files(&ddic_files), globals))
 }
 
 #[cfg(test)]
@@ -701,5 +829,169 @@ mod global_definition_tests {
         let defs = load_global_definitions(&path).expect("zip readable");
         assert_eq!(names(&defs), vec!["zcl_x", "zif_y"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod source_merge_tests {
+    //! Mehrere Quellen für Typen, DDIC und Klassen (FR-009): Zusammenführung, doppelte Namen und Fundstellen.
+    use super::*;
+
+    fn dtel(name: &str, leng: &str) -> String {
+        format!(
+            "<DD04V><ROLLNAME>{name}</ROLLNAME><DATATYPE>CHAR</DATATYPE><LENG>{leng}</LENG></DD04V>"
+        )
+    }
+
+    fn class(name: &str) -> String {
+        format!("CLASS {name} DEFINITION PUBLIC.\nENDCLASS.\n")
+    }
+
+    fn temp_dir_for(test: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("abapc-source-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_zip(path: &Path, entries: &[(&str, &str)]) {
+        let file = File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, text) in entries {
+            zip.start_file(*name, options).unwrap();
+            std::io::Write::write_all(&mut zip, text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    fn element_names(ddic: &Ddic) -> Vec<String> {
+        ddic.elements.iter().map(|(n, _)| n.clone()).collect()
+    }
+
+    fn global_names(defs: &[ClassDef]) -> Vec<String> {
+        defs.iter().map(|d| d.name.to_lowercase()).collect()
+    }
+
+    #[test]
+    fn types_and_classes_of_a_directory_and_a_zip_are_merged() {
+        let dir = temp_dir_for("merge");
+        let folder = dir.join("verzeichnis");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("zn_nr.dtel.xml"), dtel("ZN_NR", "000004")).unwrap();
+        let zip = dir.join("export.zip");
+        write_zip(
+            &zip,
+            &[
+                ("src/zn_fremd.dtel.xml", &dtel("ZN_FREMD", "000006")),
+                ("src/zcl_x.clas.abap", &class("zcl_x")),
+            ],
+        );
+        let parts = vec![
+            SourceParts::read(&zip).expect("zip readable"),
+            SourceParts::read(&folder).expect("directory readable"),
+        ];
+        let (ddic, globals) = merge_sources(parts).expect("no duplicate names");
+        assert_eq!(element_names(&ddic), vec!["zn_fremd", "zn_nr"]);
+        assert_eq!(global_names(&globals), vec!["zcl_x"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn same_ddic_file_in_two_sources_is_an_error_naming_both_places() {
+        let dir = temp_dir_for("dup-ddic");
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("zn_nr.dtel.xml"), dtel("ZN_NR", "000004")).unwrap();
+        std::fs::write(b.join("zn_nr.dtel.xml"), dtel("ZN_NR", "000006")).unwrap();
+        let parts = vec![
+            SourceParts::read(&a).expect("readable"),
+            SourceParts::read(&b).expect("readable"),
+        ];
+        let err = merge_sources(parts).expect_err("duplicate DDIC file");
+        assert!(
+            err.starts_with("DDIC file 'zn_nr.dtel.xml' is defined in two sources: "),
+            "{err}"
+        );
+        assert!(
+            err.contains(&a.join("zn_nr.dtel.xml").display().to_string()),
+            "{err}"
+        );
+        assert!(
+            err.contains(&b.join("zn_nr.dtel.xml").display().to_string()),
+            "{err}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn same_class_in_a_zip_and_a_directory_is_an_error_naming_both_places() {
+        let dir = temp_dir_for("dup-class");
+        let folder = dir.join("verzeichnis");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("zcl_x.clas.abap"), class("zcl_x")).unwrap();
+        let zip = dir.join("export.zip");
+        write_zip(&zip, &[("src/zcl_x.clas.abap", &class("zcl_x"))]);
+        let parts = vec![
+            SourceParts::read(&zip).expect("zip readable"),
+            SourceParts::read(&folder).expect("directory readable"),
+        ];
+        let err = merge_sources(parts).expect_err("duplicate class");
+        assert!(
+            err.starts_with("Global object 'zcl_x' is defined in two sources: "),
+            "{err}"
+        );
+        assert!(
+            err.contains(&format!("{}!src/zcl_x.clas.abap", zip.display())),
+            "{err}"
+        );
+        assert!(
+            err.contains(&folder.join("zcl_x.clas.abap").display().to_string()),
+            "{err}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duplicate_inside_one_source_is_not_checked_across_sources() {
+        let part = SourceParts {
+            ddic: vec![
+                ("a/zn.dtel.xml".to_string(), dtel("ZN", "000004")),
+                ("b/zn.dtel.xml".to_string(), dtel("ZN", "000006")),
+            ],
+            globals: Vec::new(),
+        };
+        assert!(merge_sources(vec![part]).is_ok());
+    }
+
+    #[test]
+    fn same_name_of_another_ddic_kind_in_another_source_is_not_a_duplicate() {
+        let a = SourceParts {
+            ddic: vec![("a/zn.dtel.xml".to_string(), dtel("ZN", "000004"))],
+            globals: Vec::new(),
+        };
+        let b = SourceParts {
+            ddic: vec![(
+                "b/zn.tabl.xml".to_string(),
+                "<DD02V><TABNAME>ZN</TABNAME></DD02V>".to_string(),
+            )],
+            globals: Vec::new(),
+        };
+        assert!(merge_sources(vec![a, b]).is_ok());
+    }
+
+    #[test]
+    fn file_name_of_origin_takes_the_last_part_after_slash_or_backslash() {
+        assert_eq!(file_name_of("C:\\x\\y\\zn.dtel.xml"), "zn.dtel.xml");
+        assert_eq!(file_name_of("export.zip!src/zn.tabl.xml"), "zn.tabl.xml");
+        assert_eq!(file_name_of("zn.doma.xml"), "zn.doma.xml");
+    }
+
+    #[test]
+    fn missing_source_is_an_error_naming_the_path() {
+        let missing = std::env::temp_dir().join("abapc-source-missing-does-not-exist");
+        let err = SourceParts::read(&missing).expect_err("missing source");
+        assert!(err.contains("abapc-source-missing-does-not-exist"), "{err}");
     }
 }

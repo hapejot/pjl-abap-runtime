@@ -8,7 +8,6 @@ use abap_compiler::{
     analyze,
     ast::CompileError,
     codegen::Codegen,
-    ddic::Ddic,
     dynpro, inspect, library,
     lower::{lower_program_with_globals, parse_source_with_globals, Ir},
     project, sqlcheck,
@@ -64,6 +63,10 @@ struct Cli {
     /// Not used with a ZIP export, which carries its own sources.
     #[clap(long = "src")]
     src: Option<PathBuf>,
+    /// Further source of types, DDIC and global classes (FR-009): a ZIP export or a directory with abapGit files.
+    /// Repeatable; with a ZIP input the input is the first source. A name defined in two sources is an error.
+    #[clap(long = "source", value_name = "ZIP-OR-DIR")]
+    source: Vec<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -94,6 +97,7 @@ struct Args {
     db_config: Option<PathBuf>,
     ddic: Option<PathBuf>,
     src: Option<PathBuf>,
+    sources: Vec<PathBuf>,
 }
 
 /// Prüft die SQL-Anfragen des Programms gegen die Datenbank-Konfiguration (`--db-config`). Fehler gehen nach
@@ -252,12 +256,16 @@ fn link(obj: &Path, runtime: &Path, exe: &Path) -> Result<(), String> {
 }
 
 /// Übersetzt die Eingabe bis zur IR: Hauptprogramm aus einem ZIP-Export mit DDIC, sonst eine ABAP-Datei.
+/// Übersetzt die Eingabe bis zur IR. Quellen für Typen, DDIC und Klassen (FR-009): bei einem ZIP-Export der
+/// Export selbst, bei einer ABAP-Datei `--ddic` und `--src` (je nur eine Art); dazu jede `--source`. Alle Quellen
+/// werden zusammengeführt, ein doppelter Name über Quellen hinweg ist ein Fehler.
 fn lower_input(
     input: &Path,
     is_zip: bool,
     program: Option<&str>,
     ddic: Option<&Path>,
     src: Option<&Path>,
+    sources: &[PathBuf],
 ) -> Ir {
     if is_zip && ddic.is_some() {
         fail("--ddic is not used with a ZIP export (the export carries its own DDIC)");
@@ -265,20 +273,35 @@ fn lower_input(
     if is_zip && src.is_some() {
         fail("--src is not used with a ZIP export (the export carries its own sources)");
     }
-    if is_zip {
-        // Hauptprogramm aus dem Export, INCLUDEs aus demselben Export aufgelöst
+    let mut parts = Vec::new();
+    // ZIP-Eingabe: Hauptprogramm aus dem Export, INCLUDEs aus demselben Export aufgelöst
+    let zip_program = if is_zip {
         let mut programs = project::load_programs(input).unwrap_or_else(|e| fail(e));
         let name = project::main_program(&programs, program).unwrap_or_else(|e| fail(e));
         let mut prog = programs
             .remove(&name)
             .expect("main program is present in the export");
         project::expand_includes(&mut prog, &programs);
-        let ddic = project::load_ddic(input).unwrap_or_else(|e| fail(e));
-        for skipped in &ddic.skipped {
-            eprintln!("abapc: note: DDIC object skipped: {skipped}");
+        parts.push(project::SourceParts::read(input).unwrap_or_else(|e| fail(e)));
+        Some(prog)
+    } else {
+        if let Some(dir) = ddic {
+            parts.push(project::SourceParts::ddic_dir(dir).unwrap_or_else(|e| fail(e)));
         }
-        // Globale Klassen und Interfaces aus dem Export: nur Definitionen, nur die erreichten (FR-008 Stufe 1)
-        let objects = project::load_global_definitions(input).unwrap_or_else(|e| fail(e));
+        if let Some(dir) = src {
+            parts.push(project::SourceParts::src_dir(dir).unwrap_or_else(|e| fail(e)));
+        }
+        None
+    };
+    for source in sources {
+        parts.push(project::SourceParts::read(source).unwrap_or_else(|e| fail(e)));
+    }
+    let (ddic, objects) = project::merge_sources(parts).unwrap_or_else(|e| fail(e));
+    for skipped in &ddic.skipped {
+        eprintln!("abapc: note: DDIC object skipped: {skipped}");
+    }
+    // Nur Definitionen, nur die erreichten (FR-008 Stufe 1)
+    if let Some(prog) = zip_program {
         let globals = project::referenced_definitions(objects, &prog).unwrap_or_else(|e| fail(e));
         match lower_program_with_globals(&prog, &ddic, &globals) {
             Ok(ir) => ir,
@@ -287,24 +310,11 @@ fn lower_input(
     } else {
         let text = std::fs::read_to_string(input)
             .unwrap_or_else(|e| fail(format!("{}: {e}", input.display())));
-        let ddic = match ddic {
-            Some(dir) => {
-                let ddic = project::load_ddic_dir(dir).unwrap_or_else(|e| fail(e));
-                for skipped in &ddic.skipped {
-                    eprintln!("abapc: note: DDIC object skipped: {skipped}");
-                }
-                ddic
-            }
-            None => Ddic::default(),
-        };
-        // Globale Klassen und Interfaces aus dem Verzeichnis: nur Definitionen, nur die erreichten (FR-008 Stufe 1)
-        let globals = match src {
-            Some(dir) => {
-                let objects = project::load_global_definitions_dir(dir).unwrap_or_else(|e| fail(e));
-                let prog = inspect::abap::parse_l1(&text);
-                project::referenced_definitions(objects, &prog).unwrap_or_else(|e| fail(e))
-            }
-            None => Vec::new(),
+        let globals = if objects.is_empty() {
+            Vec::new()
+        } else {
+            let prog = inspect::abap::parse_l1(&text);
+            project::referenced_definitions(objects, &prog).unwrap_or_else(|e| fail(e))
         };
         match parse_source_with_globals(&text, &ddic, &globals) {
             Ok(ir) => ir,
@@ -326,6 +336,7 @@ fn main() {
             cli.program.as_deref(),
             cli.ddic.as_deref(),
             cli.src.as_deref(),
+            &cli.source,
         );
         let json = serde_json::to_string_pretty(&ir.sql_requests).unwrap_or_else(|e| fail(e));
         println!("{json}");
@@ -364,6 +375,7 @@ fn main() {
         db_config: cli.db_config,
         ddic: cli.ddic,
         src: cli.src,
+        sources: cli.source,
     };
     tracing_subscriber::registry()
         .with(fmt::layer())
@@ -381,6 +393,7 @@ fn main() {
         args.program.as_deref(),
         args.ddic.as_deref(),
         args.src.as_deref(),
+        &args.sources,
     );
 
     if let Some(path) = &args.db_config {

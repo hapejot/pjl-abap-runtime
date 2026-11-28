@@ -461,6 +461,25 @@ einzelnen ABAP-Datei). Nur die Hauptdatei zählt; Rümpfe (IMPLEMENTATION) und `
 Mit FR-010 geändert: Ein unbekannter Kundenname in `INTERFACES` oder `INHERITING FROM` ist ein Übersetzungsfehler
 (vorher still extern). Akzeptanzfälle: `m30_error_global_interface_missing`, `m30_error_unknown_superclass`.
 
+## 5h. Mehrere Quellen für Typen, DDIC und Klassen (FR-009, Stufe 1)
+
+Umgesetzt: `abapc` nimmt die Option `--source <zip-oder-verzeichnis>` mehrfach an. Jede Quelle liefert DDIC-Dateien
+(TABL, DTEL, DOMA, TTYP) und globale Definitionen (CLAS, INTF), wie in 5g beschrieben. Bei ZIP-Eingabe ist der Export
+die erste Quelle. `--ddic` und `--src` bleiben unverändert.
+
+- Ein Name, der in zwei Quellen steht, ist ein Übersetzungsfehler. Die Meldung nennt beide Fundstellen
+  (`DDIC file '<datei>' is defined in two sources: ...`, `Global object '<name>' is defined in two sources: ...`).
+  Bei DDIC ist der Schlüssel der Dateiname (gleiche Art und gleicher Name), bei Klassen der Objektname.
+- Innerhalb einer Quelle bleibt die bisherige Regel: globale Dubletten sind ein Fehler, DDIC-Dubletten werden still
+  überschrieben.
+- Die Festlegung zum Namensraum (gleicher Name, verschiedene DDIC-Arten, ist kein Fehler) ist Annahme und nicht gegen
+  die SAP-Doku belegt.
+- Belegt durch die Akzeptanzfälle `m31_source_second_dir_ddic`, `m31_source_second_dir_class`,
+  `m31_error_source_duplicate_ddic`, `m31_error_source_duplicate_class`. Die Quellen liegen im Unterverzeichnis
+  `sources/` des Falls, je Unterverzeichnis eine Quelle. Unit-Tests in `project.rs` (`source_merge_tests`), auch für
+  ZIP-Quellen, weil der Runner kein ZIP kennt.
+- Offen (Stufe 2): Bibliotheks-JSON als Quelle für Signaturen, siehe FR-009.
+
 ## 6. Ausgabe
 
 - `WRITE` schreibt Felder hintereinander auf dieselbe Zeile. `/` beginnt eine neue Zeile

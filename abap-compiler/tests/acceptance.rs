@@ -8,6 +8,7 @@
 //! - `db-config.toml`: Konfiguration, die `abapc` mit `--db-config` prüft (ohne `db.sql`)
 //! - `ddic/`: DDIC-Fall. Verzeichnis mit abapGit-XML (`*.doma.xml`, `*.dtel.xml`, `*.tabl.xml`, `*.ttyp.xml`), geht an `abapc --ddic`
 //! - `src/`: Klassen-Fall (FR-008). Verzeichnis mit abapGit-Quellen (`*.clas.abap`, `*.intf.abap`), geht an `abapc --src`
+//! - `sources/`: Mehrquellen-Fall (FR-009). Jedes Unterverzeichnis ist eine Quelle für DDIC und Klassen, geht an `abapc --source`
 //! - `zu-pruefen.txt`: Erwartung, die gegen den ABAP-Standard noch nicht belegt ist (nur Hinweis im Bericht)
 
 use std::fs;
@@ -98,6 +99,18 @@ fn run_case(dir: &Path, work: &Path) -> Result<(), String> {
     // Klassen-Fall: `src/` enthält abapGit-Quellen (`*.clas.abap`, `*.intf.abap`), geht an `abapc --src` (FR-008)
     if dir.join("src").is_dir() {
         compile_command.arg("--src").arg(dir.join("src"));
+    }
+    // Mehrquellen-Fall (FR-009): jedes Unterverzeichnis von `sources/` geht als `--source` an abapc (sortiert)
+    if dir.join("sources").is_dir() {
+        let mut subs: Vec<PathBuf> = fs::read_dir(dir.join("sources"))
+            .map_err(|e| format!("sources: {e}"))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_dir())
+            .collect();
+        subs.sort();
+        for sub in subs {
+            compile_command.arg("--source").arg(sub);
+        }
     }
     if let Some(path) = &check_config {
         compile_command.arg("--db-config").arg(path);
