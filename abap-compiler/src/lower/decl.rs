@@ -1026,6 +1026,37 @@ impl Lowerer {
             || self.interfaces.contains_key(name)
     }
 
+    /// Ein Selbstbezug ohne `REF TO` ist ungültig: In der Definition von `zcl_x` darf `TYPE zcl_x` (Attribut,
+    /// Parameter, Struktur-Komponente, TYPES) nicht den eigenen Klassennamen als Wert nennen. Die Prüfung sitzt
+    /// an der Token-Form, nicht am Ergebnistyp: `TYPE REF TO zcl_x` ergibt denselben `Ty::Ref`, bleibt aber gültig
+    /// (FR-008 Stufe 3). `TYPE zcl_x=>typ` ist kein Selbstbezug der Form; ein eigener TYPES-Eintrag wird an seiner
+    /// Deklaration geprüft. Gilt für globale und lokale Klassen, da beide über `define_class_inner` laufen.
+    fn reject_value_self(&self, toks: &[Token], line: usize) -> Result<(), CompileError> {
+        let Some(scope) = self.scope.as_ref() else {
+            return Ok(());
+        };
+        let Some(first) = toks.first() else {
+            return Ok(());
+        };
+        if first.kind != Kind::Word || word(first) != *scope {
+            return Ok(());
+        }
+        if toks
+            .get(1)
+            .is_some_and(|token| token.is_punct("=>") || token.is_punct("~"))
+        {
+            return Ok(());
+        }
+        // Nur Klassen (Ty::Ref im Namensverzeichnis), nicht Interfaces
+        if !matches!(self.names.get(scope), Some(Ty::Ref(_))) {
+            return Ok(());
+        }
+        err(
+            line,
+            format!("Class '{scope}' cannot contain itself by value"),
+        )
+    }
+
     /// Typ aus Tokens: Tabelle, Elementtyp oder Typname.
     pub(super) fn ty_of(&mut self, toks: &[Token], line: usize) -> Result<Ty, CompileError> {
         let end = toks
@@ -1042,6 +1073,7 @@ impl Lowerer {
             })
             .unwrap_or(toks.len());
         let toks = &toks[..end];
+        self.reject_value_self(toks, line)?;
         if toks.len() >= 2
             && toks.get(1).is_some_and(|token| token.is_word("TABLE"))
             && !toks.iter().any(|token| token.is_word("OF"))

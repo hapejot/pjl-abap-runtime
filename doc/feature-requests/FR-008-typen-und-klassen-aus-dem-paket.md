@@ -120,8 +120,9 @@ Grenze (begründet):
   Keine Meldungstexte aus dem Standard.
 
 Offen aus Stufe 3:
-- Selbstbezug ohne REF (`TYPE zcl_x` in `zcl_x`) wird wie bisher still als Referenz übersetzt. Der Standard erlaubt das
-  vermutlich nicht (Annahme). Eine Änderung braucht die Klärung, ob die Kopfzeile ausgenommen wird.
+- Selbstbezug ohne REF (`TYPE zcl_x` in `zcl_x`) ist behoben (B-8): Übersetzungsfehler `Class 'zcl_x' cannot contain
+  itself by value`. `TYPE REF TO zcl_x` bleibt gültig. Offen bleibt nur der gleiche Fall über eine andere Klasse
+  (`TYPE zcl_other` ohne REF, siehe `doc/sprache.md`, Abschnitt 5g).
 - Die Meldungstexte der Zyklusfehler sind eigene Formulierungen, nicht aus dem Standard.
 
 ### Testfälle
@@ -162,8 +163,8 @@ Alle anderen 291 bestehenden Fälle laufen unverändert.
 
 ### Offene Punkte
 
-- Zyklen über Typverweise (`TYPE REF TO`) sind umgesetzt (Stufe 3). Wertzyklen bleiben Fehler; Selbstbezug ohne REF
-  siehe Offen aus Stufe 3.
+- Zyklen über Typverweise (`TYPE REF TO`) sind umgesetzt (Stufe 3). Wertzyklen bleiben Fehler. Selbstbezug ohne REF
+  ist ein Übersetzungsfehler (B-8).
 - Zu prüfen: Ausgabebreite von `WRITE` für `TYPE i` (eine Quelle nennt 11 Zeichen). Die bestehende Erwartung in
   `m30_global_class_static_attr` (10 Zeichen) ist nicht geändert. Die neuen Tests vermeiden Zahlenausgaben.
 - Ein Attribut, das erst im Rumpf einer Oberklasse per Interface-Attribut entsteht, fehlt in der Struktur einer schon

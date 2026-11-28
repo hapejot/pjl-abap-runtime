@@ -1,0 +1,12 @@
+CLASS zcl_x DEFINITION PUBLIC CREATE PUBLIC.
+  PUBLIC SECTION.
+    DATA mo_next TYPE REF TO zcl_x.
+    DATA mv_id TYPE i.
+    METHODS set_next IMPORTING io TYPE REF TO zcl_x.
+ENDCLASS.
+
+CLASS zcl_x IMPLEMENTATION.
+  METHOD set_next.
+    mo_next = io.
+  ENDMETHOD.
+ENDCLASS.

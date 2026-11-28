@@ -1807,4 +1807,67 @@ INCLUDE zinc.
             "{errors:?}"
         );
     }
+
+    #[test]
+    fn self_attribute_by_value_without_ref_to_is_a_translation_error() {
+        let Err(errors) = parse_source(
+            "REPORT zt.\n\
+             CLASS lcl DEFINITION.\n\
+               PUBLIC SECTION.\n\
+                 DATA me_value TYPE lcl.\n\
+             ENDCLASS.\n\
+             CLASS lcl IMPLEMENTATION.\n\
+             ENDCLASS.",
+        ) else {
+            panic!("a class containing itself by value must not translate");
+        };
+        assert!(
+            errors.iter().any(|e| e
+                .to_string()
+                .contains("Class 'lcl' cannot contain itself by value")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn self_parameter_by_value_without_ref_to_is_a_translation_error() {
+        let Err(errors) = parse_source(
+            "REPORT zt.\n\
+             CLASS lcl DEFINITION.\n\
+               PUBLIC SECTION.\n\
+                 METHODS run IMPORTING io TYPE lcl.\n\
+             ENDCLASS.\n\
+             CLASS lcl IMPLEMENTATION.\n\
+               METHOD run.\n\
+               ENDMETHOD.\n\
+             ENDCLASS.",
+        ) else {
+            panic!("a parameter of the own class by value must not translate");
+        };
+        assert!(
+            errors.iter().any(|e| e
+                .to_string()
+                .contains("Class 'lcl' cannot contain itself by value")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn self_reference_with_ref_to_is_allowed() {
+        let ir = parse_source(
+            "REPORT zt.\n\
+             CLASS lcl DEFINITION.\n\
+               PUBLIC SECTION.\n\
+                 TYPES t TYPE REF TO lcl.\n\
+                 DATA next TYPE REF TO lcl.\n\
+                 DATA other TYPE lcl=>t.\n\
+                 METHODS run IMPORTING io TYPE REF TO lcl.\n\
+             ENDCLASS.\n\
+             CLASS lcl IMPLEMENTATION.\n\
+               METHOD run.\n\
+               ENDMETHOD.\n\
+             ENDCLASS.",
+        );
+        assert!(ir.is_ok(), "{:?}", ir.err());
+    }
 }

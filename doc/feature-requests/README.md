@@ -84,6 +84,16 @@ hier festgehalten, bis sie behoben sind.
 - **B-7 (unklare Ablehnung)**: Eine lokale Variable in einer Methode mit dem Namen einer globalen Variable wird mit
   `Field 'ls' is already declared` abgelehnt. In ABAP verdeckt die lokale Variable die globale. Beobachtet am
   2026-11-28 bei `tests/acceptance/m25_ttyp_param_attr` (Erstfassung). Status: offen.
+- **B-8 (stiller Fehler, Selbstbezug)**: In der Definition von `zcl_x` übersetzt `DATA x TYPE zcl_x.` (Wert,
+  ohne `REF TO`) still als Referenz. Der Standard lässt das nicht zu. Befund vom Nutzer bestätigt am 2026-11-28.
+  Status: behoben. Fix-Art: Übersetzungsfehler `Class 'zcl_x' cannot contain itself by value` in
+  `ty_of` (`abap-compiler/src/lower/decl.rs`, Prüfung `reject_value_self`). Gilt für Attribute, Parameter,
+  RETURNING, TYPES und Strukturkomponenten. `TYPE REF TO zcl_x` und `TYPE zcl_x=>typ` bleiben gültig. Testfälle:
+  `m35_error_self_by_value` (Fehler), `m35_global_self_ref_ok` (Erfolg), Unit-Tests
+  `lower::tests::self_attribute_by_value_without_ref_to_is_a_translation_error`,
+  `self_parameter_by_value_without_ref_to_is_a_translation_error`, `self_reference_with_ref_to_is_allowed`.
+  Annahme: Die Regel stammt aus dem Standard (Drittquelle OO615, nicht im System geprüft). Zum Wortlaut der
+  Meldung siehe `doc/sprache.md`, Abschnitt 5g.
 
 ## Vorlage
 

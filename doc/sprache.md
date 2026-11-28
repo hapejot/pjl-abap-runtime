@@ -519,8 +519,22 @@ Umgesetzt: Globale Klassen und Interfaces dürfen sich über Typverweise gegense
   - Strukturzyklus über Wertkomponenten (`b TYPE zcl_b=>ty_t` und `a TYPE zcl_a=>ty_s` in Strukturen): Fehler. Die
     Größe der Struktur wäre nicht bestimmbar.
 - Ein Verweis, der nicht über `REF TO` läuft, bleibt also ein Zyklus, wenn er die Größe einer Struktur bestimmt.
-- Nicht geändert: Eine Klasse, die sich selbst ohne `REF TO` als Typ nennt (`TYPE zcl_x` in `zcl_x`), wird wie bisher
-  still als Referenz übersetzt. Der Standard erlaubt das vermutlich nicht (Annahme, nicht belegt, siehe Offen in FR-008).
+- Selbstbezug ohne `REF TO` (B-8): Eine Klasse nennt sich in ihrer eigenen Definition nicht als Wert. `TYPE zcl_x`
+  (ohne `REF TO`) in `zcl_x` ist ein Übersetzungsfehler mit Zeilenangabe, englische Meldung:
+  `Class 'zcl_x' cannot contain itself by value`. Gilt für Attribute, Parameter, RETURNING, TYPES und
+  Strukturkomponenten, bei globalen und lokalen Klassen. Die Prüfung sitzt in `ty_of` (`lower/decl.rs`,
+  `reject_value_self`), nicht in der Zyklusprüfung `project::referenced_definitions`. Grund: Dort wirkt nur die
+  Wortliste der Definition, und sie kann `zcl_x=>typ` nicht von `TYPE zcl_x` unterscheiden. Die Zyklusprüfung
+  ignoriert Selbstkanten weiter, und die Meldung `Cyclic reference` passt nicht zu einem Fehler an einer einzigen
+  Definition.
+  - Nicht betroffen: `TYPE REF TO zcl_x` (gültig, Stufe 3) und `TYPE zcl_x=>typ`. Ein eigener TYPES-Eintrag wird
+    an seiner Deklaration geprüft. Eine Struktur mit `REF TO`-Komponenten ist gültig. Eine Struktur mit
+    `a TYPE zcl_x` als Komponente ist ungültig, denn die Prüfung läuft über `field`.
+  - Belegt: Akzeptanzfälle `m35_error_self_by_value` (Fehler) und `m35_global_self_ref_ok` (Erfolg), Unit-Tests
+    `lower::tests::self_*`. Der Standard ist nur über eine Drittquelle belegt (OO615: „References must be declared
+    using 'TYPE REF TO'“, Ausschnitt, nicht im System geprüft). Der Wortlaut unserer Meldung ist eine eigene Formulierung.
+  - Offen: Ein Klassenname ohne `REF TO` als Typ einer anderen Klasse (`TYPE zcl_other`) wird weiter still als
+    Referenz übersetzt. Die Regel gilt nach dem Standard vermutlich auch dort (OO615). Das ist nicht Teil von B-8.
 - Belegt durch die Akzeptanzfälle `m34_global_ref_cycle` (Attribut und Parameter, Ausgabe über Attribut),
   `m34_global_interface_ref_cycle` (Interface-Typ mit Verweis auf die implementierende Klasse),
   `m34_error_global_struct_cycle`, `m34_error_global_inherit_cycle`, `m34_error_global_self_inherit`,
