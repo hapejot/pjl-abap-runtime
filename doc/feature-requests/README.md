@@ -58,6 +58,11 @@ hier festgehalten, bis sie behoben sind.
   `append_initial_line` (`abap-compiler/src/lower/stmt.rs`). Gleiche Art wie FR-006, dort für Tabellenattribute
   behoben und mit Übersetzungsfehler für `APPEND INITIAL LINE` auf Attribute. Für lokale Tabellen offen.
   Status: offen. Fix-Art offen: Umsetzung (initiale Zeile anhängen) oder Übersetzungsfehler.
+- **B-5 (stiller Datenverlust)**: Eine Zuweisung eines Zeichenwerts an eine flache Struktur verwirft den Wert
+  ohne Meldung. Reproduziert am 2026-11-28: `TYPES: BEGIN OF ts, a TYPE c LENGTH 3, b TYPE c LENGTH 2, END OF ts.`
+  `DATA ls TYPE ts.` `ls = 'abcde'.` ergibt `ls-a` und `ls-b` leer. Stelle: `store`, Zweig `Dest::Mem`
+  (`abap-compiler/src/codegen/`). Erwartung nach ABAP-Standard (Vermutung, zu belegen): Ein zeichenartiger Wert wird
+  von links auf die Komponenten einer flachen Struktur verteilt, `ls-a` = `abc`, `ls-b` = `de`. Status: offen.
 
 ## Vorlage
 
