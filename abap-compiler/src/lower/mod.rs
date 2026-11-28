@@ -1745,4 +1745,42 @@ INCLUDE zinc.
             "{errors:?}"
         );
     }
+
+    #[test]
+    fn append_initial_line_to_local_table_has_no_value() {
+        let ir = parse_source(
+            "REPORT zt.\n\
+             DATA t TYPE TABLE OF i.\n\
+             START-OF-SELECTION.\n\
+               APPEND INITIAL LINE TO t.",
+        )
+        .unwrap();
+
+        assert!(
+            ir.stmts.iter().any(|s| matches!(
+                s,
+                Stmt::Append { table: Target::Var(name), value: None, .. } if name == "t"
+            )),
+            "{:?}",
+            ir.stmts
+        );
+    }
+
+    #[test]
+    fn append_initial_line_with_extra_tokens_is_a_translation_error() {
+        let Err(errors) = parse_source(
+            "REPORT zt.\n\
+             DATA t TYPE TABLE OF i.\n\
+             START-OF-SELECTION.\n\
+               APPEND INITIAL LINE TO t extra.",
+        ) else {
+            panic!("APPEND INITIAL LINE with extra tokens must not translate");
+        };
+        assert!(
+            errors.iter().any(|e| e
+                .to_string()
+                .contains("APPEND INITIAL LINE expects 'APPEND INITIAL LINE TO table.'")),
+            "{errors:?}"
+        );
+    }
 }

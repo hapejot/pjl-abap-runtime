@@ -503,16 +503,24 @@ impl Lowerer {
                     let value = parse_expr(&toks[1..to], line)?;
                     out.push(Stmt::Append {
                         table: Target::Attr { obj, attr },
-                        value,
+                        value: Some(value),
                         line,
                     });
                     return Ok(());
                 }
+                // APPEND INITIAL LINE TO tabelle (B-4): Zeile mit Initialwerten, ohne Quellwert
                 if toks.get(1).is_some_and(|token| token.is_word("INITIAL"))
                     && toks.get(2).is_some_and(|token| token.is_word("LINE"))
                 {
-                    out.push(Stmt::ExternalOperation {
-                        name: "append_initial_line".into(),
+                    if toks.len() != 5 || !toks[3].is_word("TO") || toks[4].kind != Kind::Word {
+                        return err(
+                            line,
+                            "APPEND INITIAL LINE expects 'APPEND INITIAL LINE TO table.'",
+                        );
+                    }
+                    out.push(Stmt::Append {
+                        table: Target::Var(word(&toks[4])),
+                        value: None,
                         line,
                     });
                     return Ok(());
@@ -527,7 +535,7 @@ impl Lowerer {
                 let value = parse_expr(&toks[1..to], line)?;
                 out.push(Stmt::Append {
                     table: Target::Var(word(&toks[to + 1])),
-                    value,
+                    value: Some(value),
                     line,
                 });
                 Ok(())

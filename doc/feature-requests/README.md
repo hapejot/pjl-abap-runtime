@@ -61,7 +61,10 @@ hier festgehalten, bis sie behoben sind.
   2026-11-28 mit `DATA t TYPE TABLE OF i. APPEND INITIAL LINE TO t.`. Stelle: ExternalOperation
   `append_initial_line` (`abap-compiler/src/lower/stmt.rs`). Gleiche Art wie FR-006, dort für Tabellenattribute
   behoben und mit Übersetzungsfehler für `APPEND INITIAL LINE` auf Attribute. Für lokale Tabellen offen.
-  Status: offen. Fix-Art offen: Umsetzung (initiale Zeile anhängen) oder Übersetzungsfehler.
+  Status: behoben. Fix-Art: Umsetzung. `APPEND INITIAL LINE TO tab` hängt eine Zeile mit den Initialwerten des
+  Zeilentyps an (`Stmt::Append` mit `value: None`, Codegen über `init_value`). Testfall: `m32_append_initial_line`,
+  Unit-Tests `lower::tests::append_initial_line_to_local_table_has_no_value` und
+  `append_initial_line_with_extra_tokens_is_a_translation_error`. Auf Attribute bleibt der Übersetzungsfehler aus FR-006.
 - **B-5 (stiller Datenverlust)**: Eine Zuweisung eines Zeichenwerts an eine flache Struktur verwirft den Wert
   ohne Meldung. Reproduziert am 2026-11-28: `TYPES: BEGIN OF ts, a TYPE c LENGTH 3, b TYPE c LENGTH 2, END OF ts.`
   `DATA ls TYPE ts.` `ls = 'abcde'.` ergibt `ls-a` und `ls-b` leer. Stelle: `store`, Zweig `Dest::Mem`

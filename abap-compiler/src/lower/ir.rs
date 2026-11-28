@@ -165,9 +165,11 @@ pub enum Stmt {
     },
     /// `APPEND wert TO tabelle`. Das Ziel ist eine lokale Tabelle (`Target::Var`) oder ein
     /// Tabellenattribut eines Objekts (`Target::Attr`, FR-006).
+    /// `value` ist `None` bei `APPEND INITIAL LINE TO tabelle` (B-4): dann wird eine Zeile mit
+    /// den Initialwerten des Zeilentyps angehängt.
     Append {
         table: Target,
-        value: Expr,
+        value: Option<Expr>,
         line: usize,
     },
     Loop {

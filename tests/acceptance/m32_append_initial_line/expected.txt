@@ -1,0 +1,7 @@
+three lines
+zero
+value
+zero
+date initial
+char initial
+int initial

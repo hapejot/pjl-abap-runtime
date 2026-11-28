@@ -528,15 +528,21 @@ impl<'ctx> Codegen<'ctx> {
                 let (h, e) = self.table_target(table, *line)?;
                 // Wert in einen temporären Speicherplatz bringen, dann die Bytes der Zeile anhängen
                 let (tmp, tmp_dst) = self.temp(e)?;
-                let v = self.eval(value, *line)?;
-                // Zeilenstruktur nur aus einer Struktur gleichen Typs. Die Zuweisung an eine Struktur
-                // verwirft Zeichenwerte sonst stillschweigend.
-                if let Elem::Struct(i) = e {
-                    if !matches!(v, Val::Mem(_, j) if j == i) {
-                        return err(*line, "Work area does not match the table type");
+                match value {
+                    Some(value) => {
+                        let v = self.eval(value, *line)?;
+                        // Zeilenstruktur nur aus einer Struktur gleichen Typs. Die Zuweisung an eine
+                        // Struktur verwirft Zeichenwerte sonst nicht mehr stillschweigend (B-5).
+                        if let Elem::Struct(i) = e {
+                            if !matches!(v, Val::Mem(_, j) if j == i) {
+                                return err(*line, "Work area does not match the table type");
+                            }
+                        }
+                        self.store(tmp_dst, v, *line)?;
                     }
+                    // APPEND INITIAL LINE (B-4): Zeile mit den Initialwerten des Zeilentyps
+                    None => self.init_value(&self.builder, tmp, e.ty())?,
                 }
-                self.store(tmp_dst, v, *line)?;
                 self.call_void(
                     self.rt.table_append,
                     &[

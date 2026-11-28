@@ -115,7 +115,7 @@ Ob ein Schlüsselwort ausführbar ist, hängt vom Fall ab. Unbekannte Anweisunge
 
 - Daten: `DATA`, `CONSTANTS ... VALUE`, `CLEAR`, `MOVE`, `MOVE EXACT`, `SET`, `FIELD-SYMBOLS`, `ASSIGN`, `UNASSIGN`
 - Zeichenketten: `CONCATENATE`, `WRITE`
-- Tabellen: `APPEND` (auch auf Tabellenattribute `obj->attr`, FR-006, `m23_*`), `READ TABLE` (mit `INDEX`, `ASSIGNING`), `DESCRIBE TABLE ... LINES`, `LOOP AT` (`m4_*`)
+- Tabellen: `APPEND` (auch auf Tabellenattribute `obj->attr`, FR-006, `m23_*`; `APPEND INITIAL LINE TO tab` auf lokale Tabellen, B-4, `m32_*`), `READ TABLE` (mit `INDEX`, `ASSIGNING`), `DESCRIBE TABLE ... LINES`, `LOOP AT` (`m4_*`)
 - Kontrollfluss: `IF`/`ELSEIF`/`ELSE`, `CASE`/`WHEN`/`OTHERS`, `DO ... TIMES`, `WHILE`, `EXIT`, `CONTINUE`, `CHECK`
 - Unterprogramme: `PERFORM` mit `USING`/`CHANGING` (`m5_*`)
 - Klassen und Methoden: `CLASS`, `INTERFACE`, `CREATE OBJECT`, `CALL METHOD`, Methodenaufrufe in Ausdrücken, `RETURNING` (`m5*`, `m6*`)
@@ -218,6 +218,14 @@ Zu FR-006 (`APPEND` auf ein öffentliches Tabellenattribut `obj->attr`):
 | `m23_error_append_wrong_line_type` | `Work area does not match the table type` | Projektfestlegung. Die ABAP-Regel ist je Release unterschiedlich formuliert und nicht belegt (siehe FR-006) |
 | `m23_error_append_chars_to_struct_table` | `Work area does not match the table type` | Projektfestlegung, wie oben. Zeichenfeld an eine lokale Strukturtabelle |
 | `m23_error_append_initial_line_attribute` | `APPEND INITIAL LINE to an object attribute is not supported yet` | Projektfestlegung: nicht umgesetzt, Übersetzungsfehler statt Laufzeitabbruch |
+
+Zu B-4 (`APPEND INITIAL LINE TO tab` auf eine lokale Tabelle):
+
+Angehängt wird eine Zeile, deren Komponenten die Initialwerte ihres Typs haben (`i` 0, `c` Leerzeichen, `d` `00000000`, `string` leer, Strukturen komponentenweise). Es gibt keinen Quellwert. Belegt über die Keyword-Doku zu `APPEND` (Variante `INITIAL LINE`) und die Initialwerte der Datentypen (Ausschnitte, siehe Klärungsbericht zu B-4).
+
+| Akzeptanzfall | Ausgabe | Quelle |
+|---|---|---|
+| `m32_append_initial_line` | `three lines`, `zero`, `value`, `zero`, `date initial`, `char initial`, `int initial` | ABAP-Standard: Initialwerte je Zeilentyp (Tabelle `i`, `d` und Struktur mit `c`- und `i`-Komponente) |
 
 ## 5c. Verkettete Aufrufe und Komponentenzugriff auf Attribute (FR-003)
 
