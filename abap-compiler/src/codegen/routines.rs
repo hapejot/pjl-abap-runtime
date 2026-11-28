@@ -18,21 +18,32 @@ impl<'ctx> Codegen<'ctx> {
         false
     }
 
-    /// Globale Definition ohne Rümpfe in der Klassenkette von `class_idx` (FR-008 Stufe 1), auf die `pred` zutrifft.
-    pub(super) fn bodyless_class_in_chain(
-        &self,
-        class_idx: usize,
-        pred: &dyn Fn(&ClassInfo<'ctx>) -> bool,
-    ) -> Option<usize> {
-        let mut current = Some(class_idx);
-        while let Some(index) = current {
-            let class = &self.classes[index];
-            if class.definition_only && pred(class) {
-                return Some(index);
-            }
-            current = class.parent;
+    /// Fordert den Rumpf einer Methode an (FR-008 Stufe 2). Methoden lokaler Klassen werden ohnehin erzeugt.
+    /// Eine Methode globaler Klasse wird erzeugt, sobald ein Aufruf sie erreicht, und sonst nicht. Eine Methode,
+    /// die nicht übersetzt werden konnte, weist der Aufruf mit dem Grund ab (Übersetzungsfehler an der Aufrufstelle).
+    pub(super) fn request_method(&mut self, owner: usize, name: &str, line: usize) -> CResult<()> {
+        let class = &self.classes[owner];
+        if !class.global {
+            return Ok(());
         }
-        None
+        if let Some(reason) = class
+            .methods
+            .iter()
+            .find(|m| m.name == name)
+            .and_then(|m| m.unsupported.clone())
+        {
+            return err(
+                line,
+                format!(
+                    "Method '{name}' of global class '{}' is not supported: {reason}",
+                    class.name
+                ),
+            );
+        }
+        if self.global_requested.insert((owner, name.to_string())) {
+            self.global_queue.push((owner, name.to_string()));
+        }
+        Ok(())
     }
 
     /// Erzeugt den Rumpf einer FORM als LLVM-Funktion mit Zeigern als Parametern.
@@ -245,22 +256,6 @@ impl<'ctx> Codegen<'ctx> {
                     .cloned()
                     .map(|method| (method, class_idx))
             });
-        // Statischer Aufruf einer globalen Definition ohne Rumpf (FR-008 Stufe 1)
-        if static_call.is_none() {
-            if let Some(class_idx) = self.classes.iter().position(|class| class.name == recv) {
-                if let Some(owner) = self.bodyless_class_in_chain(class_idx, &|k| {
-                    k.declared_methods.iter().any(|m| m == method)
-                }) {
-                    return err(
-                        line,
-                        format!(
-                            "Method '{method}' of global class '{}' is not implemented: calls to methods of global classes are not supported yet",
-                            self.classes[owner].name
-                        ),
-                    );
-                }
-            }
-        }
         // Interface-Referenz: Aufruf über die Methodentabelle des Objekts
         if static_call.is_none() {
             if let Some((obj, i)) = self.iface_object(recv, line)? {
@@ -309,19 +304,9 @@ impl<'ctx> Codegen<'ctx> {
             class = self.classes[class_idx].parent;
         }
         let Some(mi) = mi else {
-            if let Some(owner) =
-                self.bodyless_class_in_chain(c, &|k| k.declared_methods.iter().any(|m| m == method))
-            {
-                return err(
-                    line,
-                    format!(
-                        "Method '{method}' of global class '{}' is not implemented: calls to methods of global classes are not supported yet",
-                        self.classes[owner].name
-                    ),
-                );
-            }
             return err(line, format!("Method '{method}' unknown"));
         };
+        self.request_method(mi.owner, &mi.name, line)?;
         let mut ptrs: Vec<BasicMetadataValueEnum<'ctx>> = match object {
             Some(object) => vec![object.into()],
             None => Vec::new(),

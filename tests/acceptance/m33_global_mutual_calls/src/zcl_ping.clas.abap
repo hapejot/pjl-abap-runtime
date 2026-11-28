@@ -1,0 +1,10 @@
+CLASS zcl_ping DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    CLASS-METHODS start RETURNING VALUE(rv) TYPE i.
+ENDCLASS.
+
+CLASS zcl_ping IMPLEMENTATION.
+  METHOD start.
+    rv = zcl_pong=>antwort( ).
+  ENDMETHOD.
+ENDCLASS.

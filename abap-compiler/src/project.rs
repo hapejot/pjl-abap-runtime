@@ -297,7 +297,8 @@ mod tests {
 
 /// Definition einer globalen Klasse oder eines Interfaces (`<name>.clas.abap`, `<name>.intf.abap`) aus dem
 /// Dateinamen und dem Quelltext. Nur die Hauptdatei zählt: `<name>.clas.locals_def.abap` und ähnliche
-/// Dateien haben mehr Namensteile und werden übergangen. Der Rumpf (IMPLEMENTATION) bleibt unberührt.
+/// Dateien haben mehr Namensteile und werden übergangen. Der Rumpf (IMPLEMENTATION) derselben Datei wird
+/// übernommen (`methods`, `other`), damit die Methoden übersetzt werden können (FR-008 Stufe 2).
 fn global_definition(path: &str, src: &str) -> Option<ClassDef> {
     let file = path.rsplit('/').next().unwrap_or(path);
     if file.split('.').count() != 3 {
@@ -307,17 +308,32 @@ fn global_definition(path: &str, src: &str) -> Option<ClassDef> {
     if kind != "CLAS" && kind != "INTF" {
         return None;
     }
-    parse_l1(src).items.into_iter().find_map(|item| match item {
+    let items = parse_l1(src).items;
+    let mut definition = items.iter().find_map(|item| match item {
         TopItem::Class(c)
             if c.kind != ClassKind::Implementation
                 && c.name.eq_ignore_ascii_case(&name)
                 && !c.head.has("DEFERRED")
                 && !c.head.has("LOAD") =>
         {
+            Some(c.clone())
+        }
+        _ => None,
+    })?;
+    // Rumpf (IMPLEMENTATION) derselben Datei zur Definition (FR-008 Stufe 2): Methoden und Sonstiges
+    let implementation = items.iter().find_map(|item| match item {
+        TopItem::Class(c)
+            if c.kind == ClassKind::Implementation && c.name.eq_ignore_ascii_case(&name) =>
+        {
             Some(c)
         }
         _ => None,
-    })
+    });
+    if let Some(implementation) = implementation {
+        definition.methods = implementation.methods.clone();
+        definition.other = implementation.other.clone();
+    }
+    Some(definition)
 }
 
 /// Globale Klassen und Interfaces (CLAS, INTF) eines ZIP-Exports, nur die Definitionen (FR-008 Stufe 1).
@@ -397,6 +413,14 @@ fn class_words(c: &ClassDef, out: &mut BTreeSet<String>) {
     items_words(&c.other, out);
 }
 
+/// Wörter der Definition (Kopf und Deklarationen ohne Methodenrümpfe).
+fn definition_words(c: &ClassDef, out: &mut BTreeSet<String>) {
+    statement_words(&c.head, out);
+    for m in &c.members {
+        statement_words(&m.statement, out);
+    }
+}
+
 fn statement_words(s: &Statement, out: &mut BTreeSet<String>) {
     for t in s.tokens.iter().filter(|t| t.kind == Kind::Word) {
         out.insert(t.text.to_lowercase());
@@ -468,10 +492,11 @@ pub fn referenced_definitions(
             }
         }
     }
-    // Topologische Sortierung (Tiefensuche), Reihenfolge stabil nach Name
+    // Topologische Sortierung (Tiefensuche), Reihenfolge stabil nach Name. Nur die Definitionen zählen: Verweise
+    // aus Methodenrümpfen (auch gegenseitige Aufrufe) verlangen keine Reihenfolge (FR-008 Stufe 2).
     let deps = |name: &str| -> Vec<String> {
         let mut words = BTreeSet::new();
-        class_words(&by_name[name], &mut words);
+        definition_words(&by_name[name], &mut words);
         words
             .into_iter()
             .filter(|w| w != name && selected.contains(w))
@@ -723,6 +748,29 @@ mod global_definition_tests {
         let prog = program("DATA lv TYPE zcl_x=>ty.\n");
         let picked = referenced_definitions(objects, &prog).expect("no cycle");
         assert_eq!(names(&picked), vec!["zcl_x"]);
+    }
+
+    #[test]
+    fn implementation_of_the_same_file_is_attached_to_the_definition() {
+        let src = "CLASS zcl_x DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    METHODS run.\nENDCLASS.\n\nCLASS zcl_x IMPLEMENTATION.\n  METHOD run.\n  ENDMETHOD.\nENDCLASS.\n";
+        let def = global_definition("src/zcl_x.clas.abap", src).expect("definition");
+        assert_eq!(def.kind, ClassKind::Definition);
+        assert_eq!(def.methods.len(), 1);
+        assert_eq!(def.methods[0].name.to_lowercase(), "run");
+    }
+
+    #[test]
+    fn method_bodies_that_call_each_other_are_no_cycle() {
+        // Gegenseitige Aufrufe in den Rümpfen verlangen keine Reihenfolge der Definitionen (FR-008 Stufe 2)
+        let a = "CLASS zcl_a DEFINITION PUBLIC.\nENDCLASS.\nCLASS zcl_a IMPLEMENTATION.\n  METHOD m.\n    zcl_b=>n( ).\n  ENDMETHOD.\nENDCLASS.\n";
+        let b = "CLASS zcl_b DEFINITION PUBLIC.\nENDCLASS.\nCLASS zcl_b IMPLEMENTATION.\n  METHOD n.\n    zcl_a=>m( ).\n  ENDMETHOD.\nENDCLASS.\n";
+        let objects = vec![
+            global_definition("src/zcl_a.clas.abap", a).expect("a"),
+            global_definition("src/zcl_b.clas.abap", b).expect("b"),
+        ];
+        let prog = program("DATA lo TYPE REF TO zcl_a.\n");
+        let picked = referenced_definitions(objects, &prog).expect("no cycle");
+        assert_eq!(names(&picked), vec!["zcl_a", "zcl_b"]);
     }
 
     #[test]

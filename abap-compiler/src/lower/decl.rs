@@ -203,8 +203,7 @@ impl Lowerer {
             static_fields,
             attr_visibility,
             methods: Vec::new(),
-            definition_only: false,
-            declared_methods: Vec::new(),
+            global: false,
         });
         self.sigs.push(sigs);
         self.scope = None;
@@ -362,11 +361,34 @@ impl Lowerer {
 
     /// CLASS ... IMPLEMENTATION: Methodenrümpfe zur Deklaration zuordnen.
     pub(super) fn implement_class(&mut self, c: &AbapClass) -> Result<(), CompileError> {
+        self.implement_class_inner(c, false)
+    }
+
+    /// Rümpfe einer globalen Klasse aus dem Paket (FR-008 Stufe 2). Ein Fehler in einer Methode wird je Methode
+    /// gemerkt (`ClassMethod::unsupported`) und bricht die Übersetzung nicht ab. Fehler auf Klassenebene
+    /// (Kopf, Deklaration, Implementierung ohne Deklaration) bleiben hart.
+    pub(super) fn implement_global_class(&mut self, c: &AbapClass) -> Result<(), CompileError> {
+        self.implement_class_inner(c, true)
+    }
+
+    fn implement_class_inner(&mut self, c: &AbapClass, global: bool) -> Result<(), CompileError> {
         let name = c.name.to_lowercase();
         let idx = match self.names.get(&name) {
             Some(Ty::Ref(i)) => *i,
             _ => return err(c.head.line, format!("Class '{name}' not defined")),
         };
+        if global {
+            if let Some(first) = c.other.first() {
+                let line = match first {
+                    Item::Statement(s) => s.line,
+                    Item::Block { head, .. } => head.line,
+                };
+                return err(
+                    line,
+                    "Only METHOD blocks are supported in the implementation of a global class",
+                );
+            }
+        }
         for m in &c.methods {
             self.add_implicit_interface_fields(idx, &m.body);
             let mname = m.name.to_lowercase();
@@ -397,6 +419,8 @@ impl Lowerer {
                 .into_iter()
                 .map(|(name, ty)| (name.clone(), self.data_types.insert(name, ty)))
                 .collect();
+            // Fehler der Anweisungen werden gesammelt; bei einer globalen Klasse gehören sie zu dieser Methode
+            let before = self.errors.len();
             let result = self.lower_nodes(&nodes(&m.body), &mut body);
             for (param, previous) in saved {
                 match previous {
@@ -404,13 +428,30 @@ impl Lowerer {
                     None => self.data_types.remove(&param),
                 };
             }
-            result?;
             self.scope = None;
-            if let Some((param, line)) = importing_write(&sig.params, &body) {
-                return err(
-                    line,
-                    format!("Importing parameter '{param}' is read-only and cannot be changed"),
-                );
+            let failure = if global {
+                let captured = self.errors.split_off(before);
+                captured.into_iter().next().or(result.err()).or_else(|| {
+                    importing_write(&sig.params, &body).map(|(param, line)| CompileError {
+                        line,
+                        message: format!(
+                            "Importing parameter '{param}' is read-only and cannot be changed"
+                        ),
+                    })
+                })
+            } else {
+                result?;
+                if let Some((param, line)) = importing_write(&sig.params, &body) {
+                    return err(
+                        line,
+                        format!("Importing parameter '{param}' is read-only and cannot be changed"),
+                    );
+                }
+                None
+            };
+            let unsupported = failure.map(|e| format!("line {}: {}", e.line, e.message));
+            if unsupported.is_some() {
+                body.clear();
             }
             self.classes[idx].methods.push(ClassMethod {
                 name: mname,
@@ -419,9 +460,56 @@ impl Lowerer {
                 ret: sig.ret,
                 body,
                 line: m.head.line,
+                unsupported,
             });
         }
         Ok(())
+    }
+
+    /// Globale Klasse: deklarierte Methoden ohne Implementierung (auch Interface-Methoden) werden als nicht
+    /// übersetzbar eingetragen. Geerbte Implementierungen zählen. Der Fehler kommt erst beim Aufruf.
+    pub(super) fn mark_missing_global_methods(&mut self, idx: usize, line: usize) {
+        if self.classes[idx].is_abstract {
+            return;
+        }
+        let mut names: Vec<String> = self.sigs[idx].keys().cloned().collect();
+        names.sort();
+        for name in names {
+            if self.has_implementation(idx, &name) {
+                continue;
+            }
+            let sig = self.sigs[idx][&name].clone();
+            self.classes[idx].methods.push(ClassMethod {
+                name: name.clone(),
+                is_static: sig.is_static,
+                params: sig.params,
+                ret: sig.ret,
+                body: Vec::new(),
+                line,
+                unsupported: Some(format!(
+                    "line {line}: method is declared but has no implementation"
+                )),
+            });
+        }
+    }
+
+    /// Hat die Klasse `idx` oder eine ihrer Oberklassen eine Methode `name` (klein)?
+    fn has_implementation(&self, idx: usize, name: &str) -> bool {
+        let mut current = Some(idx);
+        while let Some(class_idx) = current {
+            if self.classes[class_idx]
+                .methods
+                .iter()
+                .any(|method| method.name == name)
+            {
+                return true;
+            }
+            current = match self.classes[class_idx].parent {
+                Some(ClassParent::Internal(parent)) => Some(parent),
+                _ => None,
+            };
+        }
+        false
     }
 
     fn add_implicit_interface_fields(&mut self, class_idx: usize, items: &[Item]) {
@@ -459,8 +547,8 @@ impl Lowerer {
     /// Jede deklarierte Methode braucht eine Implementierung.
     pub(super) fn check_all_implemented(&self) -> Result<(), CompileError> {
         for (idx, class) in self.classes.iter().enumerate() {
-            // Globale Definitionen aus dem Paket haben keine Rümpfe (FR-008 Stufe 1); lokale Klassen brauchen sie
-            if class.is_abstract || class.definition_only {
+            // Globale Klassen aus dem Paket prüfen ihre Methoden je Methode (FR-008 Stufe 2, `mark_missing_global_methods`)
+            if class.is_abstract || class.global {
                 continue;
             }
             for m in self.sigs[idx].keys() {

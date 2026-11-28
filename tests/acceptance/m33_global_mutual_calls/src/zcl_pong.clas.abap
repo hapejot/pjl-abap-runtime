@@ -1,0 +1,14 @@
+CLASS zcl_pong DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    CLASS-METHODS antwort RETURNING VALUE(rv) TYPE i.
+    CLASS-METHODS zurueck RETURNING VALUE(rv) TYPE i.
+ENDCLASS.
+
+CLASS zcl_pong IMPLEMENTATION.
+  METHOD antwort.
+    rv = 5.
+  ENDMETHOD.
+  METHOD zurueck.
+    rv = zcl_ping=>start( ).
+  ENDMETHOD.
+ENDCLASS.

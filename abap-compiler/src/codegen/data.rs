@@ -62,6 +62,13 @@ impl<'ctx> Codegen<'ctx> {
                 return Ok((fp, layout.fields[k].1));
             }
         }
+        // Statisches Attribut der Klasse des Rumpfs, unqualifiziert (CLASS-DATA, FR-008 Stufe 2)
+        if let Some(c) = self.routine_class {
+            let qualified = format!("{}=>{}", self.classes[c].name, name);
+            if let Some(v) = self.globals.get(&qualified) {
+                return self.resolve_var(v, name, line);
+            }
+        }
         match self.globals.get(name) {
             Some(v) => self.resolve_var(v, name, line),
             None => err(line, format!("Field '{name}' is not declared")),

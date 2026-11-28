@@ -1,1 +1,0 @@
-is not implemented: calls to methods of global classes are not supported yet

@@ -206,7 +206,9 @@ fn parse_l2_program(
         dynamic_types: Vec::new(),
     };
     lw.preload_ddic(ddic);
-    // Globale Definitionen aus dem Paket (FR-008 Stufe 1): vor dem Programm, nur Definitionen ohne Rümpfe
+    // Globale Definitionen aus dem Paket (FR-008): vor dem Programm. Zuerst Kopf, Typen und Attribute aller
+    // Klassen und Interfaces, danach die Rümpfe. So sehen Rümpfe alle Definitionen, auch die späteren.
+    let mut defined_globals: Vec<&AbapClass> = Vec::new();
     for def in globals {
         let result = match def.kind {
             ClassKind::Interface => lw.define_interface(def),
@@ -215,11 +217,9 @@ fn parse_l2_program(
         match result {
             Ok(()) => {
                 if let Some(Ty::Ref(idx)) = lw.names.get(&def.name.to_lowercase()).copied() {
-                    let mut declared: Vec<String> = lw.sigs[idx].keys().cloned().collect();
-                    declared.sort();
-                    lw.classes[idx].definition_only = true;
-                    lw.classes[idx].declared_methods = declared;
+                    lw.classes[idx].global = true;
                 }
+                defined_globals.push(def);
             }
             Err(e) => {
                 lw.scope = None;
@@ -231,6 +231,24 @@ fn parse_l2_program(
                     ),
                 });
             }
+        }
+    }
+    for def in defined_globals {
+        if def.kind == ClassKind::Interface {
+            continue;
+        }
+        if let Err(e) = lw.implement_global_class(def) {
+            lw.errors.push(CompileError {
+                line: 0,
+                message: format!(
+                    "Global object '{}', line {}: {}",
+                    def.name, e.line, e.message
+                ),
+            });
+            continue;
+        }
+        if let Some(Ty::Ref(idx)) = lw.names.get(&def.name.to_lowercase()).copied() {
+            lw.mark_missing_global_methods(idx, def.head.line);
         }
     }
     let mut stmts = Vec::new();

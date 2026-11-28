@@ -1,6 +1,6 @@
 # FR-008: Typen, Konstanten und Klassen anderer Objekte des Pakets nutzen
 
-Status: Stufe 1 umgesetzt (Definitionen), Stufe 2 offen
+Status: Stufe 1 umgesetzt (Definitionen), Stufe 2 umgesetzt (Rümpfe, Methodenaufrufe, CREATE mit Konstruktor, Zyklen über Rümpfe). Offen: Zyklen über Kopf und Deklarationen
 Beispiel: keines direkt. Aus der Analyse der Paketnutzung (Stand 2026-11-28).
 Stelle im Compiler: `abap-compiler/src/project.rs` (`load_programs` liest nur PROG-Objekte; `load_ddic` nur TABL,
 DTEL, DOMA), `abap-compiler/src/lower/decl.rs` (`ty_of`, Zweig für `zcl=>typ` und `zcl->attr`).
@@ -52,9 +52,9 @@ ist noch nicht im Repo festgehalten.
   Für sie entfällt die Prüfung auf Methodenrümpfe (`check_all_implemented`).
 - Verweise: `TYPE zcl_x=>ty`, `zcl_x=>konstante`, `zcl_x=>statisches_attribut`, `TYPE REF TO zcl_x`,
   `TYPE zif_x=>ty`, `INHERITING FROM zcl_x`, `INTERFACES zif_x`, Attributzugriff auf Instanzen.
-- Festlegung: `CREATE OBJECT` ist nur ohne deklarierten Konstruktor und ohne Interface erlaubt, weil sonst ein
+- (Aufgehoben durch Stufe 2.) `CREATE OBJECT` ist nur ohne deklarierten Konstruktor und ohne Interface erlaubt, weil sonst ein
   Konstruktor still ohne Wirkung bliebe (Fehler `cannot be instantiated`, Codegen `iface.rs`).
-- Festlegung: Ein Aufruf einer deklarierten Methode einer globalen Klasse ist ein Fehler
+- (Aufgehoben durch Stufe 2.) Ein Aufruf einer deklarierten Methode einer globalen Klasse ist ein Fehler
   `is not implemented: calls to methods of global classes are not supported yet` (`codegen/routines.rs`). Geprüft
   sind die Anweisungsform `zcl_x=>run( ).`, die Wertform `lv = zcl_x=>run( ).` und der Instanzaufruf `lo->run( ).`.
   Eine Methode, die die Definition nicht hat, meldet die allgemeine Meldung `Field 'zcl_x' is not declared`.
@@ -62,12 +62,38 @@ ist noch nicht im Repo festgehalten.
 - Festlegung: Unbekannte Kundennamen in `INTERFACES` und `INHERITING FROM` sind ein Fehler (FR-010). Systemnamen
   (`cl_`, `if_`, `cx_`, `trwbo_`) bleiben extern.
 
-### Stufe 2: Implementierungen (offen)
+### Stufe 2: Rümpfe, Methodenaufrufe, CREATE mit Konstruktor (umgesetzt)
 
-- Mitübersetzen der Rümpfe globaler Klassen, damit Methodenaufrufe und `CREATE OBJECT` mit Konstruktor laufen.
-  Nicht begonnen. Begründung für die Trennung: Die Rümpfe fremder Klassen können Anweisungen enthalten, die abapc
-  noch nicht übersetzt. Dann bräuchte es eine Fehlerregel je Methode. Zudem müssen Abschluss und Prüfung auch die
-  Implementierungen erfassen. Eine halbe Umsetzung wurde nicht gebaut.
+Umsetzung:
+- Lesen: `project::global_definition` übernimmt den Rumpf (IMPLEMENTATION) derselben Datei in die Definition
+  (`methods`, `other`).
+- Übersetzung: `lower::parse_l2_program` definiert zuerst alle Klassen und Interfaces, danach die Rümpfe
+  (`Lowerer::implement_global_class`). Jeder Rumpf ist ein eigener Gültigkeitsbereich: er sieht keine Variablen
+  des Programms.
+- Reihenfolge: `project::referenced_definitions` sortiert nur nach Kopf und Deklarationen. Verweise aus Rümpfen
+  verlangen keine Reihenfolge. Gegenseitige Aufrufe zweier Klassen sind daher kein Zyklus.
+- Codegen: Methoden globaler Klassen werden erst erzeugt, wenn ein Aufruf sie anfordert (`request_method`, Warteschlange
+  in `Codegen::global_queue`). Aufrufe über Interface-Referenz fordern alle Implementierungen des Slots an.
+- Statische Attribute: `zcl_x=>attr` lesen und schreiben; unqualifiziert im eigenen Rumpf (`codegen/data.rs`).
+- Aufrufe: `zcl_x=>run( )`, `lv = zcl_x=>run( )`, `lo->run( )` über Klassen- und Interface-Referenz, CREATE mit
+  Konstruktor und EXPORTING, Interface-Referenz auf globale Klasse.
+
+Festlegung: Regel für nicht übersetzbare Methoden (Weg a)
+- Ein Fehler in einem Rumpf betrifft nur diese Methode (`ClassMethod::unsupported`). Eine deklarierte Methode ohne
+  Implementierung ebenso (`Lowerer::mark_missing_global_methods`).
+- Der Fehler kommt erst beim Aufruf, an der Aufrufstelle, mit englischer Meldung:
+  `Method '<m>' of global class '<c>' is not supported: line <n>: <Grund>`. Eine ungenutzte Methode erzeugt keinen
+  Fehler, auch nicht, wenn sie eine kaputte Methode aufruft.
+- Aufruf über Interface-Referenz: konservativ. Der Aufruf gilt als Benutzung aller Implementierungen dieser Methode.
+- Fehler auf Klassenebene (Kopf, Deklarationen, Attribute, Anweisungen außerhalb von `METHOD`) bleiben hart.
+- Ein Fehler darf nie zur Laufzeit auftreten: Nicht angeforderte Rümpfe bekommen nur eine Funktion für die
+  Methodentabelle mit `unreachable`. Sie ist nie erreichbar, weil jeder Interface-Aufruf die Implementierungen
+  anfordert (Begründung im Code, `emit_program_body`).
+
+Offen aus Stufe 2:
+- Zyklen über Kopf und Deklarationen (z. B. `TYPE REF TO` aufeinander, siehe unten) bleiben ein Fehler. Eine Lösung
+  braucht reservierte Klassenindizes in der Lowering-Schicht (Namen vor den Definitionen eintragen). Der Fall
+  `m30_error_global_cycle` verlangt noch den Zyklusfehler und wurde deshalb nicht geändert.
 
 ### Testfälle
 
@@ -75,23 +101,44 @@ ist noch nicht im Repo festgehalten.
   `m30_global_interface_type`, `m30_global_class_inherit` (Oberklasse im Paket, Reihenfolge),
   `m30_global_class_static_attr` (Anfangswert 0 eines `CLASS-DATA`).
 - Fehlerfälle: `m30_error_global_class_missing`, `m30_error_global_interface_missing`,
-  `m30_error_unknown_superclass`, `m30_error_global_method_call`, `m30_error_global_create_constructor`,
-  `m30_error_global_cycle`.
+  `m30_error_unknown_superclass`, `m30_error_global_cycle`.
+- Stufe 2 (`m33_`): `m33_global_static_call_value` (Wertform, Parameter EXPORTING-Name), `m33_global_static_call_write`
+  (Ausgabe in der fremden Methode), `m33_global_instance_call` (Instanzaufruf), `m33_global_create_constructor`
+  (CREATE mit EXPORTING), `m33_global_interface_ref` (Interface-Referenz, Aufruf über das Interface),
+  `m33_global_static_attr` (lesen und schreiben, unqualifiziert im Rumpf), `m33_global_mutual_calls` (Rümpfe rufen
+  einander auf, kein Zyklus), `m33_global_unused_unsupported` (nicht übersetzbare Methoden, ungenutzt: Erfolg),
+  `m33_error_global_method_unsupported` (Aufruf: Fehler mit Zeile), `m33_error_global_method_not_implemented`
+  (deklariert, nicht implementiert). Erfolgsfälle `m30_error_global_method_call` und
+  `m30_error_global_create_constructor` sind seit Stufe 2 Erfolgsfälle (siehe Erwartungsänderungen).
+- Unit-Tests `project::global_definition_tests`: `implementation_of_the_same_file_is_attached_to_the_definition`,
+  `method_bodies_that_call_each_other_are_no_cycle`.
 - Unit-Tests: `project::global_definition_tests` (Dateiauswahl, Reihenfolge, Zyklus, doppelte Namen, Selbstbezug,
   Verzeichnis- und ZIP-Lader).
 
 ### Erwartungsänderungen bestehender Fälle
 
-- Keine. Alle 271 bestehenden Akzeptanzfälle laufen unverändert, darunter `m16_crm`, `m22_*`, `m23_*`, `m24_*`,
-  `m25_*`.
+Stufe 1: Keine. Alle 271 bestehenden Akzeptanzfälle laufen unverändert, darunter `m16_crm`, `m22_*`, `m23_*`, `m24_*`,
+`m25_*`.
+
+Stufe 2: Zwei Fälle wurden angepasst, weil Stufe 2 die Aufrufe und CREATE mit Konstruktor umsetzt. Ihre Erwartung
+war ein Übersetzungsfehler, jetzt ist es der Erfolg aus dem ABAP-Standard (die Methode läuft, Ausgabe `ok`):
+- `m30_error_global_method_call`: `zcl_x=>run( ).` mit leerer Methode. Erwartung war `is not implemented: calls to
+  methods of global classes are not supported yet`, jetzt `ok` (`expected.txt`, `expected_error.txt` entfernt).
+- `m30_error_global_create_constructor`: `CREATE OBJECT` mit leerem Konstruktor. Erwartung war `cannot be
+  instantiated`, jetzt `ok`.
+Die Verzeichnisnamen behalten das Präfix `error_`. Ein Umbenennen wäre eine weitere Änderung und ist offen.
+Alle anderen 291 bestehenden Fälle laufen unverändert.
 - Verhaltensänderung (FR-010, mit Akzeptanzfall): Ein unbekannter Kundenname in `INTERFACES` oder
   `INHERITING FROM` war bisher still extern und ist jetzt ein Übersetzungsfehler. Kein bestehender Fall nutzt das.
 
 ### Offene Punkte
 
-- Stufe 2 (siehe oben).
-- Zyklische Verweise zwischen globalen Klassen (z. B. zwei Klassen mit `TYPE REF TO` aufeinander) sind abgewiesen.
-  In ABAP sind sie gültig. Lösung: zweistufige Definition, offen.
+- Zyklische Verweise über Kopf und Deklarationen (z. B. zwei Klassen mit `TYPE REF TO` aufeinander) sind abgewiesen.
+  In ABAP sind sie gültig. Lösung: reservierte Klassenindizes, offen (siehe Stufe 2).
+- Zu prüfen: Ausgabebreite von `WRITE` für `TYPE i` (eine Quelle nennt 11 Zeichen). Die bestehende Erwartung in
+  `m30_global_class_static_attr` (10 Zeichen) ist nicht geändert. Die neuen Tests vermeiden Zahlenausgaben.
+- Ein Attribut, das erst im Rumpf einer Oberklasse per Interface-Attribut entsteht, fehlt in der Struktur einer schon
+  definierten Unterklasse (Reihenfolge der Rümpfe). Für lokale Klassen gilt dasselbe.
 - Lokale Typen in `*.locals_def.abap` und Testklassen werden nicht gelesen (sie sind privat zur Klasse).
 - Ereignisse (`EVENTS`) und andere nicht unterstützte Komponenten einer referenzierten Klasse führen zu einem Fehler,
   auch wenn der Verweis nur ein Typ ist.

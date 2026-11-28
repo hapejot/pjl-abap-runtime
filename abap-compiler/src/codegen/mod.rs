@@ -68,6 +68,10 @@ struct MethodInfo<'ctx> {
     params: Vec<(Ty, bool)>,
     /// Rückgabetyp (RETURNING); der Rückgabewert wird über einen zusätzlichen Zeiger übergeben
     ret: Option<Ty>,
+    /// Klassenindex, in dem die Methode definiert ist (bei geerbten Methoden die Oberklasse)
+    owner: usize,
+    /// Grund, warum die Methode einer globalen Klasse nicht übersetzt werden kann (FR-008 Stufe 2)
+    unsupported: Option<String>,
 }
 
 /// Klasse zur Laufzeit: Attribut-Layout und Methoden.
@@ -84,10 +88,8 @@ struct ClassInfo<'ctx> {
     is_abstract: bool,
     /// Indizes aller Interfaces, die die Klasse implementiert (auch geerbt und über Unter-Interfaces)
     implements: Vec<usize>,
-    /// Globale Definition ohne Rümpfe aus dem Paket (FR-008 Stufe 1)
-    definition_only: bool,
-    /// Methodennamen der Definition, nur bei `definition_only`
-    declared_methods: Vec<String>,
+    /// Globale Klasse aus dem Paket (FR-008): ihre Methoden werden nur erzeugt, wenn ein Aufruf sie erreicht
+    global: bool,
 }
 
 /// Speicherlänge eines Datums `d` in Zeichen (FR-011).
@@ -321,6 +323,11 @@ pub struct Codegen<'ctx> {
     /// Im Körper eines TRY-Blocks (nicht in CATCH): nach jeder Anweisung verschachtelter Blöcke auf eine
     /// anstehende Ausnahme prüfen, damit der Rest des Blocks nicht weiterläuft.
     try_nested_check: bool,
+    /// Methoden globaler Klassen, deren Rumpf noch zu erzeugen ist (Klassenindex, Name). Eine Methode wird
+    /// erst erzeugt, wenn ein Aufruf sie erreicht (FR-008 Stufe 2, siehe `request_method`).
+    global_queue: Vec<(usize, String)>,
+    /// Bereits angeforderte Methoden globaler Klassen (Klassenindex, Name)
+    global_requested: std::collections::HashSet<(usize, String)>,
 }
 
 impl<'ctx> Codegen<'ctx> {
@@ -746,6 +753,8 @@ impl<'ctx> Codegen<'ctx> {
             sql_texts: Vec::new(),
             exception_loop_depth: 0,
             try_nested_check: false,
+            global_queue: Vec::new(),
+            global_requested: std::collections::HashSet::new(),
         }
     }
 
@@ -803,6 +812,8 @@ impl<'ctx> Codegen<'ctx> {
                     pnames: m.params.iter().map(|p| p.name.clone()).collect(),
                     params: m.params.iter().map(|p| (p.ty, p.changing)).collect(),
                     ret: m.ret.as_ref().map(|r| r.ty),
+                    owner: self.classes.len(),
+                    unsupported: m.unsupported.clone(),
                 });
             }
             let parent = match c.parent {
@@ -823,8 +834,7 @@ impl<'ctx> Codegen<'ctx> {
                 attr_visibility: c.attr_visibility.clone(),
                 is_abstract: c.is_abstract,
                 implements: Vec::new(),
-                definition_only: c.definition_only,
-                declared_methods: c.declared_methods.clone(),
+                global: c.global,
             });
         }
         // Methodentabellen (Interfaces): Offsets je Interface und Tabelle je Klasse
@@ -949,10 +959,36 @@ impl<'ctx> Codegen<'ctx> {
             let result = self.emit_module(func, &m.body);
             self.collect(result);
         }
+        // Lokale Klassen: alle Methoden. Globale Klassen (FR-008 Stufe 2): nur die angeforderten, siehe `request_method`
         for (ci, c) in ir.classes.iter().enumerate() {
+            if c.global {
+                continue;
+            }
             for m in &c.methods {
                 let result = self.emit_method(ci, m);
                 self.collect(result);
+            }
+        }
+        while let Some((ci, name)) = self.global_queue.pop() {
+            let Some(m) = ir.classes[ci].methods.iter().find(|m| m.name == name) else {
+                continue;
+            };
+            let result = self.emit_method(ci, m);
+            self.collect(result);
+        }
+        // Nicht angeforderte Methoden globaler Klassen: nur die Funktion für die Methodentabelle (`build_vtables`).
+        // Jeder Aufruf über eine Interface-Referenz fordert alle Implementierungen seines Slots an (`emit_iface_call`),
+        // daher ist dieser Rumpf nie erreichbar.
+        for (ci, class) in self.classes.clone().iter().enumerate() {
+            if !class.global {
+                continue;
+            }
+            for method in &class.methods {
+                if !self.global_requested.contains(&(ci, method.name.clone())) {
+                    let entry = self.ctx.append_basic_block(method.f, "stub");
+                    self.builder.position_at_end(entry);
+                    llvm(self.builder.build_unreachable())?;
+                }
             }
         }
         // Mit gemeldeten Fehlern ist der Kontrollfluss unvollständig; der Prüfer würde nur Folgefehler melden.

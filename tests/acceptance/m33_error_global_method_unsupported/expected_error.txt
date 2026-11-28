@@ -1,0 +1,1 @@
+Method 'kaputt' of global class 'zcl_defekt' is not supported: line 11:

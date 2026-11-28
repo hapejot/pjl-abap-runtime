@@ -108,19 +108,6 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
 
-        // Globale Definition ohne Rumpf: ein Konstruktor oder ein Interface wäre still ohne Wirkung (FR-008 Stufe 1)
-        if let Some(owner) = self.bodyless_class_in_chain(c, &|k| {
-            k.declared_methods.iter().any(|m| m == "constructor") || !k.implements.is_empty()
-        }) {
-            return err(
-                line,
-                format!(
-                    "Global class '{}' cannot be instantiated: its constructor or interfaces are not implemented, which is not supported yet",
-                    self.classes[owner].name
-                ),
-            );
-        }
-
         let st = self.classes[c].struct_idx;
         let size = self.size_of(Ty::Struct(st)) as usize + OBJECT_HEADER;
         let base = self.call_ptr(self.rt.obj_new, &[self.len(size).into()])?;
@@ -319,6 +306,17 @@ impl<'ctx> Codegen<'ctx> {
                     iface.name
                 ),
             );
+        }
+        // Das Ziel ist zur Übersetzung nicht bekannt: jede Implementierung dieser Methode gilt als benutzt (FR-008 Stufe 2).
+        // Ist eine davon nicht übersetzbar, weist der Aufruf ab.
+        for owner in 0..self.classes.len() {
+            if self.classes[owner]
+                .methods
+                .iter()
+                .any(|m| m.name == qualified && !m.is_static)
+            {
+                self.request_method(owner, &qualified, line)?;
+            }
         }
         let slot = self.iface_offsets[i] + k;
         let table = self.object_vtable(obj)?;

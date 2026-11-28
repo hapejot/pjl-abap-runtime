@@ -1,0 +1,11 @@
+CLASS zcl_zaehler DEFINITION PUBLIC CREATE PUBLIC.
+  PUBLIC SECTION.
+    DATA mv_n TYPE i.
+    METHODS add IMPORTING iv TYPE i.
+ENDCLASS.
+
+CLASS zcl_zaehler IMPLEMENTATION.
+  METHOD add.
+    mv_n = mv_n + iv.
+  ENDMETHOD.
+ENDCLASS.

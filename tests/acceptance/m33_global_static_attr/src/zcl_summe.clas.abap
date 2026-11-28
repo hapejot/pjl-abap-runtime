@@ -1,0 +1,11 @@
+CLASS zcl_summe DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    CLASS-DATA mv_summe TYPE i.
+    CLASS-METHODS add IMPORTING iv TYPE i.
+ENDCLASS.
+
+CLASS zcl_summe IMPLEMENTATION.
+  METHOD add.
+    mv_summe = mv_summe + iv.
+  ENDMETHOD.
+ENDCLASS.

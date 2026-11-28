@@ -455,8 +455,7 @@ einzelnen ABAP-Datei). Nur die Hauptdatei zählt; Rümpfe (IMPLEMENTATION) und `
 - Erlaubt: `TYPE zcl_x=>ty`, `zcl_x=>konstante`, `zcl_x=>statisches_attribut` (Wert wie deklariert, Anfangswert),
   `TYPE REF TO zcl_x`, `TYPE zif_x=>ty`, `INHERITING FROM zcl_x` (Attribute der Oberklasse), `CREATE OBJECT`
   einer Klasse ohne deklarierten Konstruktor und ohne Interface, Attributzugriff `ref->attr`.
-- Fehler (englische Meldung): Aufruf einer Methode einer globalen Klasse (`is not implemented: calls to methods of
-  global classes are not supported yet`), `CREATE OBJECT` mit Konstruktor oder Interface (`cannot be instantiated`).
+- Stufe 1 (aufgehoben durch Stufe 2): Aufruf einer Methode und `CREATE OBJECT` mit Konstruktor waren Fehler.
 - Die Definitionen der Systemklassen (`cl_`, `if_`, `cx_`, `trwbo_`) bleiben extern, wie in FR-010.
 - Belegt durch: Akzeptanzfälle `m30_global_class_type`, `m30_global_class_constant`, `m30_global_class_ref_attr`,
   `m30_global_interface_type`, `m30_global_class_inherit`, `m30_global_class_static_attr` (Erwartung aus dem
@@ -464,10 +463,43 @@ einzelnen ABAP-Datei). Nur die Hauptdatei zählt; Rümpfe (IMPLEMENTATION) und `
   `m30_error_global_method_call`, `m30_error_global_create_constructor`, `m30_error_global_cycle`,
   `m30_error_global_interface_missing`, `m30_error_unknown_superclass`. Unit-Tests in `project.rs`
   (`global_definition_tests`).
-- Offen (Stufe 2): Methodenaufrufe und `CREATE` mit Konstruktor auf globale Klassen, Mitübersetzen der Rümpfe.
-
 Mit FR-010 geändert: Ein unbekannter Kundenname in `INTERFACES` oder `INHERITING FROM` ist ein Übersetzungsfehler
 (vorher still extern). Akzeptanzfälle: `m30_error_global_interface_missing`, `m30_error_unknown_superclass`.
+
+### 5g, Stufe 2: Rümpfe globaler Klassen (FR-008)
+
+Umgesetzt: Der Rumpf (`CLASS ... IMPLEMENTATION`) derselben Datei wird übersetzt. Das gilt für Instanz- und statische
+Methoden, den Konstruktor und Interface-Methoden (`zif_x~meth`).
+
+- Erlaubt: `zcl_x=>run( )`, `lv = zcl_x=>run( )`, `lo->run( )` über Klassen- oder Interface-Referenz,
+  `CREATE OBJECT lo [TYPE zcl_x] [EXPORTING ...]` mit Konstruktor, `CLASS-DATA` lesen und schreiben
+  (`zcl_x=>attr`). Im eigenen Rumpf ist ein statisches Attribut auch unqualifiziert sichtbar (gilt für lokale
+  Klassen gleich; vorher `Field ... is not declared`).
+- Reihenfolge: Erst die Definitionen aller Klassen und Interfaces (Kopf, Typen, Attribute, in Abhängigkeitsreihenfolge),
+  danach die Rümpfe. Verweise aus Rümpfen verlangen keine Reihenfolge: gegenseitige Aufrufe zweier Klassen sind
+  kein Zyklus. Zyklen über Kopf oder Deklarationen (z. B. `TYPE REF TO` aufeinander) bleiben ein Fehler
+  (`Cyclic reference ...`, offen).
+- Regel für nicht übersetzbare Methoden (Weg a): Ein Fehler in einem Rumpf betrifft nur diese Methode. Ebenso
+  betrifft eine deklarierte Methode ohne Implementierung nur sich selbst. Der Fehler kommt erst, wenn ein Aufruf die
+  Methode erreicht, an der Aufrufstelle, in englischer Meldung:
+  `Method '<m>' of global class '<c>' is not supported: line <n>: <Grund>`. Ungenutzte Methoden erzeugen keinen Fehler.
+  Eine Methode, die eine kaputte Methode aufruft, wird erst beim eigenen Aufruf abgewiesen.
+- Aufruf über eine Interface-Referenz: Das Ziel ist zur Übersetzung unbekannt. Der Aufruf gilt deshalb als Benutzung
+  aller Implementierungen dieser Methode. Ist eine davon nicht übersetzbar, weist der Aufruf ab.
+- Fehler auf Klassenebene bleiben hart und brechen das Programm ab: Kopf, Deklarationen, Attribute, Anweisungen
+  außerhalb von `METHOD` im Rumpf.
+- Technik: Methoden globaler Klassen werden erzeugt, wenn ein Aufruf sie anfordert. Nicht angeforderte Methoden
+  bekommen nur eine Funktion für die Methodentabelle. Sie ist nie erreichbar, weil jeder Interface-Aufruf die
+  Implementierungen anfordert.
+- Verhaltensänderung: `m30_error_global_method_call` und `m30_error_global_create_constructor` sind jetzt
+  Erfolgsfälle (Erwartung `ok`, aus dem Standard: die Methode läuft).
+- Akzeptanzfälle: `m33_global_static_call_value`, `m33_global_static_call_write`, `m33_global_instance_call`,
+  `m33_global_create_constructor`, `m33_global_interface_ref`, `m33_global_static_attr`, `m33_global_mutual_calls`,
+  `m33_global_unused_unsupported`, `m33_error_global_method_unsupported`, `m33_error_global_method_not_implemented`.
+  Unit-Tests in `project.rs`: `implementation_of_the_same_file_is_attached_to_the_definition`,
+  `method_bodies_that_call_each_other_are_no_cycle`.
+- Nicht belegt: Ausgabebreite von `WRITE` für `TYPE i` (eine Quelle nennt 11 Zeichen, nicht am SAP-System geprüft).
+  Die Tests vermeiden deshalb Zahlenausgaben und prüfen mit `IF`.
 
 ## 5h. Mehrere Quellen für Typen, DDIC und Klassen (FR-009, Stufe 1)
 
