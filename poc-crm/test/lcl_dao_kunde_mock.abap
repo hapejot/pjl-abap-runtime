@@ -5,7 +5,7 @@
 * Sie wartet auf ABAP Unit (FOR TESTING), das abapc noch nicht kennt. Erst dann wird sie zusammen mit einem
 * Testfall uebersetzt, der einen Service mit diesem Mock aufbaut.
 *
-* Voraussetzung: TYPES zkunde und INTERFACE lif_dao_kunde aus prog.abap (gleicher Vertrag).
+* Voraussetzung: Struktur zkunde (DDIC, Verzeichnis ddic/) und INTERFACE lif_dao_kunde aus prog.abap (gleicher Vertrag).
 * Die Daten liegen in mt_kunden. add haengt an; read_last setzt aufsteigend sortierte Eintraege voraus,
 * wie der echte DAO (ORDER BY kunnr).
 * ---------------------------------------------------------------

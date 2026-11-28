@@ -8,6 +8,7 @@ Dateien in diesem Ordner:
 - `prog.abap`: Programm (Schichten, siehe unten)
 - `prog.dynp`: Dynpros 0100 (Kunde), 0200 (Kontakt und Verkaufschance), 0300 (Bestätigung, Modalfenster)
 - `db.sql`: Tabellen mit Primärschlüssel und Startdaten (frei erfundene Beispieldaten)
+- `ddic/`: DDIC-Objekte als abapGit-XML (Domänen, Datenelemente, Tabellen), frei erfunden. Siehe Abschnitt "DDIC-Typen"
 - `zu-pruefen.txt`: Erwartungen, die nicht aus dem ABAP-Standard belegt sind
 
 Der Akzeptanzlauf liegt unter `tests/acceptance/m16_crm/`. Dort liegen Kopien von `prog.abap` und `prog.dynp`,
@@ -37,9 +38,52 @@ und wartet auf ABAP Unit. Die Feature-Requests FR-001 bis FR-004 sind im Beispie
 Im Wurzelverzeichnis des Repos (LLVM 21 wie üblich):
 
     cargo build -p abap-rt
-    cargo run -p abap-compiler --bin abapc -- tests/acceptance/m16_crm/prog.abap -o crm.exe
+    cargo run -p abap-compiler --bin abapc -- poc-crm/prog.abap --ddic poc-crm/ddic -o crm.exe
 
-Die Dynpro-Datei `prog.dynp` liegt neben `prog.abap` und wird automatisch gefunden.
+Die Dynpro-Datei `prog.dynp` liegt neben `prog.abap` und wird automatisch gefunden. Der Schalter `--ddic` liest
+die DDIC-Objekte aus `ddic/`. Ohne ihn fehlen die Typen `zkunde`, `zkontakt`, `zchance` und die `ze_*`-Elemente.
+
+## DDIC-Typen (`ddic/`)
+
+Der Ordner enthält abapGit-XML-Dateien, die `abapc --ddic` liest (Funktion `load_ddic_dir` in
+`abap-compiler/src/project.rs`, Auswertung in `abap-compiler/src/ddic.rs`). Die Daten sind frei erfunden.
+Eine Kopie für den Akzeptanzfall liegt in `tests/acceptance/m16_crm/ddic/`.
+
+| Objekt | Dateien | Inhalt |
+|---|---|---|
+| Domänen `zd_*` (DOMA) | `zd_*.doma.xml` | `INT4` für Nummern und Wert (`ZD_KUNNR`, `ZD_KNR`, `ZD_CNR`, `ZD_WERT`), `CHAR` für Texte und Phase (`ZD_NAME` 30, `ZD_ORT` 30, `ZD_BRANCHE` 20, `ZD_VORNAME` 20, `ZD_NACHNAME` 30, `ZD_EMAIL` 40, `ZD_TELEFON` 20, `ZD_TITEL` 30, `ZD_PHASE` 10, `ZD_DATUM` 8) |
+| Datenelemente `ze_*` (DTEL) | `ze_*.dtel.xml` | je Element eine Domäne, gleicher Name ohne Präfix (`ZE_KUNNR` zeigt auf `ZD_KUNNR`) |
+| Tabellen (TABL) | `zkunde.tabl.xml`, `zkontakt.tabl.xml`, `zchance.tabl.xml` | Felder über die `ze_*`-Elemente. Spaltenfolge und Namen wie in `db.sql` |
+
+Was der Compiler aus den Dateien liest:
+
+- DOMA: `DOMNAME`, `DATATYPE`, `LENG`, und `CONVEXIT`, falls gesetzt. Die Domänen hier haben keine Konvertierungsroutine.
+- DTEL: `ROLLNAME` und `DOMNAME`. Der Datentyp kommt aus der Domäne.
+- TABL: `TABNAME` (DD02V) und je Feld `FIELDNAME` und `ROLLNAME` (DD03P). `KEYFLAG` wird nicht gelesen.
+  Die Felder bekommen den Typ ihres Datenelements.
+
+Verwendung in `prog.abap`:
+
+- Die Strukturen `zkunde`, `zkontakt`, `zchance` kommen aus dem DDIC, `DATA ... TYPE zkunde` und `TABLE OF zkunde`
+  wie zuvor.
+- Schlüssel und Eingaben der DAO-Interfaces und des Validators sind mit `ze_*` typisiert, zum Beispiel
+  `iv_kunnr TYPE ze_kunnr`, `iv_cnr TYPE ze_cnr`, `iv_email TYPE ze_email`.
+- Die Struktur `ty_maske` des View-Models hat die Datenelemente der Felder aus der Datenbank.
+- Die Dynpro-Globals (Abschnitt "Glue" in `prog.abap`) bleiben bei Basistypen, siehe `WORKAROUND FR-007`.
+
+Abweichungen von der Vorlage:
+
+- `ZD_DATUM` ist `CHAR 8` und nicht `DATS`. Der Grund ist die Abschlussprüfung: offene Verkaufschancen haben
+  einen leeren Abschluss, und `DATS` würde im SAP-System als `00000000` gelten. Die Beispieldaten bleiben bei
+  Leerzeichen, der Ablauf ist gleich.
+- `ZD_KUNNR` ist `INT4` (Vorgabe des Auftrags, passend zu `INTEGER` in `db.sql`). Im echten System wäre das
+  üblicherweise ein Zeichenfeld, das ist eine Vereinfachung.
+- Eine Konvertierungsroutine (`CONVEXIT`) ist nicht gesetzt. Sonst würde `WRITE` die Ausgabe ändern.
+
+Lücken, die der Compiler hat:
+
+- Ein unbekannter Typname (zum Beispiel `ze_nix`) wird nicht gemeldet, das Programm übersetzt. Siehe FR-010.
+- Dynpro-Felder mit Datenelement-Typ werden abgewiesen. Siehe FR-007.
 
 ## Datenbank anlegen
 

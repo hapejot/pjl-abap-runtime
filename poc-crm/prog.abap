@@ -1,49 +1,29 @@
 REPORT zcrm.
 
-* Tabellen: Typname = Tabellenname (wie im Fall m11). Spaltenfolge wie in db.sql.
-TYPES: BEGIN OF zkunde,
-         kunnr   TYPE i,
-         name    TYPE c LENGTH 30,
-         ort     TYPE c LENGTH 30,
-         branche TYPE c LENGTH 20,
-       END OF zkunde.
-TYPES: BEGIN OF zkontakt,
-         knr      TYPE i,
-         kunnr    TYPE i,
-         vorname  TYPE c LENGTH 20,
-         nachname TYPE c LENGTH 30,
-         email    TYPE c LENGTH 40,
-         telefon  TYPE c LENGTH 20,
-       END OF zkontakt.
-TYPES: BEGIN OF zchance,
-         cnr       TYPE i,
-         kunnr     TYPE i,
-         titel     TYPE c LENGTH 30,
-         wert      TYPE i,
-         phase     TYPE c LENGTH 10,
-         abschluss TYPE c LENGTH 8,
-       END OF zchance.
+* Tabellen und Datenelemente kommen aus dem DDIC (Verzeichnis ddic/, abapc --ddic).
+* Strukturen zkunde, zkontakt, zchance (TABL) mit Feldern über die Datenelemente ze_* (DTEL) und Domänen zd_* (DOMA).
+* Typname = Tabellenname, Spaltenfolge wie in db.sql. Details: README.md, Abschnitt "DDIC-Typen".
 
 * Bildschirmzustand: alle Felder der Dynpros. Die Dynpro-Felder (unten) sind nur die Bruecke dorthin.
 TYPES: BEGIN OF ty_maske,
-         kunnr     TYPE i,
-         name      TYPE c LENGTH 30,
-         ort       TYPE c LENGTH 30,
-         branche   TYPE c LENGTH 20,
+         kunnr     TYPE ze_kunnr,
+         name      TYPE ze_name,
+         ort       TYPE ze_ort,
+         branche   TYPE ze_branche,
          nkont     TYPE i,
          nchance   TYPE i,
          info      TYPE c LENGTH 70,
-         knr       TYPE i,
-         vorname   TYPE c LENGTH 20,
-         nachname  TYPE c LENGTH 30,
-         email     TYPE c LENGTH 40,
-         telefon   TYPE c LENGTH 20,
+         knr       TYPE ze_knr,
+         vorname   TYPE ze_vorname,
+         nachname  TYPE ze_nachname,
+         email     TYPE ze_email,
+         telefon   TYPE ze_telefon,
          kpos      TYPE c LENGTH 20,
-         cnr       TYPE i,
-         titel     TYPE c LENGTH 30,
-         wert      TYPE i,
-         phase     TYPE c LENGTH 10,
-         abschluss TYPE c LENGTH 8,
+         cnr       TYPE ze_cnr,
+         titel     TYPE ze_titel,
+         wert      TYPE ze_wert,
+         phase     TYPE ze_phase,
+         abschluss TYPE ze_datum,
          cpos      TYPE c LENGTH 20,
          frage     TYPE c LENGTH 56,
        END OF ty_maske.
@@ -61,18 +41,18 @@ ENDCLASS.
 CLASS lcl_validator DEFINITION.
   PUBLIC SECTION.
     METHODS check_kunde
-      IMPORTING iv_name TYPE c LENGTH 30
+      IMPORTING iv_name TYPE ze_name
       RAISING lcx_crm.
     METHODS check_kontakt
-      IMPORTING iv_nachname TYPE c LENGTH 30
-                iv_email TYPE c LENGTH 40
+      IMPORTING iv_nachname TYPE ze_nachname
+                iv_email TYPE ze_email
       RAISING lcx_crm.
     METHODS check_chance
-      IMPORTING iv_titel TYPE c LENGTH 30
-                iv_wert TYPE i
-                iv_phase TYPE c LENGTH 10
-                iv_abschluss TYPE c LENGTH 8
-                iv_alt TYPE c LENGTH 10
+      IMPORTING iv_titel TYPE ze_titel
+                iv_wert TYPE ze_wert
+                iv_phase TYPE ze_phase
+                iv_abschluss TYPE ze_datum
+                iv_alt TYPE ze_phase
       RAISING lcx_crm.
 ENDCLASS.
 
@@ -147,7 +127,7 @@ ENDCLASS.
 * ---------------------------------------------------------------
 INTERFACE lif_dao_kunde.
   METHODS read
-    IMPORTING iv_kunnr TYPE i
+    IMPORTING iv_kunnr TYPE ze_kunnr
     EXPORTING es_kunde TYPE zkunde
               ev_found TYPE c.
   METHODS read_all
@@ -162,20 +142,20 @@ INTERFACE lif_dao_kunde.
     IMPORTING is_kunde TYPE zkunde
     EXPORTING ev_ok TYPE c.
   METHODS delete
-    IMPORTING iv_kunnr TYPE i
+    IMPORTING iv_kunnr TYPE ze_kunnr
     EXPORTING ev_ok TYPE c.
 ENDINTERFACE.
 
 INTERFACE lif_dao_kontakt.
   METHODS read
-    IMPORTING iv_knr TYPE i
+    IMPORTING iv_knr TYPE ze_knr
     EXPORTING es_kontakt TYPE zkontakt
               ev_found TYPE c.
   METHODS read_last
     EXPORTING es_kontakt TYPE zkontakt
               ev_found TYPE c.
   METHODS read_all_for
-    IMPORTING iv_kunnr TYPE i
+    IMPORTING iv_kunnr TYPE ze_kunnr
     EXPORTING et_kontakte TYPE TABLE OF zkontakt.
   METHODS insert
     IMPORTING is_kontakt TYPE zkontakt
@@ -184,14 +164,14 @@ INTERFACE lif_dao_kontakt.
     IMPORTING is_kontakt TYPE zkontakt
     EXPORTING ev_ok TYPE c.
   METHODS delete
-    IMPORTING iv_knr TYPE i.
+    IMPORTING iv_knr TYPE ze_knr.
   METHODS delete_for_kunde
-    IMPORTING iv_kunnr TYPE i.
+    IMPORTING iv_kunnr TYPE ze_kunnr.
 ENDINTERFACE.
 
 INTERFACE lif_dao_chance.
   METHODS read
-    IMPORTING iv_cnr TYPE i
+    IMPORTING iv_cnr TYPE ze_cnr
     EXPORTING es_chance TYPE zchance
               ev_found TYPE c.
   METHODS read_all
@@ -200,7 +180,7 @@ INTERFACE lif_dao_chance.
     EXPORTING es_chance TYPE zchance
               ev_found TYPE c.
   METHODS read_all_for
-    IMPORTING iv_kunnr TYPE i
+    IMPORTING iv_kunnr TYPE ze_kunnr
     EXPORTING et_chancen TYPE TABLE OF zchance.
   METHODS insert
     IMPORTING is_chance TYPE zchance
@@ -209,9 +189,9 @@ INTERFACE lif_dao_chance.
     IMPORTING is_chance TYPE zchance
     EXPORTING ev_ok TYPE c.
   METHODS delete
-    IMPORTING iv_cnr TYPE i.
+    IMPORTING iv_cnr TYPE ze_cnr.
   METHODS delete_for_kunde
-    IMPORTING iv_kunnr TYPE i.
+    IMPORTING iv_kunnr TYPE ze_kunnr.
 ENDINTERFACE.
 
 * ---------------------------------------------------------------
@@ -426,7 +406,7 @@ CLASS lcl_crm_service DEFINITION.
                 io_kontakt_dao TYPE REF TO lif_dao_kontakt
                 io_chance_dao TYPE REF TO lif_dao_chance.
     METHODS read_kunde
-      IMPORTING iv_kunnr TYPE i
+      IMPORTING iv_kunnr TYPE ze_kunnr
       EXPORTING es_kunde TYPE zkunde
                 ev_found TYPE c.
     METHODS list_kunden
@@ -438,17 +418,17 @@ CLASS lcl_crm_service DEFINITION.
                 iv_neu TYPE c
       EXPORTING ev_status TYPE c.
     METHODS delete_kunde
-      IMPORTING iv_kunnr TYPE i
+      IMPORTING iv_kunnr TYPE ze_kunnr
       EXPORTING ev_ok TYPE c.
     METHODS read_kontakt
-      IMPORTING iv_knr TYPE i
+      IMPORTING iv_knr TYPE ze_knr
       EXPORTING es_kontakt TYPE zkontakt
                 ev_found TYPE c.
     METHODS list_kontakte
-      IMPORTING iv_kunnr TYPE i
+      IMPORTING iv_kunnr TYPE ze_kunnr
       EXPORTING et_kontakte TYPE TABLE OF zkontakt.
     METHODS count_kontakte
-      IMPORTING iv_kunnr TYPE i
+      IMPORTING iv_kunnr TYPE ze_kunnr
       RETURNING VALUE(rv_n) TYPE i.
     METHODS next_knr
       RETURNING VALUE(rv_next) TYPE i.
@@ -457,18 +437,18 @@ CLASS lcl_crm_service DEFINITION.
                 iv_neu TYPE c
       EXPORTING ev_status TYPE c.
     METHODS delete_kontakt
-      IMPORTING iv_knr TYPE i.
+      IMPORTING iv_knr TYPE ze_knr.
     METHODS read_chance
-      IMPORTING iv_cnr TYPE i
+      IMPORTING iv_cnr TYPE ze_cnr
       EXPORTING es_chance TYPE zchance
                 ev_found TYPE c.
     METHODS list_chancen
-      IMPORTING iv_kunnr TYPE i
+      IMPORTING iv_kunnr TYPE ze_kunnr
       EXPORTING et_chancen TYPE TABLE OF zchance.
     METHODS list_chancen_all
       EXPORTING et_chancen TYPE TABLE OF zchance.
     METHODS count_chancen
-      IMPORTING iv_kunnr TYPE i
+      IMPORTING iv_kunnr TYPE ze_kunnr
       RETURNING VALUE(rv_n) TYPE i.
     METHODS next_cnr
       RETURNING VALUE(rv_next) TYPE i.
@@ -477,9 +457,9 @@ CLASS lcl_crm_service DEFINITION.
                 iv_neu TYPE c
       EXPORTING ev_status TYPE c.
     METHODS delete_chance
-      IMPORTING iv_cnr TYPE i.
+      IMPORTING iv_cnr TYPE ze_cnr.
     METHODS sum_won_for_kunde
-      IMPORTING iv_kunnr TYPE i
+      IMPORTING iv_kunnr TYPE ze_kunnr
       RETURNING VALUE(rv_sum) TYPE i.
   PRIVATE SECTION.
     DATA mo_kunde TYPE REF TO lif_dao_kunde.
@@ -686,7 +666,7 @@ CLASS lcl_crm_view DEFINITION.
     METHODS clear_info.
     METHODS start.
     METHODS read_kunde
-      IMPORTING iv_kunnr TYPE i.
+      IMPORTING iv_kunnr TYPE ze_kunnr.
     METHODS clear_kunde.
     METHODS refresh_counts.
     METHODS handle_0100
@@ -712,20 +692,20 @@ CLASS lcl_crm_view DEFINITION.
   PRIVATE SECTION.
     DATA mo_service TYPE REF TO lcl_crm_service.
     DATA mo_val TYPE REF TO lcl_validator.
-    DATA mv_kunnr TYPE i.
+    DATA mv_kunnr TYPE ze_kunnr.
     DATA mv_kmode TYPE c LENGTH 1.
     DATA mv_kon TYPE c LENGTH 1.
     DATA mv_kmod TYPE c LENGTH 1.
     DATA mv_con TYPE c LENGTH 1.
     DATA mv_cmod TYPE c LENGTH 1.
-    DATA mv_phase_alt TYPE c LENGTH 10.
+    DATA mv_phase_alt TYPE ze_phase.
 
     METHODS prev_kunde
-      IMPORTING iv_before TYPE i
+      IMPORTING iv_before TYPE ze_kunnr
       EXPORTING es_kunde TYPE zkunde
                 ev_found TYPE c.
     METHODS next_kunde
-      IMPORTING iv_after TYPE i
+      IMPORTING iv_after TYPE ze_kunnr
       EXPORTING es_kunde TYPE zkunde
                 ev_found TYPE c.
     METHODS load_kontakte_view.
@@ -763,7 +743,7 @@ CLASS lcl_crm_view IMPLEMENTATION.
   METHOD start.
     DATA lt_kunden TYPE TABLE OF zkunde.
     DATA ls_kunde TYPE zkunde.
-    DATA lv_kunnr TYPE i.
+    DATA lv_kunnr TYPE ze_kunnr.
     lv_kunnr = 0.
     mo_service->list_kunden( IMPORTING et_kunden = lt_kunden ).
     LOOP AT lt_kunden INTO ls_kunde.
@@ -1087,7 +1067,7 @@ CLASS lcl_crm_view IMPLEMENTATION.
     DATA lt_kontakte TYPE TABLE OF zkontakt.
     DATA ls_kontakt TYPE zkontakt.
     DATA lv_found TYPE c.
-    DATA lv_knr TYPE i.
+    DATA lv_knr TYPE ze_knr.
     lv_found = ' '.
     mo_service->list_kontakte( EXPORTING iv_kunnr = mv_kunnr IMPORTING et_kontakte = lt_kontakte ).
     IF iv_step > 0.
@@ -1203,7 +1183,7 @@ CLASS lcl_crm_view IMPLEMENTATION.
     DATA lt_chancen TYPE TABLE OF zchance.
     DATA ls_chance TYPE zchance.
     DATA lv_found TYPE c.
-    DATA lv_cnr TYPE i.
+    DATA lv_cnr TYPE ze_cnr.
     lv_found = ' '.
     mo_service->list_chancen( EXPORTING iv_kunnr = mv_kunnr IMPORTING et_chancen = lt_chancen ).
     IF iv_step > 0.
@@ -1388,6 +1368,9 @@ ENDCLASS.
 
 * ---------------------------------------------------------------
 * Glue: Dynpro-Felder (Namen wie in prog.dynp). Sie werden nur in den Modulen kopiert.
+* WORKAROUND FR-007: Im echten ABAP wären die Dynpro-Felder als Datenelemente typisiert (ze_*, zd_*).
+* abapc lehnt Dynpro-Globals mit DDIC-Typ ab (nur c, n, d, t, i, p). Daher hier die Basistypen,
+* gleiche Länge wie das Datenelement in ddic/.
 * ---------------------------------------------------------------
 DATA: zkunnr     TYPE i,
       zname      TYPE c LENGTH 30,

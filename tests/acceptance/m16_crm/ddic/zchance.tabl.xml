@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<abapGit version="v1.0.0" serializer="LCL_OBJECT_TABL" serializer_version="v1.0.0">
+ <asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">
+  <asx:values>
+   <DD02V>
+    <TABNAME>ZCHANCE</TABNAME>
+    <DDLANGUAGE>D</DDLANGUAGE>
+    <TABCLASS>TRANSP</TABCLASS>
+   </DD02V>
+   <DD03P_TABLE>
+    <DD03P>
+     <FIELDNAME>CNR</FIELDNAME>
+     <KEYFLAG>X</KEYFLAG>
+     <ROLLNAME>ZE_CNR</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>KUNNR</FIELDNAME>
+     <ROLLNAME>ZE_KUNNR</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>TITEL</FIELDNAME>
+     <ROLLNAME>ZE_TITEL</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>WERT</FIELDNAME>
+     <ROLLNAME>ZE_WERT</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>PHASE</FIELDNAME>
+     <ROLLNAME>ZE_PHASE</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>ABSCHLUSS</FIELDNAME>
+     <ROLLNAME>ZE_DATUM</ROLLNAME>
+    </DD03P>
+   </DD03P_TABLE>
+  </asx:values>
+ </asx:abap>
+</abapGit>
