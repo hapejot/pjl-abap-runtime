@@ -1,3 +1,3 @@
 cargo install --path ./abap-compiler/
-cargo install --path ./abap-compiler/
-mv -f target/release/libabap_rt.a ~/.cargo/bin
+cargo build --release -p abap-rt
+mv -force target/release/abap_rt.lib ~/.cargo/bin
