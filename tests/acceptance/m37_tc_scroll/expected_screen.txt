@@ -1,0 +1,125 @@
+Positionen                                                                      
+ Positionsliste                                                                 
+                                                                                
+ Material     Menge                                                             
+ M-001                10                                                        
+ M-002                20                                                        
+ M-003                30                                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ [ Sichern ]                                                                    
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Back                                                                         
+                                                                                
+                                                                                
+----
+Positionen                                                                      
+ Positionsliste                                                                 
+                                                                                
+ Material     Menge                                                             
+ M-002                20                                                        
+ M-003                30                                                        
+ M-004                40                                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ [ Sichern ]                                                                    
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Back                                                                         
+                                                                                
+                                                                                
+----
+Positionen                                                                      
+ Positionsliste                                                                 
+                                                                                
+ Material     Menge                                                             
+ M-004                40                                                        
+ M-005                50                                                        
+ M-006                60                                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ [ Sichern ]                                                                    
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Back                                                                         
+                                                                                
+                                                                                
+----
+Positionen                                                                      
+ Positionsliste                                                                 
+                                                                                
+ Material     Menge                                                             
+ M-003                30                                                        
+ M-004                40                                                        
+ M-005                50                                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ [ Sichern ]                                                                    
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Back                                                                         
+                                                                                
+                                                                                
+----
+Positionen                                                                      
+ Positionsliste                                                                 
+                                                                                
+ Material     Menge                                                             
+ M-001                10                                                        
+ M-002                20                                                        
+ M-003                30                                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ [ Sichern ]                                                                    
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Back                                                                         
+                                                                                
+                                                                                
+----

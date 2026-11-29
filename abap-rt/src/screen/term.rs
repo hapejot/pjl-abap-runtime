@@ -110,6 +110,8 @@ fn map_key(code: KeyCode, modifiers: KeyModifiers) -> Option<Key> {
         KeyCode::Down => Key::Down,
         KeyCode::Left => Key::Left,
         KeyCode::Right => Key::Right,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
         // Shift+F1 bis Shift+F12 sind die Funktionstasten 13 bis 24 (Abschnitt 6.2).
         KeyCode::F(n) if (1..=12).contains(&n) && modifiers.contains(KeyModifiers::SHIFT) => {
             Key::F(n + 12)

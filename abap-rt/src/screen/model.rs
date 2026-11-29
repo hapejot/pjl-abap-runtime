@@ -229,6 +229,47 @@ pub struct PovEntry {
     pub func: extern "C" fn(),
 }
 
+/// Spalte einer Tabellenkontrolle, wie der Prolog sie meldet (FR-017). `data` zeigt auf die Komponente im
+/// Arbeitsbereich der PBO-Schleife; die Zeile wird zur Laufzeit dort hineinkopiert.
+#[derive(Clone, Debug)]
+pub struct TcColumn {
+    pub name: String,
+    pub header: String,
+    /// Spaltenbreite in Zellen (`WIDTH`)
+    pub width: usize,
+    pub data: VarPtr,
+    pub ty: AbapType,
+    pub length: usize,
+    pub decimals: usize,
+    pub attrs: u32,
+}
+
+/// Tabellenkontrolle (FR-017 Stufe A) eines Dynpros. Die Zellen sind normale Felder des Dynpros
+/// (`Dynpro::fields`), zeilenweise angelegt: Zelle (Zeile i, sichtbare Spalte k) ist `first + i * ncols + k`.
+/// Die Zeiger zeigen auf die Steuerstruktur (`TOP_LINE`, `CURRENT_LINE`, `LINES`), die Tabelle (Steckplatz des
+/// Tabellenhandles), `SY-LOOPC` und `SY-STEPL`.
+#[derive(Debug)]
+pub struct TableCtl {
+    /// Zeile der Kopfzeile (1-basiert); die Datenzeilen folgen darunter.
+    pub row: u32,
+    /// Spalte der ersten Tabellenspalte (1-basiert).
+    pub col: u32,
+    /// Sichtbare Datenzeilen (`ROWS`).
+    pub rows: u32,
+    /// Spalten in Deklarationsreihenfolge, auch unsichtbare (während des Aufbaus gesammelt).
+    pub columns: Vec<TcColumn>,
+    /// Index der ersten Zelle in `Dynpro::fields`; erst beim Abschluss des Dynpros gesetzt.
+    pub first: usize,
+    /// Anzahl sichtbarer Spalten, also Zellen je Zeile; erst beim Abschluss gesetzt.
+    pub ncols: usize,
+    pub tab: VarPtr,
+    pub top: VarPtr,
+    pub cur: VarPtr,
+    pub lines: VarPtr,
+    pub loopc: VarPtr,
+    pub stepl: VarPtr,
+}
+
 /// Dynpro mit Nummer, Größe, Titel, Elementen und Ablauflogik.
 pub struct Dynpro {
     pub no: u32,
@@ -248,6 +289,8 @@ pub struct Dynpro {
     pub pai: Vec<PaiEntry>,
     /// Wertehilfe-Einträge (Spec 12b), getrennt von der PAI-Liste. Höchstens ein Eintrag je Feld.
     pub pov: Vec<PovEntry>,
+    /// Tabellenkontrolle (FR-017), höchstens eine je Dynpro.
+    pub table: Option<TableCtl>,
 }
 
 impl Dynpro {
@@ -265,7 +308,20 @@ impl Dynpro {
             pbo: Vec::new(),
             pai: Vec::new(),
             pov: Vec::new(),
+            table: None,
         }
+    }
+
+    /// Zahl der Zellen der Tabellenkontrolle (Zeilen mal sichtbare Spalten), 0 ohne Tabellenkontrolle.
+    pub fn table_cell_count(&self) -> usize {
+        self.table.as_ref().map_or(0, |t| t.rows as usize * t.ncols)
+    }
+
+    /// Zellennummer (Zeile * Spalten + Spalte) einer Tabellenzelle für den Feldindex, sonst `None`.
+    pub fn table_cell(&self, index: usize) -> Option<usize> {
+        let tc = self.table.as_ref()?;
+        let rel = index.checked_sub(tc.first)?;
+        (rel < tc.rows as usize * tc.ncols).then_some(rel)
     }
 
     /// Dynpro-Nummer mit vier Stellen, wie in Meldungen üblich.

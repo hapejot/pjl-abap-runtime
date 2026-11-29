@@ -19,6 +19,7 @@ pub mod headless;
 pub mod input;
 pub mod model;
 pub mod session;
+pub mod table;
 pub mod term;
 pub mod terminal;
 pub mod value;
@@ -82,6 +83,8 @@ pub(crate) struct State {
     pub titlebar: Option<(u32, String)>,
     /// Zuletzt gezeichnetes Bild. Ein modales Fenster übernimmt es als Hintergrund, wenn es geöffnet wird.
     pub shown: Option<Shown>,
+    /// Tabellenkontrollen (FR-017): Zustand der letzten Anzeige je Dynpro-Nummer
+    pub tc: Vec<table::TcRun>,
 }
 
 impl State {
@@ -101,6 +104,7 @@ impl State {
             pending_cursor: None,
             titlebar: None,
             shown: None,
+            tc: Vec::new(),
         }
     }
 }

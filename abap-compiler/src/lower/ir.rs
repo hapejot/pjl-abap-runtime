@@ -319,6 +319,27 @@ pub enum ScreenOp {
     GetCursor(Target),
     /// SET TITLEBAR 'text' (nur Literal ohne WITH)
     SetTitlebar(String),
+    /// Schleife über die sichtbaren Zeilen einer Tabellenkontrolle (FR-017 Stufe A). Erzeugt der Codegen aus
+    /// `LOOP AT tab [INTO wa WITH CONTROL tc]` in der Ablauflogik der `.dynp`. Die Module laufen je Zeile.
+    /// PBO: `wa` ist die Arbeitsbereichsvariable, die Zeile wird hineinkopiert und danach angezeigt.
+    /// PAI: `wa` ist `None`, die Eingaben stehen im Arbeitsbereich der PBO-Schleife (Spalten).
+    TcLoop {
+        no: u32,
+        phase: Phase,
+        table: String,
+        wa: Option<String>,
+        modules: Vec<String>,
+    },
+}
+
+/// `CONTROLS name TYPE TABLEVIEW USING SCREEN n.` (FR-017). Die Steuerstruktur ist eine globale Struktur gleichen
+/// Namens mit den Komponenten `top_line`, `current_line`, `lines`, `left_col`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControlDecl {
+    /// Name in Kleinschreibung
+    pub name: String,
+    pub screen: u32,
+    pub line: usize,
 }
 
 /// Ziel eines Dynpro-Verweises aus dem Programm; für die Prüfung gegen die `.dynp`-Datei.
@@ -494,4 +515,6 @@ pub struct Ir {
     pub screens: Option<DynproFile>,
     /// SQL-Anweisungen des Programms (Phase 1). Der Index ist die `id` in `Stmt::Sql` und `Stmt::SqlLoop`.
     pub sql_requests: Vec<SqlRequest>,
+    /// Tabellenkontrollen des Programms (`CONTROLS ... TYPE TABLEVIEW`), in Quellreihenfolge (FR-017)
+    pub controls: Vec<ControlDecl>,
 }

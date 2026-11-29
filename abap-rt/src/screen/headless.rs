@@ -172,6 +172,8 @@ fn parse_key(name: &str) -> Option<Key> {
         "DOWN" => Key::Down,
         "LEFT" => Key::Left,
         "RIGHT" => Key::Right,
+        "PAGEUP" => Key::PageUp,
+        "PAGEDOWN" => Key::PageDown,
         _ => return None,
     })
 }
@@ -288,9 +290,12 @@ mod tests {
             "DOWN",
             "LEFT",
             "RIGHT",
+            "PAGEUP",
+            "PAGEDOWN",
         ] {
             assert!(parse_key(name).is_some(), "{name}");
         }
+        assert_eq!(parse_key("PAGEDOWN"), Some(Key::PageDown));
         assert_eq!(parse_key("F13"), None);
         assert_eq!(parse_key("SHIFTF1"), None);
     }

@@ -1670,7 +1670,7 @@ impl Lowerer {
 fn system_field_type(name: &str) -> Option<Ty> {
     match name {
         "sy-subrc" | "sy-tabix" | "sy-index" | "sy-dbcnt" | "sy-cucol" | "sy-curow"
-        | "sy-fdpos" | "sy-tfill" => Some(Ty::Int),
+        | "sy-fdpos" | "sy-tfill" | "sy-loopc" | "sy-stepl" => Some(Ty::Int),
         "sy-repid" => Some(Ty::Char(40)),
         "sy-uname" => Some(Ty::Char(12)),
         "sy-ucomm" => Some(Ty::Char(crate::dynpro::UCOMM_LENGTH)),

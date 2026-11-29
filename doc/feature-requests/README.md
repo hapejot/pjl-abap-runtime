@@ -24,6 +24,7 @@ Nutzer. Der Compiler wird nicht still erweitert.
 | [FR-014](FR-014-bytetypen-raw-rawstring-xstring.md) | Bytetypen RAW, RAWSTRING, XSTRING | keines direkt | offen |
 | [FR-015](FR-015-waehrung-und-menge-curr-quan.md) | Währungs- und Mengenfelder CURR und QUAN (Referenzfeld) | keines direkt | offen |
 | [FR-016](FR-016-dec-in-text.md) | Gepackte Zahlen (DEC, `p`) in Zeichenketten umwandeln (String-Template, WRITE TO, Zuweisung an `c`) | poc-finance | offen |
+| [FR-017](FR-017-dynpro-tabellenkontrolle.md) | Tabellenkontrolle im Dynpro (`CONTROLS ... TYPE TABLEVIEW`, `LOOP AT ... WITH CONTROL`), Stufe A | keines direkt (Dynpro, Phase 3) | umgesetzt (Stufe A; Fehler je Zeile und Stufe B offen, siehe FR-017) |
 | [FR-011](FR-011-datum-initialwert.md) | Initialwert des Datumstyps `d` (DATS) wie in ABAP (`00000000` bei der Deklaration, nicht erst nach `CLEAR`) | poc-crm (`abschluss`) | umgesetzt |
 
 Reihenfolge der Umsetzung (festgelegt vom Nutzer, 2026-11-28): FR-002, FR-003, FR-001, FR-004, FR-005.

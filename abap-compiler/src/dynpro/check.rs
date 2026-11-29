@@ -2,28 +2,36 @@
 //! Alle Verletzungen werden gesammelt; Warnungen lassen die Übersetzung nicht scheitern.
 
 use super::*;
-use crate::lower::{Ir, ScreenTarget, Stmt, Ty, MODAL_CALL};
+use crate::lower::{Elem, Ir, ScreenTarget, Stmt, Ty, MODAL_CALL};
 use std::collections::{HashMap, HashSet};
 
 /// Prüft eine `.dynp`-Datei gegen das übersetzte Programm `ir`. `file` fehlt, wenn keine Datei gefunden wurde;
 /// dann meldet jeder `CALL SCREEN`-artige Verweis einen Fehler. `abap_file` ist der Name des ABAP-Programms.
 pub fn check(file: Option<&DynproFile>, ir: &Ir, abap_file: &str) -> Vec<DynproError> {
     let Some(f) = file else {
-        return ir
-            .screen_refs
-            .iter()
-            .map(|r| {
-                DynproError::error(
-                    abap_file,
-                    r.line,
-                    1,
-                    format!(
-                        "{} needs a dynpro definition: place '<name>.dynp' next to the program or pass --dynp",
-                        r.what
-                    ),
-                )
-            })
-            .collect();
+        let refs = ir.screen_refs.iter().map(|r| {
+            DynproError::error(
+                abap_file,
+                r.line,
+                1,
+                format!(
+                    "{} needs a dynpro definition: place '<name>.dynp' next to the program or pass --dynp",
+                    r.what
+                ),
+            )
+        });
+        let controls = ir.controls.iter().map(|c| {
+            DynproError::error(
+                abap_file,
+                c.line,
+                1,
+                format!(
+                    "CONTROLS {} needs a dynpro definition: place '<name>.dynp' next to the program or pass --dynp",
+                    c.name
+                ),
+            )
+        });
+        return refs.chain(controls).collect();
     };
     let fname = f.file.as_str();
     let mut out = Vec::new();
@@ -71,6 +79,66 @@ pub fn check(file: Option<&DynproFile>, ir: &Ir, abap_file: &str) -> Vec<DynproE
         match item {
             DynproItem::Dynpro(d) => check_dynpro(d, &ctx, &mut out),
             DynproItem::Status(s) => check_status(s, fname, &mut out),
+        }
+    }
+
+    // Tabellenkontrollen (FR-017): jedes CONTROLS hat eine TABLECONTROL im Dynpro mit demselben Namen, und
+    // jede TABLECONTROL hat ein CONTROLS im Programm.
+    for ctl in &ir.controls {
+        let dynpro = f.items.iter().find_map(|item| match item {
+            DynproItem::Dynpro(d) if d.number == ctl.screen => Some(d),
+            _ => None,
+        });
+        match dynpro {
+            None => out.push(DynproError::error(
+                abap_file,
+                ctl.line,
+                1,
+                format!(
+                    "CONTROLS {} refers to DYNPRO {:04}, which is not defined in {fname}",
+                    ctl.name, ctl.screen
+                ),
+            )),
+            Some(d) => match &d.table {
+                None => out.push(DynproError::error(
+                    abap_file,
+                    ctl.line,
+                    1,
+                    format!(
+                        "CONTROLS {} needs a TABLECONTROL in DYNPRO {:04} of {fname}",
+                        ctl.name, ctl.screen
+                    ),
+                )),
+                Some(tc) if !tc.name.eq_ignore_ascii_case(&ctl.name) => {
+                    out.push(DynproError::error(
+                        fname,
+                        tc.line,
+                        tc.kw_col,
+                        format!(
+                            "TABLECONTROL {} does not match CONTROLS {} of the program",
+                            tc.name, ctl.name
+                        ),
+                    ))
+                }
+                Some(_) => {}
+            },
+        }
+    }
+    for item in &f.items {
+        if let DynproItem::Dynpro(d) = item {
+            if let Some(tc) = &d.table {
+                if !ir.controls.iter().any(|c| c.screen == d.number) {
+                    out.push(DynproError::error(
+                        fname,
+                        tc.line,
+                        tc.kw_col,
+                        format!(
+                            "TABLECONTROL {} needs a CONTROLS {} TYPE TABLEVIEW USING SCREEN {:04} declaration in the program",
+                            tc.name, tc.name, d.number
+                        ),
+                    ));
+                }
+            }
         }
     }
 
@@ -348,6 +416,9 @@ fn check_dynpro(d: &Dynpro, c: &Ctx, out: &mut Vec<DynproError>) {
         }
     }
 
+    // Tabellenkontrolle (FR-017): Kopf- und Datenzeilen belegen ihren Bereich wie andere Elemente
+    spans.extend(check_table(d, c, out));
+
     for (i, a) in spans.iter().enumerate() {
         for b in &spans[i + 1..] {
             if a.row == b.row && a.first <= b.last && b.first <= a.last {
@@ -360,6 +431,256 @@ fn check_dynpro(d: &Dynpro, c: &Ctx, out: &mut Vec<DynproError>) {
             }
         }
     }
+}
+
+/// Prüfung der Tabellenkontrolle (FR-017 Stufe A) eines Dynpros: Schleifen in PBO und PAI, Tabelle und
+/// Arbeitsbereich, Spalten, Breiten und Lage. Liefert die belegten Zeilen für die Überlappungsprüfung (leer,
+/// wenn die Lage nicht stimmt). Alle Verletzungen sind Übersetzungsfehler.
+fn check_table(d: &Dynpro, c: &Ctx, out: &mut Vec<DynproError>) -> Vec<Span> {
+    let num = format!("DYNPRO {:04}", d.number);
+    let loops: Vec<&TableLoop> = d
+        .flow
+        .iter()
+        .filter_map(|item| match item {
+            FlowItem::Loop(lp) => Some(lp),
+            _ => None,
+        })
+        .collect();
+    let Some(tc) = &d.table else {
+        for lp in &loops {
+            out.push(DynproError::error(
+                c.file,
+                lp.line,
+                1,
+                format!("LOOP needs a TABLECONTROL in {num}"),
+            ));
+        }
+        return Vec::new();
+    };
+
+    // Genau eine Schleife in PBO und genau eine in PAI
+    for phase in [Phase::Pbo, Phase::Pai] {
+        let kw = match phase {
+            Phase::Pbo => "PROCESS BEFORE OUTPUT",
+            Phase::Pai => "PROCESS AFTER INPUT",
+        };
+        let of: Vec<&&TableLoop> = loops.iter().filter(|lp| lp.phase == phase).collect();
+        match of.len() {
+            0 => out.push(DynproError::error(
+                c.file,
+                tc.line,
+                tc.kw_col,
+                format!(
+                    "TABLECONTROL {} needs a LOOP in {kw} of {num} (LOOP AT ... ENDLOOP)",
+                    tc.name
+                ),
+            )),
+            1 => {}
+            _ => out.push(DynproError::error(
+                c.file,
+                of[1].line,
+                1,
+                format!("Only one LOOP in {kw} of {num} is allowed"),
+            )),
+        }
+    }
+
+    // Tabelle, Arbeitsbereich, Steuerstruktur und Module je Schleife
+    let pbo = loops.iter().find(|lp| lp.phase == Phase::Pbo).copied();
+    let mut wa_struct = None;
+    for lp in &loops {
+        for m in &lp.modules {
+            check_flow_module(c, &num, lp.phase, &m.module, m.line, out);
+        }
+        match global_ty(c.ir, &lp.table) {
+            Some(Ty::Table(Elem::Struct(elem))) => {
+                if lp.phase == Phase::Pbo {
+                    if let Some(wa) = &lp.wa {
+                        match global_struct(c.ir, wa) {
+                            Some(s) if s == elem => wa_struct = Some(s),
+                            Some(_) => out.push(DynproError::error(
+                                c.file,
+                                lp.line,
+                                1,
+                                format!(
+                                    "Work area '{wa}' does not match the line type of table '{}'",
+                                    lp.table
+                                ),
+                            )),
+                            None => out.push(DynproError::error(
+                                c.file,
+                                lp.line,
+                                1,
+                                format!(
+                                    "'{wa}' is not a global structure (work area) of the program"
+                                ),
+                            )),
+                        }
+                    }
+                }
+            }
+            Some(Ty::Table(_)) => out.push(DynproError::error(
+                c.file,
+                lp.line,
+                1,
+                format!(
+                    "LOOP AT '{}' needs an internal table with structured lines",
+                    lp.table
+                ),
+            )),
+            _ => out.push(DynproError::error(
+                c.file,
+                lp.line,
+                1,
+                format!("'{}' is not an internal table of the program", lp.table),
+            )),
+        }
+        if let Some(control) = &lp.control {
+            if !control.eq_ignore_ascii_case(&tc.name) {
+                out.push(DynproError::error(
+                    c.file,
+                    lp.line,
+                    1,
+                    format!(
+                        "WITH CONTROL {control} does not match TABLECONTROL {} of {num}",
+                        tc.name
+                    ),
+                ));
+            }
+        }
+    }
+    if let (Some(pbo), Some(pai)) = (pbo, loops.iter().find(|lp| lp.phase == Phase::Pai).copied()) {
+        if !pbo.table.eq_ignore_ascii_case(&pai.table) {
+            out.push(DynproError::error(
+                c.file,
+                pai.line,
+                1,
+                format!(
+                    "LOOP in PROCESS AFTER INPUT uses table '{}', but the LOOP in PROCESS BEFORE OUTPUT uses '{}'",
+                    pai.table, pbo.table
+                ),
+            ));
+        }
+    }
+
+    // Spalten: Komponente der Arbeitsbereichs-Struktur, Typ, Breite, höchstens einmal
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut visible: Vec<usize> = Vec::new();
+    // Ohne sichtbare Spalte nur melden, wenn die Spalten selbst fehlerfrei sind (keine Folgefehler)
+    let errors_before_columns = out.len();
+    for col in &tc.columns {
+        let lower = col.component.to_lowercase();
+        let (struct_idx, ty) = match component(c.ir, &col.component) {
+            Ok((s, _, ty)) => (s, ty),
+            Err(message) => {
+                out.push(DynproError::error(c.file, col.line, col.kw_col, message));
+                continue;
+            }
+        };
+        if wa_struct.is_some_and(|w| w != struct_idx) {
+            out.push(DynproError::error(
+                c.file,
+                col.line,
+                col.kw_col,
+                format!(
+                    "Column '{}' is not a component of the work area of the LOOP in {num}",
+                    col.component
+                ),
+            ));
+        }
+        if !seen.insert(lower) {
+            out.push(DynproError::error(
+                c.file,
+                col.line,
+                col.kw_col,
+                format!(
+                    "Column '{}' is in TABLECONTROL {} more than once",
+                    col.component, tc.name
+                ),
+            ));
+        }
+        if ty == FieldType::String {
+            out.push(DynproError::error(
+                c.file,
+                col.line,
+                col.kw_col,
+                format!(
+                    "Type string is not allowed for table control column '{}'",
+                    col.component
+                ),
+            ));
+            continue;
+        }
+        let min = ty.width().unwrap_or(1).max(1);
+        if col.width < min {
+            out.push(DynproError::error(
+                c.file,
+                col.line,
+                col.kw_col,
+                format!(
+                    "WIDTH {} of column '{}' is smaller than the display width {min} of its type",
+                    col.width, col.component
+                ),
+            ));
+        }
+        if !col.attrs.invisible {
+            visible.push(col.width);
+        }
+    }
+    if visible.is_empty() {
+        if out.len() == errors_before_columns {
+            out.push(DynproError::error(
+                c.file,
+                tc.line,
+                tc.kw_col,
+                format!("TABLECONTROL {} needs at least one visible column", tc.name),
+            ));
+        }
+        return Vec::new();
+    }
+
+    // Lage: Kopfzeile und ROWS Datenzeilen, Spalten mit einem Leerzeichen dazwischen
+    let total = visible.iter().sum::<usize>() + visible.len() - 1;
+    let fits = tc.rows >= 1
+        && tc.row >= 1
+        && tc.col >= 1
+        && tc.row + tc.rows <= d.rows
+        && tc.col + total - 1 <= d.cols;
+    if !fits {
+        out.push(DynproError::error(
+            c.file,
+            tc.line,
+            tc.kw_col,
+            format!(
+                "TABLECONTROL {} (ROWS {}, {total} cells wide) at row {} column {} does not fit in {num} (SIZE {} {})",
+                tc.name, tc.rows, tc.row, tc.col, d.rows, d.cols
+            ),
+        ));
+        return Vec::new();
+    }
+    (tc.row..=tc.row + tc.rows)
+        .map(|row| Span {
+            row,
+            first: tc.col,
+            last: tc.col + total - 1,
+            line: tc.line,
+            kw_col: tc.kw_col,
+            what: format!("table control {}", tc.name),
+        })
+        .collect()
+}
+
+/// Typ einer globalen Variable des Programms (Programmebene und MODULE-Blöcke). Der Name ist ohne Unterschied
+/// bei Groß- und Kleinschreibung.
+fn global_ty(ir: &Ir, name: &str) -> Option<Ty> {
+    let lower = name.to_lowercase();
+    ir.stmts
+        .iter()
+        .chain(ir.modules.iter().flat_map(|m| m.body.iter()))
+        .find_map(|s| match s {
+            Stmt::Data { name: n, ty, .. } if n.to_lowercase() == lower => Some(*ty),
+            _ => None,
+        })
 }
 
 /// Prüfung der Ablauflogik (Spec 4.6, 12a): Module, `FIELD`-Bezüge, Bedingungen und Doppelungen.
@@ -416,6 +737,8 @@ fn check_flow(d: &Dynpro, c: &Ctx, out: &mut Vec<DynproError>) {
             FlowItem::ChainModule(cm) => {
                 check_flow_module(c, &num, Phase::Pai, &cm.module, cm.line, out);
             }
+            // Schleifen über die Tabellenkontrolle prüft `check_table`
+            FlowItem::Loop(_) => {}
         }
     }
     // Wertehilfe (Spec 12b): das Feld ist ein FIELD des Dynpros, das Modul ein INPUT-Modul
@@ -1162,6 +1485,297 @@ ENDGUISTATUS
         assert_eq!(
             messages(&errs),
             vec!["MODULE 'STATUS_0100' is not defined in the program as MODULE ... INPUT (needed by DYNPRO 0100)".to_string()]
+        );
+    }
+
+    /// Programm mit einer Tabellenkontrolle `TC_POS` (CONTROLS für Dynpro 0100), Tabelle `GT_POS` mit Zeilentyp
+    /// `GS_POS`, eine zweite Struktur `GS_OTHER`, Tabelle `GT_S` mit einer `string`-Komponente.
+    fn abap_with_table() -> String {
+        "\
+REPORT ztc.
+TYPES: BEGIN OF ty_pos,
+         matnr TYPE c LENGTH 10,
+         menge TYPE i,
+       END OF ty_pos.
+TYPES: BEGIN OF ty_s,
+         txt TYPE string,
+       END OF ty_s.
+TYPES: BEGIN OF ty_other,
+         kunnr TYPE c LENGTH 10,
+       END OF ty_other.
+DATA zkunnr TYPE c LENGTH 10.
+DATA gt_pos TYPE TABLE OF ty_pos.
+DATA gs_pos TYPE ty_pos.
+DATA gs_other TYPE ty_other.
+DATA gt_s TYPE TABLE OF ty_s.
+DATA gs_s TYPE ty_s.
+CONTROLS tc_pos TYPE TABLEVIEW USING SCREEN 0100.
+START-OF-SELECTION.
+  CALL SCREEN 0100.
+MODULE status_0100 OUTPUT.
+  SET PF-STATUS 'STATUS_0100'.
+ENDMODULE.
+MODULE pos_pbo OUTPUT.
+ENDMODULE.
+MODULE pos_pai INPUT.
+ENDMODULE.
+MODULE user_command_0100 INPUT.
+  LEAVE SCREEN.
+ENDMODULE.
+"
+        .to_string()
+    }
+
+    /// Dynpro 0100 mit Tabellenkontrolle `TC_POS` und den Schleifen aus `pbo` und `pai`; `columns` sind die
+    /// Spaltenzeilen, `table` die Kopfzeile der Tabellenkontrolle (Name, Zeile, Spalte, ROWS).
+    fn dynp_table(table: &str, columns: &str, pbo: &str, pai: &str) -> String {
+        format!(
+            "DYNPRO 0100\n  SIZE 20 80\n  TITLE 'Positionen'\n  {table}\n{columns}  ENDTABLECONTROL\n  FLOW\n    PROCESS BEFORE OUTPUT\n      MODULE STATUS_0100\n{pbo}    PROCESS AFTER INPUT\n{pai}      MODULE USER_COMMAND_0100\n  ENDFLOW\nENDDYNPRO\nGUISTATUS STATUS_0100\n  FKEY F3 'Back' CODE BACK TYPE B\nENDGUISTATUS\n"
+        )
+    }
+
+    const TC_HEAD: &str = "TABLECONTROL TC_POS 3 2 ROWS 4";
+    const TC_COLUMNS: &str = "    COLUMN GS_POS-MATNR WIDTH 12 HEADER 'Material' INPUT\n    COLUMN GS_POS-MENGE WIDTH 11 HEADER 'Menge' INPUT\n";
+    const PBO_LOOP: &str = "      LOOP AT GT_POS INTO GS_POS WITH CONTROL TC_POS\n        MODULE POS_PBO\n      ENDLOOP\n";
+    const PAI_LOOP: &str = "      LOOP AT GT_POS\n        MODULE POS_PAI\n      ENDLOOP\n";
+
+    fn table_run(dynp: &str) -> Vec<DynproError> {
+        run(&abap_with_table(), dynp)
+    }
+
+    #[test]
+    fn table_control_with_both_loops_and_valid_columns_has_no_diagnostics() {
+        let errs = table_run(&dynp_table(TC_HEAD, TC_COLUMNS, PBO_LOOP, PAI_LOOP));
+        assert!(errs.is_empty(), "{:?}", messages(&errs));
+    }
+
+    #[test]
+    fn invisible_column_takes_no_space_and_is_not_an_error() {
+        let columns =
+            "    COLUMN GS_POS-MATNR WIDTH 12 INPUT\n    COLUMN GS_POS-MENGE WIDTH 11 INVISIBLE\n";
+        let errs = table_run(&dynp_table(TC_HEAD, columns, PBO_LOOP, PAI_LOOP));
+        assert!(errs.is_empty(), "{:?}", messages(&errs));
+    }
+
+    #[test]
+    fn table_control_without_pai_loop_is_an_error() {
+        let errs = table_run(&dynp_table(TC_HEAD, TC_COLUMNS, PBO_LOOP, ""));
+        assert_eq!(
+            messages(&errs),
+            vec!["TABLECONTROL TC_POS needs a LOOP in PROCESS AFTER INPUT of DYNPRO 0100 (LOOP AT ... ENDLOOP)".to_string()]
+        );
+    }
+
+    #[test]
+    fn table_control_without_pbo_loop_is_an_error() {
+        let errs = table_run(&dynp_table(TC_HEAD, TC_COLUMNS, "", PAI_LOOP));
+        assert_eq!(
+            messages(&errs),
+            vec!["TABLECONTROL TC_POS needs a LOOP in PROCESS BEFORE OUTPUT of DYNPRO 0100 (LOOP AT ... ENDLOOP)".to_string()]
+        );
+    }
+
+    #[test]
+    fn two_pbo_loops_for_one_table_control_are_an_error() {
+        let errs = table_run(&dynp_table(
+            TC_HEAD,
+            TC_COLUMNS,
+            &format!("{PBO_LOOP}{PBO_LOOP}"),
+            PAI_LOOP,
+        ));
+        assert_eq!(
+            messages(&errs),
+            vec!["Only one LOOP in PROCESS BEFORE OUTPUT of DYNPRO 0100 is allowed".to_string()]
+        );
+    }
+
+    #[test]
+    fn loop_without_table_control_is_an_error() {
+        let dynp = dynp_table("TEXT 1 2 'x'", "", PBO_LOOP, PAI_LOOP)
+            .replace("  TEXT 1 2 'x'\n  ENDTABLECONTROL\n", "  TEXT 1 2 'x'\n");
+        let errs = table_run(&dynp);
+        assert!(
+            messages(&errs).contains(&"LOOP needs a TABLECONTROL in DYNPRO 0100".to_string()),
+            "{:?}",
+            messages(&errs)
+        );
+    }
+
+    #[test]
+    fn work_area_of_another_type_than_the_table_lines_is_an_error() {
+        let pbo = PBO_LOOP.replace("INTO GS_POS", "INTO GS_OTHER");
+        let errs = table_run(&dynp_table(TC_HEAD, TC_COLUMNS, &pbo, PAI_LOOP));
+        assert!(
+            messages(&errs).contains(
+                &"Work area 'GS_OTHER' does not match the line type of table 'GT_POS'".to_string()
+            ),
+            "{:?}",
+            messages(&errs)
+        );
+    }
+
+    #[test]
+    fn pai_loop_must_use_the_table_of_the_pbo_loop() {
+        let pai = PAI_LOOP.replace("GT_POS", "GT_S");
+        let errs = table_run(&dynp_table(TC_HEAD, TC_COLUMNS, PBO_LOOP, &pai));
+        assert!(messages(&errs).contains(&"LOOP in PROCESS AFTER INPUT uses table 'GT_S', but the LOOP in PROCESS BEFORE OUTPUT uses 'GT_POS'".to_string()), "{:?}", messages(&errs));
+    }
+
+    #[test]
+    fn with_control_must_name_the_table_control() {
+        let pbo = PBO_LOOP.replace("TC_POS", "TC_X");
+        let errs = table_run(&dynp_table(TC_HEAD, TC_COLUMNS, &pbo, PAI_LOOP));
+        assert!(
+            messages(&errs).contains(
+                &"WITH CONTROL TC_X does not match TABLECONTROL TC_POS of DYNPRO 0100".to_string()
+            ),
+            "{:?}",
+            messages(&errs)
+        );
+    }
+
+    #[test]
+    fn column_narrower_than_the_display_width_of_its_type_is_an_error() {
+        let columns =
+            "    COLUMN GS_POS-MATNR WIDTH 5 INPUT\n    COLUMN GS_POS-MENGE WIDTH 11 INPUT\n";
+        let errs = table_run(&dynp_table(TC_HEAD, columns, PBO_LOOP, PAI_LOOP));
+        assert_eq!(
+            messages(&errs),
+            vec![
+                "WIDTH 5 of column 'GS_POS-MATNR' is smaller than the display width 10 of its type"
+                    .to_string()
+            ]
+        );
+        let columns =
+            "    COLUMN GS_POS-MATNR WIDTH 12 INPUT\n    COLUMN GS_POS-MENGE WIDTH 10 INPUT\n";
+        let errs = table_run(&dynp_table(TC_HEAD, columns, PBO_LOOP, PAI_LOOP));
+        assert!(messages(&errs).contains(&"WIDTH 10 of column 'GS_POS-MENGE' is smaller than the display width 11 of its type".to_string()), "{:?}", messages(&errs));
+    }
+
+    #[test]
+    fn string_column_is_rejected_with_the_type_message() {
+        let columns = "    COLUMN GS_S-TXT WIDTH 20 INPUT\n";
+        let pbo = PBO_LOOP.replace("GS_POS", "GS_S").replace("GT_POS", "GT_S");
+        let pai = PAI_LOOP.replace("GT_POS", "GT_S");
+        let errs = table_run(&dynp_table(TC_HEAD, columns, &pbo, &pai));
+        assert!(
+            messages(&errs).contains(
+                &"Type string is not allowed for table control column 'GS_S-TXT'".to_string()
+            ),
+            "{:?}",
+            messages(&errs)
+        );
+        assert_eq!(errs.len(), 1, "{:?}", messages(&errs));
+    }
+
+    #[test]
+    fn column_outside_the_work_area_is_an_error() {
+        let columns = "    COLUMN GS_OTHER-KUNNR WIDTH 10 INPUT\n";
+        let errs = table_run(&dynp_table(TC_HEAD, columns, PBO_LOOP, PAI_LOOP));
+        assert!(messages(&errs).contains(&"Column 'GS_OTHER-KUNNR' is not a component of the work area of the LOOP in DYNPRO 0100".to_string()), "{:?}", messages(&errs));
+    }
+
+    #[test]
+    fn column_listed_twice_is_an_error() {
+        let columns =
+            "    COLUMN GS_POS-MATNR WIDTH 12 INPUT\n    COLUMN GS_POS-MATNR WIDTH 12 INPUT\n";
+        let errs = table_run(&dynp_table(TC_HEAD, columns, PBO_LOOP, PAI_LOOP));
+        assert!(
+            messages(&errs).contains(
+                &"Column 'GS_POS-MATNR' is in TABLECONTROL TC_POS more than once".to_string()
+            ),
+            "{:?}",
+            messages(&errs)
+        );
+    }
+
+    #[test]
+    fn table_control_without_visible_column_is_an_error() {
+        let columns = "    COLUMN GS_POS-MATNR WIDTH 12 INVISIBLE\n";
+        let errs = table_run(&dynp_table(TC_HEAD, columns, PBO_LOOP, PAI_LOOP));
+        assert_eq!(
+            messages(&errs),
+            vec!["TABLECONTROL TC_POS needs at least one visible column".to_string()]
+        );
+    }
+
+    #[test]
+    fn table_control_below_the_dynpro_area_is_an_error() {
+        let head = "TABLECONTROL TC_POS 3 2 ROWS 18";
+        let errs = table_run(&dynp_table(head, TC_COLUMNS, PBO_LOOP, PAI_LOOP));
+        assert_eq!(errs.len(), 1, "{:?}", messages(&errs));
+        assert!(
+            errs[0]
+                .message
+                .contains("does not fit in DYNPRO 0100 (SIZE 20 80)"),
+            "{}",
+            errs[0].message
+        );
+    }
+
+    #[test]
+    fn table_control_wider_than_the_dynpro_is_an_error() {
+        let columns =
+            "    COLUMN GS_POS-MATNR WIDTH 40 INPUT\n    COLUMN GS_POS-MENGE WIDTH 40 INPUT\n";
+        let errs = table_run(&dynp_table(TC_HEAD, columns, PBO_LOOP, PAI_LOOP));
+        assert_eq!(errs.len(), 1, "{:?}", messages(&errs));
+        assert!(
+            errs[0].message.contains("does not fit in DYNPRO 0100"),
+            "{}",
+            errs[0].message
+        );
+    }
+
+    #[test]
+    fn field_in_the_table_area_overlaps_the_table_control() {
+        let dynp = dynp_table(TC_HEAD, TC_COLUMNS, PBO_LOOP, PAI_LOOP)
+            .replace("  FLOW\n", "  FIELD ZKUNNR 4 2 INPUT\n  FLOW\n");
+        let errs = table_run(&dynp);
+        assert!(
+            messages(&errs)
+                .iter()
+                .any(|m| m.contains("overlaps") && m.contains("TC_POS")),
+            "{:?}",
+            messages(&errs)
+        );
+    }
+
+    #[test]
+    fn controls_without_table_control_in_the_dynpro_is_an_error() {
+        let dynp = dynp_table("TEXT 1 2 'x'", "", PBO_LOOP, PAI_LOOP)
+            .replace("  TEXT 1 2 'x'\n  ENDTABLECONTROL\n", "  TEXT 1 2 'x'\n");
+        let errs = table_run(&dynp);
+        assert!(
+            messages(&errs).contains(
+                &"CONTROLS tc_pos needs a TABLECONTROL in DYNPRO 0100 of prog.dynp".to_string()
+            ),
+            "{:?}",
+            messages(&errs)
+        );
+    }
+
+    #[test]
+    fn table_control_without_controls_declaration_is_an_error() {
+        let abap =
+            abap_with_table().replace("CONTROLS tc_pos TYPE TABLEVIEW USING SCREEN 0100.\n", "");
+        let errs = run(&abap, &dynp_table(TC_HEAD, TC_COLUMNS, PBO_LOOP, PAI_LOOP));
+        assert!(messages(&errs).contains(&"TABLECONTROL TC_POS needs a CONTROLS TC_POS TYPE TABLEVIEW USING SCREEN 0100 declaration in the program".to_string()), "{:?}", messages(&errs));
+    }
+
+    #[test]
+    fn table_control_name_must_match_the_controls_name() {
+        let errs = table_run(&dynp_table(
+            "TABLECONTROL TC_X 3 2 ROWS 4",
+            TC_COLUMNS,
+            PBO_LOOP,
+            PAI_LOOP,
+        ));
+        assert!(
+            messages(&errs).contains(
+                &"TABLECONTROL TC_X does not match CONTROLS tc_pos of the program".to_string()
+            ),
+            "{:?}",
+            messages(&errs)
         );
     }
 }

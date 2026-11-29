@@ -20,6 +20,9 @@ pub enum Key {
     Down,
     Left,
     Right,
+    /// Bild auf und Bild ab: blättern in der Tabellenkontrolle um `SY-LOOPC` Zeilen (FR-017)
+    PageUp,
+    PageDown,
     /// Strg+C im Rohmodus. Beendet das Programm mit Fehler.
     Interrupt,
 }

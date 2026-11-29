@@ -9,6 +9,7 @@ use std::sync::Arc;
 use super::grid::{cursor_cell, render_titled, Grid};
 use super::input::{self, Editor, Fault, Outcome, Pos};
 use super::model::{Cond, Dynpro, FKind, GuiStatus, Message, Module, PaiEntry};
+use super::table;
 use super::terminal::{Event, Key};
 use super::value::{self, Value};
 use super::window::{render_window, Content, Window};
@@ -151,6 +152,16 @@ fn run_screen(dynpro: Arc<Dynpro>, window: Option<Window>) -> Result<(), String>
     }
 }
 
+/// Setzt `CURRENT_LINE` der Tabellenkontrolle auf die Zeile unter dem Cursor (FR-017). Ohne Tabellenkontrolle
+/// oder außerhalb der Datenzeilen bleibt der Wert.
+fn sync_current_line(run: &Run) -> Result<(), String> {
+    if run.dynpro.table.is_none() {
+        return Ok(());
+    }
+    let pos = run.editor.cursor(&run.dynpro);
+    table::set_current(run.dynpro.no, pos.row)
+}
+
 /// Zeichnet ein gespeichertes Bild neu und merkt es als zuletzt gezeigt.
 fn show(st: &mut State, shown: Shown) -> Result<(), String> {
     let terminal = st
@@ -190,11 +201,21 @@ fn run_loop(run: &mut Run) -> Result<Exit, String> {
                 }
                 None => {}
             }
-            run.editor.reload(&run.dynpro).map_err(String::from)?;
+            // Zellen der Tabellenkontrolle kommen aus der Laufzeit der Schleife (FR-017)
+            let cells = table::snapshot(run.dynpro.no);
+            run.editor
+                .reload(
+                    &run.dynpro,
+                    cells
+                        .as_ref()
+                        .map(|(count, bufs)| (*count, bufs.as_slice())),
+                )
+                .map_err(String::from)?;
             run.need_pbo = false;
         }
 
         apply_pending_cursor(run)?;
+        sync_current_line(run)?;
         draw(run)?;
         match next_event()? {
             Event::Eof => {
@@ -212,6 +233,12 @@ fn run_loop(run: &mut Run) -> Result<Exit, String> {
             }
             Event::Key(key) => match run.editor.handle(&run.dynpro, run.status.as_deref(), key) {
                 Outcome::Nothing => {}
+                // Blättern: die Tabelle wird neu angezeigt, der Cursor bleibt (FR-017)
+                Outcome::Scroll(delta) => {
+                    if table::scroll(run.dynpro.no, delta)? {
+                        run.need_pbo = true;
+                    }
+                }
                 Outcome::Interrupt => return Err("interrupted by user".to_string()),
                 Outcome::Transfer { fcode, kind } => {
                     if let Some(exit) = transfer(run, &fcode, kind)? {
@@ -280,6 +307,7 @@ fn transfer(run: &mut Run, fcode: &str, kind: FKind) -> Result<Option<Exit>, Str
     }
     set_dynnr(run.dynpro.no)?;
     set_ucomm(fcode)?;
+    sync_current_line(run)?;
 
     let exit_module = if kind == FKind::Exit {
         run.dynpro.pai.iter().find_map(|entry| match entry {
@@ -322,6 +350,11 @@ fn transfer(run: &mut Run, fcode: &str, kind: FKind) -> Result<Option<Exit>, Str
         values[transfer.index] = Some(transfer.value);
     }
 
+    // Die Eingaben der Tabellenzellen holt die PAI-Schleife je Zeile aus der Laufzeit der Tabelle (FR-017)
+    if let Some(tc) = &run.dynpro.table {
+        let end = tc.first + run.dynpro.table_cell_count();
+        table::store_cells(run.dynpro.no, &run.editor.bufs()[tc.first..end]);
+    }
     let end = run_pai(&run.dynpro, &run.editor, &mut values, start)?;
     // Nach dem PAI: PBO des gleichen Dynpros (Abschnitt 6.1), außer die Aktion verlangt etwas anderes.
     run.need_pbo = true;

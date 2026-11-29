@@ -1,0 +1,25 @@
+Positionen                                                                      
+ Positionsliste                                                                 
+                                                                                
+ Material     Menge                                                             
+ M-001                10                                                        
+ XYZ02                20                                                        
+ M-003                30                                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ [ Sichern ]                                                                    
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Back                                                                         
+                                                                                
+                                                                                
+----

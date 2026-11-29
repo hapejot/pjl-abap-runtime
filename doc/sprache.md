@@ -636,6 +636,37 @@ SAP-Standardregel für numerische Felder ist nicht belegt; das Markieren beim Ta
 optionale Einstellung (Quelle: SAP-Hilfe 4.6C, Cursor-Optionen). Zeichenfelder (`c`) sind nicht geändert und
 überschreiben weiterhin ab dem Cursor.
 
+## 5l. Tabellenkontrolle im Dynpro (FR-017, Stufe A)
+
+Die Erwartungswerte der Akzeptanzfälle `m37_*` sind Projektvorgaben aus FR-017, nicht gegen das SAP-System geprüft
+(`sap-adt` war nicht erreichbar). Die Laufzeit und die Prüfung folgen `doc/dynpro-spezifikation.md`, Abschnitt 12d.
+
+ABAP-Seite: `CONTROLS tc TYPE TABLEVIEW USING SCREEN n.` legt die Steuerstruktur an (`top_line`, `current_line`,
+`lines`, `left_col`, alle `i`). In der Ablauflogik gilt `LOOP AT tab INTO wa WITH CONTROL tc` in PBO und `LOOP AT tab`
+in PAI. `SY-LOOPC` und `SY-STEPL` sind Systemfelder. Eine Zuweisung an `tc-current_line` ist ein Übersetzungsfehler.
+
+Projektfestlegungen (nicht SAP-belegt):
+
+| Thema | Festlegung |
+|---|---|
+| Blättern | Pfeil auf oder ab am Rand der Datenzeilen blättert um eine Zeile, der Cursor bleibt auf dem Rand. Bild auf und ab um `SY-LOOPC`. `TOP_LINE` bleibt zwischen 1 und `LINES - ROWS + 1`. |
+| Ungesicherte Eingaben | Beim Blättern werden die Zellen aus der Tabelle neu angezeigt. Eingaben, die nicht im PAI angekommen sind, gehen verloren. |
+| Tab | Nächste Eingabespalte; nach der letzten Spalte die erste Spalte der nächsten Zeile. Zellen ohne Tabelleneintrag werden übersprungen. |
+| Leere Zeilen | Kein PBO-Modul, keine Übertragung, keine Prüfung. |
+| Tabelle | Die Eingabe kommt je Zeile in den Arbeitsbereich der PBO-Schleife. Die Tabelle ändert sich nur durch `MODIFY`, und das ist im Compiler für interne Tabellen nicht umgesetzt. |
+
+| Akzeptanzfall | Ergebnis | Quelle |
+|---|---|---|
+| `m37_tc_basic` | Gitterabzug: zwei gefüllte und zwei leere Zeilen, Kopfzeile, Taste `[ Sichern ]`; Ausgabe `1`, `2` (`TOP_LINE`, `LINES`) | FR-017 (Ausgabe, leere Zeilen, Gitterabzug) |
+| `m37_tc_scroll` | Sechs Zeilen bei `ROWS 3`: Pfeil ab am Rand (zwei Schritte, dann Scroll), Bild ab, Pfeil auf am Rand, Bild auf; Ausgabe `SY-LOOPC` = 3, `TOP_LINE` 1, `LINES` 6 | FR-017 (Blättern, `SY-LOOPC`); Schrittfolge und Rand-Festlegung Projekt |
+| `m37_tc_input` | Eingabe `XYZ` in Zeile 2 steht im Gitter; nach ENTER kommt die Zeile mit `XYZ02` in der PAI-Schleife an (Ausgabe `1`) | FR-017 (Eingabe je Zeile); Zurückschreiben nicht geprüft |
+
+Übersetzungsfehler (`expected_error.txt`, Teil der Meldung): `m37_error_tc_no_pai_loop` (fehlende PAI-Schleife),
+`m37_error_tc_no_pbo_loop`, `m37_error_tc_with_control_in_pai`, `m37_error_tc_foreign_workarea` (fremde Workarea),
+`m37_error_tc_width_too_small`, `m37_error_tc_missing_width`, `m37_error_tc_string_column`,
+`m37_error_tc_second_tablecontrol` und `m37_error_tc_second_controls` (zweite Tabellenkontrolle),
+`m37_error_tc_field_in_loop` (`FIELD` in der Schleife nicht unterstützt), `m37_error_tc_current_line_write`.
+
 ## 6. Ausgabe
 
 - `WRITE` schreibt Felder hintereinander auf dieselbe Zeile. `/` beginnt eine neue Zeile

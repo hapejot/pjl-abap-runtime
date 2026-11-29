@@ -43,8 +43,25 @@ pub enum Outcome {
     Nothing,
     /// Übertragung zum PAI mit diesem Funktionscode und Typ aus dem GUI-Status.
     Transfer { fcode: String, kind: FKind },
+    /// Blättern in der Tabellenkontrolle um diese Zahl Zeilen (FR-017). Der Cursor bleibt, wo er ist.
+    Scroll(i64),
     /// Strg+C.
     Interrupt,
+}
+
+/// Blättern durch eine Taste in der Tabellenkontrolle (FR-017): Pfeil auf am ersten Datenzeilen-Rand um eine Zeile
+/// zurück, Pfeil ab am letzten um eine vor, Bild auf und ab um `SY-LOOPC` (= ROWS). Ohne Tabellenkontrolle: keine.
+fn scroll_key(dynpro: &Dynpro, pos: Pos, key: Key) -> Option<i64> {
+    let tc = dynpro.table.as_ref()?;
+    let first = tc.row + 1;
+    let last = tc.row + tc.rows;
+    match key {
+        Key::Up if pos.row == first => Some(-1),
+        Key::Down if pos.row == last => Some(1),
+        Key::PageUp => Some(-i64::from(tc.rows)),
+        Key::PageDown => Some(i64::from(tc.rows)),
+        _ => None,
+    }
 }
 
 /// Ein Feld, das bei der Übertragung geschrieben wird.
@@ -75,6 +92,9 @@ pub struct Editor {
     /// Das nächste druckbare Zeichen ersetzt dann den ganzen Inhalt, damit keine Reste des alten Wertes bleiben
     /// (Annahme, siehe Bericht; die SAP-Standardregel ist nicht belegt). Jede andere Taste hebt die Markierung auf.
     selected: Option<usize>,
+    /// Zellen der Tabellenkontrolle ohne Tabelleneintrag (FR-017), je Feld. Sie sind nicht eingabebereit, werden
+    /// nicht übertragen und nicht geprüft. Leer, wenn es keine Tabellenkontrolle gibt.
+    inactive: Vec<bool>,
 }
 
 impl Default for Editor {
@@ -92,7 +112,27 @@ impl Editor {
             marks: Vec::new(),
             enabled: None,
             selected: None,
+            inactive: Vec::new(),
         }
+    }
+
+    /// Eingabebereitschaft für Navigation und Tippen: die Beschränkung nach E oder W und die leeren Zellen der
+    /// Tabellenkontrolle zusammen. `None`, wenn alle Felder eingabebereit sind.
+    fn effective(&self, dynpro: &Dynpro) -> Option<Vec<bool>> {
+        if self.enabled.is_none() && !self.inactive.iter().any(|&b| b) {
+            return None;
+        }
+        Some(
+            (0..dynpro.fields.len())
+                .map(|i| {
+                    let allowed = self
+                        .enabled
+                        .as_ref()
+                        .is_none_or(|e| e.get(i).copied().unwrap_or(false));
+                    allowed && !self.inactive.get(i).copied().unwrap_or(false)
+                })
+                .collect(),
+        )
     }
 
     /// Setzt alle Eingabemarkierungen zurück. Wird vor den PBO-Modulen aufgerufen.
@@ -144,16 +184,41 @@ impl Editor {
 
     /// Ist das Feld eingabebereit (Eingabefeld und nicht durch eine Beschränkung gesperrt)?
     pub fn editable(&self, dynpro: &Dynpro, index: usize) -> bool {
-        editable_in(dynpro, self.restriction(), index)
+        let eff = self.effective(dynpro);
+        editable_in(dynpro, eff.as_deref(), index)
     }
 
     /// Lädt die Anzeigepuffer aus den ABAP-Variablen (nach dem PBO). Der Cursor bleibt erhalten.
-    pub fn reload(&mut self, dynpro: &Dynpro) -> Result<(), &'static str> {
+    /// `cells`: Zeilen mit Tabelleneintrag und die Anzeigepuffer der Zellen der Tabellenkontrolle (FR-017). Die
+    /// Zellen liegen nicht als eigene Variablen vor, sondern kommen aus der Laufzeit der Tabelle.
+    pub fn reload(
+        &mut self,
+        dynpro: &Dynpro,
+        cells: Option<(usize, &[Vec<char>])>,
+    ) -> Result<(), &'static str> {
         let mut bufs = Vec::with_capacity(dynpro.fields.len());
-        for field in &dynpro.fields {
-            bufs.push(field_buf(field)?);
+        let mut inactive = Vec::with_capacity(dynpro.fields.len());
+        for (index, field) in dynpro.fields.iter().enumerate() {
+            match dynpro.table_cell(index) {
+                Some(rel) => {
+                    let (count, cell_bufs): (usize, &[Vec<char>]) = cells.unwrap_or((0, &[]));
+                    let ncols = dynpro.table.as_ref().map_or(1, |t| t.ncols.max(1));
+                    inactive.push(rel / ncols >= count);
+                    bufs.push(
+                        cell_bufs
+                            .get(rel)
+                            .cloned()
+                            .unwrap_or_else(|| vec![' '; field.width]),
+                    );
+                }
+                None => {
+                    inactive.push(false);
+                    bufs.push(field_buf(field)?);
+                }
+            }
         }
         self.bufs = bufs;
+        self.inactive = inactive;
         Ok(())
     }
 
@@ -174,8 +239,9 @@ impl Editor {
 
     /// Aktueller Cursor. Ohne gesetzten Cursor: erstes Eingabefeld, sonst (1, 1).
     pub fn cursor(&self, dynpro: &Dynpro) -> Pos {
+        let eff = self.effective(dynpro);
         self.cursor.unwrap_or_else(|| {
-            first_input(dynpro, self.restriction())
+            first_input(dynpro, eff.as_deref())
                 .map(|i| Pos {
                     row: dynpro.fields[i].row,
                     col: dynpro.fields[i].col,
@@ -231,6 +297,12 @@ impl Editor {
         ) {
             self.selected = None;
         }
+        // Blättern in der Tabellenkontrolle: der Cursor bleibt auf seiner Zeile des Bildes (FR-017)
+        if let Some(delta) = scroll_key(dynpro, pos, key) {
+            self.cursor = Some(pos);
+            return Outcome::Scroll(delta);
+        }
+        let eff = self.effective(dynpro);
         let outcome = match key {
             Key::Char(ch) => {
                 self.type_char(dynpro, &mut pos, ch);
@@ -269,15 +341,17 @@ impl Editor {
                 Outcome::Nothing
             }
             Key::Tab => {
-                pos = step(dynpro, pos, true, self.restriction());
+                pos = step(dynpro, pos, true, eff.as_deref());
                 self.select_entry(dynpro, pos);
                 Outcome::Nothing
             }
             Key::BackTab => {
-                pos = step(dynpro, pos, false, self.restriction());
+                pos = step(dynpro, pos, false, eff.as_deref());
                 self.select_entry(dynpro, pos);
                 Outcome::Nothing
             }
+            // Ohne Tabellenkontrolle ohne Wirkung (mit einer Tabelle sind sie oben Blättertasten)
+            Key::PageUp | Key::PageDown => Outcome::Nothing,
             Key::Enter => {
                 let fcode = button_at(dynpro, pos)
                     .map(|b: &Button| b.fcode.clone())
@@ -379,7 +453,8 @@ impl Editor {
         let mut out = Vec::new();
         for index in 0..dynpro.fields.len() {
             let field = &dynpro.fields[index];
-            if !field.is_input() {
+            // Leere Zellen der Tabellenkontrolle: keine Prüfung, keine Übertragung (FR-017)
+            if !field.is_input() || self.inactive.get(index).copied().unwrap_or(false) {
                 continue;
             }
             let buf = &self.bufs[index];
@@ -390,7 +465,10 @@ impl Editor {
                     error: InputError::Required,
                 });
             }
-            out.push(Transfer { index, value });
+            // Zellen werden in der PAI-Schleife je Zeile übertragen, nicht hier (FR-017)
+            if dynpro.table_cell(index).is_none() {
+                out.push(Transfer { index, value });
+            }
         }
         Ok(out)
     }
@@ -399,7 +477,7 @@ impl Editor {
     /// unverändert (Festlegung, siehe Bericht).
     pub fn check_lenient(&self, dynpro: &Dynpro) -> Vec<Transfer> {
         (0..dynpro.fields.len())
-            .filter(|&index| dynpro.fields[index].is_input())
+            .filter(|&index| dynpro.fields[index].is_input() && dynpro.table_cell(index).is_none())
             .filter_map(|index| {
                 value::parse(&dynpro.fields[index], &self.bufs[index])
                     .ok()
@@ -508,7 +586,8 @@ fn step(dynpro: &Dynpro, pos: Pos, forward: bool, enabled: Option<&[bool]>) -> P
 mod tests {
     use super::*;
     use crate::screen::model::{
-        AbapType, FKey, Field, Module, PaiEntry, VarPtr, INPUT, INVISIBLE, OUTPUT, REQUIRED,
+        AbapType, FKey, Field, Module, PaiEntry, TableCtl, VarPtr, INPUT, INVISIBLE, OUTPUT,
+        REQUIRED,
     };
     use crate::screen::value::display_width;
 
@@ -540,6 +619,7 @@ mod tests {
             marks: Vec::new(),
             enabled: None,
             selected: None,
+            inactive: Vec::new(),
         }
     }
 
@@ -1068,5 +1148,115 @@ mod tests {
         e.focus(Pos { row: 2, col: 2 });
         e.handle(&d, None, Key::Char('9'));
         assert_eq!(text(&e, 0), "9    12340 ");
+    }
+
+    /// Dynpro mit einer Tabellenkontrolle (FR-017): Kopf in Zeile 2, `rows` Datenzeilen ab Zeile 3, eine Spalte
+    /// `c` der Breite 6. Die Zellen sind die Felder 0 bis `rows - 1`. Ihr Speicher wird im Editor nicht gelesen.
+    fn table_dynpro(rows: u32, attrs: u32) -> Dynpro {
+        let null = VarPtr(std::ptr::null_mut());
+        let mut d = Dynpro::new(100, false, 20, 80, String::new());
+        d.fields = (0..rows)
+            .map(|i| Field {
+                name: format!("GS_POS-MATNR[{}]", i + 1),
+                row: 3 + i,
+                col: 3,
+                ty: AbapType::Char,
+                length: 6,
+                decimals: 0,
+                attrs,
+                data: null,
+                width: 6,
+            })
+            .collect();
+        d.table = Some(TableCtl {
+            row: 2,
+            col: 3,
+            rows,
+            columns: Vec::new(),
+            first: 0,
+            ncols: 1,
+            tab: null,
+            top: null,
+            cur: null,
+            lines: null,
+            loopc: null,
+            stepl: null,
+        });
+        d
+    }
+
+    #[test]
+    fn table_rows_without_entry_are_not_editable_and_typing_is_rejected() {
+        let d = table_dynpro(2, INPUT);
+        let mut e = Editor::new();
+        let cells = vec![vec!['a', ' ', ' ', ' ', ' ', ' ']];
+        e.reload(&d, Some((1, &cells))).expect("reload");
+        assert!(e.editable(&d, 0));
+        assert!(!e.editable(&d, 1));
+        e.focus(Pos { row: 4, col: 3 });
+        e.handle(&d, None, Key::Char('x'));
+        assert_eq!(text(&e, 1), "      ");
+        assert_eq!(text(&e, 0), "a     ");
+    }
+
+    #[test]
+    fn table_rows_without_entry_are_neither_checked_nor_transferred() {
+        let d = table_dynpro(2, INPUT | REQUIRED);
+        let mut e = Editor::new();
+        let cells = vec![vec!['a', ' ', ' ', ' ', ' ', ' '], vec![' '; 6]];
+        e.reload(&d, Some((1, &cells))).expect("reload");
+        // Zeile 2 ist leer und Pflicht: keine Prüfung. Zeile 1 ist gefüllt und wird geprüft, nicht übertragen.
+        let transfers = e.check(&d).expect("check passes");
+        assert!(transfers.is_empty());
+    }
+
+    #[test]
+    fn required_cell_of_a_row_with_entry_is_reported() {
+        let d = table_dynpro(2, INPUT | REQUIRED);
+        let mut e = Editor::new();
+        let cells = vec![vec![' '; 6], vec![' '; 6]];
+        e.reload(&d, Some((1, &cells))).expect("reload");
+        let fault = e.check(&d).unwrap_err();
+        assert_eq!(
+            fault,
+            Fault {
+                index: 0,
+                error: InputError::Required
+            }
+        );
+    }
+
+    #[test]
+    fn edge_arrows_and_page_keys_scroll_the_table_control() {
+        let d = table_dynpro(2, INPUT);
+        let mut e = Editor::new();
+        let cells = vec![vec![' '; 6], vec![' '; 6]];
+        e.reload(&d, Some((2, &cells))).expect("reload");
+        // Zeilen 3 und 4: Pfeil auf am ersten, Pfeil ab am letzten Datenzeilen-Rand blättert
+        e.focus(Pos { row: 3, col: 3 });
+        assert_eq!(e.handle(&d, None, Key::Up), Outcome::Scroll(-1));
+        assert_eq!(
+            e.cursor(&d),
+            Pos { row: 3, col: 3 },
+            "the cursor stays on its row"
+        );
+        e.focus(Pos { row: 4, col: 3 });
+        assert_eq!(e.handle(&d, None, Key::Down), Outcome::Scroll(1));
+        assert_eq!(e.cursor(&d), Pos { row: 4, col: 3 });
+        // Innerhalb des Bereichs bewegt sich der Cursor nur
+        e.focus(Pos { row: 3, col: 3 });
+        assert_eq!(e.handle(&d, None, Key::Down), Outcome::Nothing);
+        assert_eq!(e.cursor(&d), Pos { row: 4, col: 3 });
+        // Bild auf und ab um ROWS (SY-LOOPC)
+        assert_eq!(e.handle(&d, None, Key::PageDown), Outcome::Scroll(2));
+        assert_eq!(e.handle(&d, None, Key::PageUp), Outcome::Scroll(-2));
+    }
+
+    #[test]
+    fn page_keys_without_table_control_have_no_effect() {
+        let d = dynpro(vec![field(2, 2, AbapType::Char, 4, INPUT)]);
+        let mut e = editor_for(&d);
+        assert_eq!(e.handle(&d, None, Key::PageDown), Outcome::Nothing);
+        assert_eq!(e.handle(&d, None, Key::PageUp), Outcome::Nothing);
     }
 }

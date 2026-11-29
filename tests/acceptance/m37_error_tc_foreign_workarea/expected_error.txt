@@ -1,0 +1,1 @@
+Work area 'GS_OTHER' does not match the line type of table 'GT_POS'

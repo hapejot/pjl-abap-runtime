@@ -123,6 +123,16 @@ struct OpenChain {
     module: bool,
 }
 
+/// Offene `LOOP` über die Tabellenkontrolle beim Lesen der Ablauflogik (FR-017). Körper: nur `MODULE`.
+struct OpenLoop {
+    phase: Phase,
+    table: String,
+    wa: Option<String>,
+    control: Option<String>,
+    line: usize,
+    modules: Vec<LoopModule>,
+}
+
 /// Die Zeilen der Datei mit Zeilennummer, leere und Kommentarzeilen entfernt.
 struct Lines<'a> {
     file: &'a str,
@@ -300,6 +310,7 @@ impl<'a> Lines<'a> {
             elements: Vec::new(),
             flow: Vec::new(),
             value_requests: Vec::new(),
+            table: None,
         };
         let mut seen_flow = false;
         loop {
@@ -333,6 +344,17 @@ impl<'a> Lines<'a> {
                 "FIELD" => d.elements.push(self.field_element(ln, &toks)?),
                 "BUTTON" => d.elements.push(self.button_element(ln, &toks)?),
                 "FRAME" => d.elements.push(self.frame_element(ln, &toks)?),
+                "TABLECONTROL" => {
+                    if d.table.is_some() {
+                        return self.fail(
+                            ln,
+                            &toks,
+                            0,
+                            format!("Only one TABLECONTROL is allowed per DYNPRO {number:04}"),
+                        );
+                    }
+                    d.table = Some(self.tablecontrol(ln, &toks)?);
+                }
                 "FLOW" => {
                     if seen_flow {
                         return self.fail(ln, &toks, 0, "FLOW may appear only once in a DYNPRO");
@@ -497,6 +519,145 @@ impl<'a> Lines<'a> {
         })
     }
 
+    /// `TABLECONTROL name zeile spalte ROWS n` bis `ENDTABLECONTROL` (FR-017). Die Kopfzeile ist gelesen.
+    /// Jede Zeile dazwischen ist `COLUMN` (siehe `table_column`).
+    fn tablecontrol(&mut self, line: usize, head: &[Tok]) -> Result<TableControl, DynproError> {
+        let name = self.expect_word(line, head, 1, "table control name")?;
+        let row = self.expect_number(line, head, 2, "row number")?;
+        let col = self.expect_number(line, head, 3, "column number")?;
+        if !head.get(4).is_some_and(|t| t.is_kw("ROWS")) {
+            return self.fail(
+                line,
+                head,
+                4,
+                format!("Syntax error: expected ROWS, found {}", found(head, 4)),
+            );
+        }
+        let rows = self.expect_number(line, head, 5, "row count")?;
+        self.expect_end(line, head, 6)?;
+        let mut table = TableControl {
+            name,
+            line,
+            kw_col: head[0].col,
+            row,
+            col,
+            rows,
+            columns: Vec::new(),
+        };
+        loop {
+            let Some((ln, toks)) = self.take() else {
+                return Err(self.eof("ENDTABLECONTROL"));
+            };
+            match keyword(&toks).as_str() {
+                "ENDTABLECONTROL" => {
+                    self.expect_end(ln, &toks, 1)?;
+                    if table.columns.is_empty() {
+                        return self.fail(
+                            ln,
+                            &toks,
+                            0,
+                            format!(
+                                "Syntax error: TABLECONTROL {} needs at least one COLUMN",
+                                table.name
+                            ),
+                        );
+                    }
+                    return Ok(table);
+                }
+                "COLUMN" => table.columns.push(self.table_column(ln, &toks)?),
+                _ => {
+                    return self.fail(
+                        ln,
+                        &toks,
+                        0,
+                        format!(
+                            "Syntax error: expected COLUMN or ENDTABLECONTROL, found {}",
+                            found(&toks, 0)
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /// `COLUMN komponente WIDTH n [HEADER 'text'] { attribut }` (FR-017). `WIDTH` ist Pflicht.
+    /// Ohne `INPUT` und `OUTPUT` ist die Spalte `INPUT`, wie beim `FIELD`. `PASSWORD` ist hier nicht erlaubt.
+    fn table_column(&self, line: usize, toks: &[Tok]) -> Result<TableColumn, DynproError> {
+        let component = self.expect_word(line, toks, 1, "column component")?;
+        if !toks.get(2).is_some_and(|t| t.is_kw("WIDTH")) {
+            return self.fail(
+                line,
+                toks,
+                2,
+                format!(
+                    "Syntax error: expected WIDTH after the column component, found {}",
+                    found(toks, 2)
+                ),
+            );
+        }
+        let width = self.expect_number(line, toks, 3, "column width")?;
+        let mut i = 4;
+        let mut header = String::new();
+        if toks.get(i).is_some_and(|t| t.is_kw("HEADER")) {
+            header = self.expect_text(line, toks, i + 1, "header text")?;
+            i += 2;
+        }
+        let mut attrs = FieldAttrs::default();
+        while i < toks.len() {
+            let up = if toks[i].quoted {
+                String::new()
+            } else {
+                toks[i].text.to_uppercase()
+            };
+            match up.as_str() {
+                "INPUT" => attrs.input = true,
+                "OUTPUT" => attrs.output = true,
+                "REQUIRED" => attrs.required = true,
+                "INVISIBLE" => attrs.invisible = true,
+                "INTENSIFIED" => attrs.intensified = true,
+                "COLOR" => {
+                    attrs.color = Some(self.expect_color(line, toks, i + 1)?);
+                    i += 2;
+                    continue;
+                }
+                "PASSWORD" => {
+                    return self.fail(
+                        line,
+                        toks,
+                        i,
+                        "Syntax error: PASSWORD is not supported in a table control column",
+                    )
+                }
+                _ => {
+                    return self.fail(
+                        line,
+                        toks,
+                        i,
+                        format!(
+                            "Syntax error: expected column attribute, found {}",
+                            found(toks, i)
+                        ),
+                    )
+                }
+            }
+            i += 1;
+        }
+        if attrs.input && attrs.output {
+            return self.fail(line, toks, 0, "INPUT and OUTPUT cannot be combined");
+        }
+        if !attrs.input && !attrs.output {
+            attrs.input = true;
+        }
+        Ok(TableColumn {
+            component,
+            width,
+            header,
+            attrs,
+            line,
+            kw_col: toks[0].col,
+        })
+    }
+
     /// Ablauflogik bis `ENDFLOW`. Die Zeile `FLOW` ist bereits gelesen.
     /// Die Einträge bleiben in Quelltextfolge. Eine `CHAIN` ist nicht verschachtelbar und nur in der PAI-Folge erlaubt.
     /// Zeilen des Blocks `PROCESS ON VALUE-REQUEST` (Spec 12b) kommen in die zweite Liste.
@@ -510,16 +671,53 @@ impl<'a> Lines<'a> {
         let mut open: Option<OpenChain> = None;
         // Anzahl der bisher begonnenen Ketten (Kettennummer ab 1)
         let mut chains = 0;
+        // Offene LOOP über die Tabellenkontrolle (FR-017)
+        let mut open_loop: Option<OpenLoop> = None;
         loop {
             let Some((ln, toks)) = self.take() else {
                 let expected = if open.is_some() {
                     "ENDCHAIN"
+                } else if open_loop.is_some() {
+                    "ENDLOOP"
                 } else {
                     "ENDFLOW"
                 };
                 return Err(self.eof(expected));
             };
             let kw = keyword(&toks);
+            // Im Körper einer LOOP sind nur MODULE und ENDLOOP erlaubt (FR-017)
+            if open_loop.is_some() {
+                if kw == "ENDLOOP" {
+                    self.expect_end(ln, &toks, 1)?;
+                    if let Some(lp) = open_loop.take() {
+                        items.push(FlowItem::Loop(TableLoop {
+                            phase: lp.phase,
+                            table: lp.table,
+                            wa: lp.wa,
+                            control: lp.control,
+                            modules: lp.modules,
+                            line: lp.line,
+                        }));
+                    }
+                } else if kw == "MODULE" {
+                    let module = self.expect_word(ln, &toks, 1, "module name")?;
+                    self.expect_end(ln, &toks, 2)?;
+                    if let Some(lp) = open_loop.as_mut() {
+                        lp.modules.push(LoopModule { module, line: ln });
+                    }
+                } else {
+                    return self.fail(
+                        ln,
+                        &toks,
+                        0,
+                        format!(
+                            "Syntax error: expected MODULE or ENDLOOP in LOOP, found {}",
+                            found(&toks, 0)
+                        ),
+                    );
+                }
+                continue;
+            }
             if let Some(chain) = open.as_mut() {
                 // Innerhalb einer CHAIN sind nur FIELD, MODULE ... ON CHAIN-* und ENDCHAIN erlaubt
                 match kw.as_str() {
@@ -757,6 +955,102 @@ impl<'a> Lines<'a> {
                 }
                 "ENDCHAIN" => {
                     return self.fail(ln, &toks, 0, "Syntax error: ENDCHAIN without CHAIN");
+                }
+                "LOOP" => {
+                    let Some(ph) = phase else {
+                        return self.fail(
+                            ln,
+                            &toks,
+                            0,
+                            "Syntax error: LOOP is only allowed after PROCESS BEFORE OUTPUT or PROCESS AFTER INPUT",
+                        );
+                    };
+                    if !toks.get(1).is_some_and(|t| t.is_kw("AT")) {
+                        return self.fail(
+                            ln,
+                            &toks,
+                            1,
+                            format!(
+                                "Syntax error: expected AT after LOOP, found {}",
+                                found(&toks, 1)
+                            ),
+                        );
+                    }
+                    let table = self.expect_word(ln, &toks, 2, "table name")?;
+                    let lp = match ph {
+                        Phase::Pbo => {
+                            if !toks.get(3).is_some_and(|t| t.is_kw("INTO")) {
+                                return self.fail(
+                                    ln,
+                                    &toks,
+                                    3,
+                                    format!(
+                                        "Syntax error: LOOP in PROCESS BEFORE OUTPUT needs INTO, found {}",
+                                        found(&toks, 3)
+                                    ),
+                                );
+                            }
+                            let wa = self.expect_word(ln, &toks, 4, "work area")?;
+                            if !toks.get(5).is_some_and(|t| t.is_kw("WITH")) {
+                                return self.fail(
+                                    ln,
+                                    &toks,
+                                    5,
+                                    format!(
+                                        "Syntax error: LOOP in PROCESS BEFORE OUTPUT needs WITH CONTROL, found {}",
+                                        found(&toks, 5)
+                                    ),
+                                );
+                            }
+                            if !toks.get(6).is_some_and(|t| t.is_kw("CONTROL")) {
+                                return self.fail(
+                                    ln,
+                                    &toks,
+                                    6,
+                                    format!(
+                                        "Syntax error: expected CONTROL, found {}",
+                                        found(&toks, 6)
+                                    ),
+                                );
+                            }
+                            let control = self.expect_word(ln, &toks, 7, "table control name")?;
+                            self.expect_end(ln, &toks, 8)?;
+                            OpenLoop {
+                                phase: Phase::Pbo,
+                                table,
+                                wa: Some(wa),
+                                control: Some(control),
+                                line: ln,
+                                modules: Vec::new(),
+                            }
+                        }
+                        Phase::Pai => {
+                            if toks
+                                .get(3)
+                                .is_some_and(|t| t.is_kw("INTO") || t.is_kw("WITH"))
+                            {
+                                return self.fail(
+                                    ln,
+                                    &toks,
+                                    3,
+                                    "Syntax error: LOOP in PROCESS AFTER INPUT takes no INTO and no WITH CONTROL",
+                                );
+                            }
+                            self.expect_end(ln, &toks, 3)?;
+                            OpenLoop {
+                                phase: Phase::Pai,
+                                table,
+                                wa: None,
+                                control: None,
+                                line: ln,
+                                modules: Vec::new(),
+                            }
+                        }
+                    };
+                    open_loop = Some(lp);
+                }
+                "ENDLOOP" => {
+                    return self.fail(ln, &toks, 0, "Syntax error: ENDLOOP without LOOP");
                 }
                 _ => {
                     return self.fail(
@@ -1556,5 +1850,181 @@ ENDGUISTATUS
         let e = flow_error("PROCESS ON VALUE-REQUEST\n  FIELD A MODULE M1\n  FIELD a MODULE M2\n");
         assert_eq!(e.line, 5);
         assert!(e.message.contains("more than one FIELD line"));
+    }
+
+    /// Dynpro mit einer Tabellenkontrolle `TC_POS` (Kopf in Zeile 3, Spalte 2, ROWS 4) und den übergebenen Zeilen.
+    fn table_dynpro(body: &str) -> String {
+        format!(
+            "DYNPRO 0100\n  TABLECONTROL TC_POS 3 2 ROWS 4\n{body}  ENDTABLECONTROL\nFLOW\n  PROCESS BEFORE OUTPUT\n    LOOP AT GT_POS INTO GS_POS WITH CONTROL TC_POS\n      MODULE POS_PBO\n    ENDLOOP\n  PROCESS AFTER INPUT\n    LOOP AT GT_POS\n      MODULE POS_PAI\n    ENDLOOP\nENDFLOW\nENDDYNPRO\n"
+        )
+    }
+
+    const TWO_COLUMNS: &str = "    COLUMN GS_POS-MATNR WIDTH 12 HEADER 'Material' INPUT\n    COLUMN GS_POS-MENGE WIDTH 11 HEADER 'Menge' OUTPUT\n";
+
+    #[test]
+    fn tablecontrol_is_read_with_position_rows_and_columns() {
+        let d = only_dynpro(&parse(&table_dynpro(TWO_COLUMNS)).unwrap()).clone();
+        let tc = d.table.expect("table control");
+        assert_eq!(
+            (tc.name.as_str(), tc.row, tc.col, tc.rows),
+            ("TC_POS", 3, 2, 4)
+        );
+        assert_eq!(tc.columns.len(), 2);
+        assert_eq!(tc.columns[0].component, "GS_POS-MATNR");
+        assert_eq!(tc.columns[0].width, 12);
+        assert_eq!(tc.columns[0].header, "Material");
+        assert!(tc.columns[0].attrs.input);
+        assert_eq!(tc.columns[0].line, 3);
+        // OUTPUT ohne INPUT: keine Eingabe
+        assert!(tc.columns[1].attrs.output && !tc.columns[1].attrs.input);
+    }
+
+    #[test]
+    fn tablecontrol_column_without_attributes_is_input() {
+        let src = table_dynpro("    COLUMN GS_POS-MATNR WIDTH 12\n");
+        let d = only_dynpro(&parse(&src).unwrap()).clone();
+        let col = &d.table.unwrap().columns[0];
+        assert!(col.attrs.input && col.header.is_empty());
+    }
+
+    #[test]
+    fn tablecontrol_column_without_width_is_a_syntax_error() {
+        let src = table_dynpro("    COLUMN GS_POS-MATNR INPUT\n");
+        let e = parse(&src).unwrap_err();
+        assert!(e
+            .message
+            .contains("expected WIDTH after the column component"));
+        assert_eq!(e.line, 3);
+    }
+
+    #[test]
+    fn tablecontrol_column_with_password_is_rejected() {
+        let src = table_dynpro("    COLUMN GS_POS-MATNR WIDTH 12 PASSWORD\n");
+        let e = parse(&src).unwrap_err();
+        assert!(e
+            .message
+            .contains("PASSWORD is not supported in a table control column"));
+    }
+
+    #[test]
+    fn tablecontrol_without_column_is_a_syntax_error() {
+        let src = table_dynpro("");
+        let e = parse(&src).unwrap_err();
+        assert!(e.message.contains("needs at least one COLUMN"));
+    }
+
+    #[test]
+    fn tablecontrol_without_rows_keyword_is_rejected() {
+        let src = "DYNPRO 0100\n  TABLECONTROL TC_POS 3 2 LINES 4\n    COLUMN GS_POS-MATNR WIDTH 12\n  ENDTABLECONTROL\nENDDYNPRO\n";
+        let e = parse(src).unwrap_err();
+        assert!(e.message.contains("expected ROWS"));
+    }
+
+    #[test]
+    fn second_tablecontrol_in_one_dynpro_is_a_syntax_error() {
+        let src = "DYNPRO 0100\n  TABLECONTROL TC_A 3 2 ROWS 2\n    COLUMN GS_POS-MATNR WIDTH 12\n  ENDTABLECONTROL\n  TABLECONTROL TC_B 10 2 ROWS 2\n    COLUMN GS_POS-MENGE WIDTH 11\n  ENDTABLECONTROL\nENDDYNPRO\n";
+        let e = parse(src).unwrap_err();
+        assert_eq!(e.line, 5);
+        assert!(e
+            .message
+            .contains("Only one TABLECONTROL is allowed per DYNPRO 0100"));
+    }
+
+    #[test]
+    fn loop_in_pbo_reads_table_work_area_and_control() {
+        let d = only_dynpro(&parse(&table_dynpro(TWO_COLUMNS)).unwrap()).clone();
+        let loops: Vec<&TableLoop> = d
+            .flow
+            .iter()
+            .filter_map(|item| match item {
+                FlowItem::Loop(lp) => Some(lp),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(loops.len(), 2);
+        let pbo = loops[0];
+        assert_eq!(pbo.phase, Phase::Pbo);
+        assert_eq!(pbo.table, "GT_POS");
+        assert_eq!(pbo.wa.as_deref(), Some("GS_POS"));
+        assert_eq!(pbo.control.as_deref(), Some("TC_POS"));
+        assert_eq!(pbo.modules[0].module, "POS_PBO");
+        let pai = loops[1];
+        assert_eq!(pai.phase, Phase::Pai);
+        assert!(pai.wa.is_none() && pai.control.is_none());
+        assert_eq!(pai.modules[0].module, "POS_PAI");
+    }
+
+    #[test]
+    fn loop_in_pbo_without_into_is_a_syntax_error() {
+        let flow = "PROCESS BEFORE OUTPUT\n  LOOP AT GT_POS WITH CONTROL TC_POS\nENDLOOP\n";
+        let e = flow_error(flow);
+        assert!(e.message.contains("needs INTO"), "{}", e.message);
+    }
+
+    #[test]
+    fn loop_in_pbo_without_with_control_is_a_syntax_error() {
+        let flow = "PROCESS BEFORE OUTPUT\n  LOOP AT GT_POS INTO GS_POS\nENDLOOP\n";
+        let e = flow_error(flow);
+        assert!(e.message.contains("needs WITH CONTROL"), "{}", e.message);
+    }
+
+    #[test]
+    fn with_control_in_pai_is_a_syntax_error() {
+        let flow =
+            "PROCESS AFTER INPUT\n  LOOP AT GT_POS INTO GS_POS WITH CONTROL TC_POS\nENDLOOP\n";
+        let e = flow_error(flow);
+        assert!(
+            e.message.contains("takes no INTO and no WITH CONTROL"),
+            "{}",
+            e.message
+        );
+    }
+
+    #[test]
+    fn loop_without_at_is_a_syntax_error() {
+        let flow = "PROCESS AFTER INPUT\n  LOOP GT_POS\nENDLOOP\n";
+        let e = flow_error(flow);
+        assert!(
+            e.message.contains("expected AT after LOOP"),
+            "{}",
+            e.message
+        );
+    }
+
+    #[test]
+    fn field_inside_loop_is_a_syntax_error() {
+        let flow = "PROCESS AFTER INPUT\n  LOOP AT GT_POS\n    FIELD GS_POS-MATNR MODULE POS_PAI\n  ENDLOOP\n";
+        let e = flow_error(flow);
+        assert!(
+            e.message
+                .contains("expected MODULE or ENDLOOP in LOOP, found 'FIELD'"),
+            "{}",
+            e.message
+        );
+    }
+
+    #[test]
+    fn loop_without_endloop_is_reported_at_end_of_file() {
+        // Ohne ENDFLOW und ENDDYNPRO, damit das Dateiende die Meldung erzeugt
+        let e =
+            parse("DYNPRO 0100\nFLOW\nPROCESS AFTER INPUT\n  LOOP AT GT_POS\n    MODULE POS_PAI\n")
+                .unwrap_err();
+        assert!(e.message.contains("expected ENDLOOP"), "{}", e.message);
+    }
+
+    #[test]
+    fn endloop_without_loop_is_a_syntax_error() {
+        let e = flow_error("PROCESS AFTER INPUT\n  ENDLOOP\n");
+        assert!(e.message.contains("ENDLOOP without LOOP"), "{}", e.message);
+    }
+
+    #[test]
+    fn loop_before_any_process_is_an_error() {
+        let e = flow_error("  LOOP AT GT_POS\n  ENDLOOP\n");
+        assert!(
+            e.message.contains("LOOP is only allowed after PROCESS"),
+            "{}",
+            e.message
+        );
     }
 }

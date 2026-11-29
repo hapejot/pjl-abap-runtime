@@ -1,0 +1,1 @@
+Type string is not allowed for table control column 'GS_S-TXT'

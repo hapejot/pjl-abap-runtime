@@ -10,8 +10,9 @@ use std::sync::Arc;
 use super::input;
 use super::model::{
     AbapType, Button, Cond, Dynpro, FKey, FKind, Field, Frame, GuiStatus, Message, Module,
-    PaiEntry, PovEntry, Text, VarPtr,
+    PaiEntry, PovEntry, TableCtl, TcColumn, Text, VarPtr, INTENSIFIED, INVISIBLE,
 };
+use super::table;
 use super::value::{self, display_width};
 use super::{fatal, or_fatal, session, state, term, Nav, SyVars};
 
@@ -450,9 +451,192 @@ fn end_dynpro(no: u32) -> Result<(), String> {
     if dynpro.no != no {
         return Err(format!("DYNPRO {:04} ended as {no:04}", dynpro.no));
     }
+    let mut dynpro = dynpro;
+    materialize_table(&mut dynpro)?;
     check_pai(&dynpro)?;
     check_pov(&dynpro)?;
     st.dynpros.push(Arc::new(dynpro));
+    Ok(())
+}
+
+/// Tabellenkontrolle (FR-017) anlegen: `TABLECONTROL name zeile spalte ROWS n` im Prolog. Spalten folgen mit
+/// `abap_rt_screen_tc_column`. Der Aufruf kommt vor der Ablauflogik des Dynpros.
+///
+/// # Safety
+/// Die Zeiger zeigen auf die Steuerstruktur und den Steckplatz der Tabelle im Datenbereich des Programms
+/// (Vertrag des Prologs, gilt bis zum Programmende).
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn abap_rt_screen_tc(
+    no: u32,
+    row: u32,
+    col: u32,
+    rows: u32,
+    tab: *mut u8,
+    top: *mut u8,
+    cur: *mut u8,
+    lines: *mut u8,
+    loopc: *mut u8,
+    stepl: *mut u8,
+) {
+    or_fatal(with_building_no(no, |d| {
+        if d.table.is_some() {
+            return Err(format!(
+                "DYNPRO {} has more than one table control",
+                d.label()
+            ));
+        }
+        if rows == 0 {
+            return Err(format!("table control in DYNPRO {} has no rows", d.label()));
+        }
+        if [tab, top, cur, lines, loopc, stepl]
+            .iter()
+            .any(|p| p.is_null())
+        {
+            return Err(format!(
+                "table control in DYNPRO {} has no variable",
+                d.label()
+            ));
+        }
+        d.table = Some(TableCtl {
+            row,
+            col,
+            rows,
+            columns: Vec::new(),
+            first: 0,
+            ncols: 0,
+            tab: VarPtr(tab),
+            top: VarPtr(top),
+            cur: VarPtr(cur),
+            lines: VarPtr(lines),
+            loopc: VarPtr(loopc),
+            stepl: VarPtr(stepl),
+        });
+        Ok(())
+    }));
+}
+
+/// Spalte der Tabellenkontrolle (FR-017): `COLUMN komponente WIDTH n [HEADER 'text'] [Attribute]`. `data` ist die
+/// Adresse der Komponente im Arbeitsbereich.
+///
+/// # Safety
+/// `name` und `header` zeigen auf `name_len` bzw. `header_len` UTF-16-Einheiten. `data` zeigt auf den Speicher der
+/// Komponente (siehe `value::read`).
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn abap_rt_screen_tc_column(
+    no: u32,
+    name: *const u16,
+    name_len: u64,
+    header: *const u16,
+    header_len: u64,
+    width: u32,
+    data: *mut u8,
+    abap_type: u32,
+    length: u32,
+    decimals: u32,
+    attrs: u32,
+) {
+    let name = wide_text(name, name_len);
+    let header = wide_text(header, header_len);
+    or_fatal(with_building_no(no, |d| {
+        let ty = AbapType::from_code(abap_type)
+            .ok_or_else(|| format!("column {name}: unknown type code {abap_type}"))?;
+        if data.is_null() {
+            return Err(format!("column {name} has no variable"));
+        }
+        if width == 0 {
+            return Err(format!("column {name} has width 0"));
+        }
+        let (length, decimals) = normalize_length(ty, length as usize, decimals as usize)
+            .map_err(|e| format!("column {name}: {e}"))?;
+        let tc = d
+            .table
+            .as_mut()
+            .ok_or_else(|| format!("column {name} outside a table control"))?;
+        tc.columns.push(TcColumn {
+            name,
+            header,
+            width: width as usize,
+            data: VarPtr(data),
+            ty,
+            length,
+            decimals,
+            attrs,
+        });
+        Ok(())
+    }));
+}
+
+/// Legt die Zellen und die Kopfzeile der Tabellenkontrolle als Felder und Texte des Dynpros an (FR-017).
+/// Sichtbare Spalten liegen nebeneinander, getrennt durch ein Leerzeichen. Unsichtbare Spalten haben keine Zellen.
+/// Die Zelle (Zeile i, Spalte k) ist ein Feld mit dem Namen `komponente[i+1]`.
+fn materialize_table(d: &mut Dynpro) -> Result<(), String> {
+    let Some(mut tc) = d.table.take() else {
+        return Ok(());
+    };
+    let visible: Vec<TcColumn> = tc
+        .columns
+        .iter()
+        .filter(|c| c.attrs & INVISIBLE == 0)
+        .cloned()
+        .collect();
+    if visible.is_empty() {
+        return Err(format!(
+            "table control in DYNPRO {} has no visible column",
+            d.label()
+        ));
+    }
+    let mut positions = Vec::with_capacity(visible.len());
+    let mut at = tc.col as usize;
+    for (k, column) in visible.iter().enumerate() {
+        if k > 0 {
+            at += 1;
+        }
+        positions.push(at);
+        at += column.width;
+    }
+    let last_col = positions[positions.len() - 1] + visible[visible.len() - 1].width - 1;
+    if tc.col == 0 || tc.row == 0 || tc.row + tc.rows > d.rows || last_col > d.cols as usize {
+        return Err(format!(
+            "table control in DYNPRO {} (row {}, column {}, ROWS {}) does not fit in SIZE {} {}",
+            d.label(),
+            tc.row,
+            tc.col,
+            tc.rows,
+            d.rows,
+            d.cols
+        ));
+    }
+    for (k, column) in visible.iter().enumerate() {
+        let text = table::header_text(&column.header, column.width);
+        if !text.is_empty() {
+            d.texts.push(Text {
+                row: tc.row,
+                col: positions[k] as u32,
+                text,
+                attrs: INTENSIFIED,
+            });
+        }
+    }
+    tc.first = d.fields.len();
+    for i in 0..tc.rows {
+        for (k, column) in visible.iter().enumerate() {
+            d.fields.push(Field {
+                name: format!("{}[{}]", column.name, i + 1),
+                row: tc.row + 1 + i,
+                col: positions[k] as u32,
+                ty: column.ty,
+                length: column.length,
+                decimals: column.decimals,
+                attrs: column.attrs,
+                data: column.data,
+                width: column.width,
+            });
+        }
+    }
+    tc.ncols = visible.len();
+    d.table = Some(tc);
     Ok(())
 }
 

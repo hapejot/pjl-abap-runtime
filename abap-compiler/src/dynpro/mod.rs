@@ -153,6 +153,58 @@ pub struct Dynpro {
     pub flow: Vec<FlowItem>,
     /// Wertehilfe-Zeilen aus `PROCESS ON VALUE-REQUEST` in Quelltextfolge (Spec 12b). Getrennt von `flow`.
     pub value_requests: Vec<ValueRequest>,
+    /// Tabellenkontrolle `TABLECONTROL` (FR-017 Stufe A). Höchstens eine je Dynpro.
+    pub table: Option<TableControl>,
+}
+
+/// `TABLECONTROL name zeile spalte ROWS n ... ENDTABLECONTROL` (FR-017). Die Kopfzeile steht in `row`, die
+/// `rows` Datenzeilen folgen darunter. Die Spalten liegen nebeneinander, getrennt durch ein Leerzeichen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableControl {
+    /// Name der Tabellenkontrolle (wie das `CONTROLS` im Programm)
+    pub name: String,
+    pub line: usize,
+    pub kw_col: usize,
+    /// Zeile der Kopfzeile (1-basiert)
+    pub row: usize,
+    /// Spalte der ersten Tabellenspalte (1-basiert)
+    pub col: usize,
+    /// Sichtbare Datenzeilen (`ROWS`)
+    pub rows: usize,
+    pub columns: Vec<TableColumn>,
+}
+
+/// `COLUMN komponente WIDTH n [HEADER 'text'] [Attribute]` (FR-017). `component` steht wie geschrieben,
+/// z. B. `GS_POS-MATNR`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableColumn {
+    pub component: String,
+    pub width: usize,
+    pub header: String,
+    pub attrs: FieldAttrs,
+    pub line: usize,
+    pub kw_col: usize,
+}
+
+/// Schleife der Ablauflogik über die Tabellenkontrolle (FR-017): PBO `LOOP AT tab INTO wa WITH CONTROL tc`,
+/// PAI `LOOP AT tab`. Der Schleifenkörper enthält nur `MODULE`-Zeilen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableLoop {
+    pub phase: Phase,
+    pub table: String,
+    /// Arbeitsbereich (nur PBO)
+    pub wa: Option<String>,
+    /// Name der Steuerstruktur (nur PBO)
+    pub control: Option<String>,
+    pub modules: Vec<LoopModule>,
+    pub line: usize,
+}
+
+/// `MODULE m` im Körper einer Tabellenschleife.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoopModule {
+    pub module: String,
+    pub line: usize,
 }
 
 /// `FIELD name MODULE m` im Block `PROCESS ON VALUE-REQUEST` (Spec 12b). `m` ist ein INPUT-Modul.
@@ -251,6 +303,8 @@ pub enum FlowItem {
     Field(FieldFlow),
     /// `MODULE m ON CHAIN-INPUT` bzw. `ON CHAIN-REQUEST` als letzte Modulzeile einer `CHAIN`
     ChainModule(ChainModule),
+    /// `LOOP ... ENDLOOP` über die Tabellenkontrolle (FR-017), in PBO und PAI
+    Loop(TableLoop),
 }
 
 /// Ablauflogik-Eintrag: `PROCESS` mit `MODULE` ohne Feldbezug.

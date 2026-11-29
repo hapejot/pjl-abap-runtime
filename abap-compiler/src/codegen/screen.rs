@@ -4,9 +4,9 @@
 use super::*;
 use crate::dynpro::{
     color_bits, Cond, Dynpro, DynproFile, DynproItem, ElementKind, FieldFlow, FieldType, FlowItem,
-    GuiStatus, Phase, ValueRequest,
+    GuiStatus, Phase, TableControl, ValueRequest,
 };
-use crate::lower::{Ir, ScreenOp};
+use crate::lower::{Ir, ModuleDef, ScreenOp, Stmt, Ty};
 
 /// Kennung der Ablaufphase für `abap_rt_screen_module`: 0 PBO, 1 PAI.
 fn phase_code(phase: Phase) -> u32 {
@@ -14,6 +14,66 @@ fn phase_code(phase: Phase) -> u32 {
         Phase::Pbo => 0,
         Phase::Pai => 1,
     }
+}
+
+/// Name des synthetischen Moduls einer Tabellenschleife (FR-017), Kleinschreibung. Ein Dynpro hat höchstens
+/// eine Schleife je Phase, daher ist der Name eindeutig.
+pub(super) fn tc_module_name(no: u32, phase: Phase) -> String {
+    let phase = match phase {
+        Phase::Pbo => "pbo",
+        Phase::Pai => "pai",
+    };
+    format!("__tc_{no:04}_{phase}")
+}
+
+/// Synthetische Module für die Tabellenschleifen aller Dynpros (FR-017). Jede Schleife der Ablauflogik ist ein
+/// Modul mit einer `TcLoop`-Anweisung; die Laufzeit ruft es in der Reihenfolge der Ablauflogik auf.
+pub(super) fn table_loop_modules(file: Option<&DynproFile>) -> Vec<ModuleDef> {
+    let Some(file) = file else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in &file.items {
+        let DynproItem::Dynpro(d) = item else {
+            continue;
+        };
+        for entry in &d.flow {
+            let FlowItem::Loop(lp) = entry else {
+                continue;
+            };
+            out.push(ModuleDef {
+                name: tc_module_name(d.number, lp.phase),
+                phase: lp.phase,
+                body: vec![Stmt::Screen {
+                    op: ScreenOp::TcLoop {
+                        no: d.number,
+                        phase: lp.phase,
+                        table: lp.table.to_lowercase(),
+                        wa: lp.wa.as_ref().map(|w| w.to_lowercase()),
+                        modules: lp.modules.iter().map(|m| m.module.clone()).collect(),
+                    },
+                    line: lp.line,
+                }],
+                line: lp.line,
+            });
+        }
+    }
+    out
+}
+
+/// Index der globalen Struktur `name` in `Ir::structs` (Programmebene und MODULE-Blöcke).
+fn global_struct_index(ir: &Ir, name: &str) -> Option<usize> {
+    ir.stmts
+        .iter()
+        .chain(ir.modules.iter().flat_map(|m| m.body.iter()))
+        .find_map(|s| match s {
+            Stmt::Data {
+                name: n,
+                ty: Ty::Struct(i),
+                ..
+            } if n.eq_ignore_ascii_case(name) => Some(*i),
+            _ => None,
+        })
 }
 
 impl<'ctx> Codegen<'ctx> {
@@ -183,9 +243,27 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
+        // Tabellenkontrolle (FR-017) vor der Ablauflogik
+        if let Some(tc) = &d.table {
+            self.emit_table_control(d, tc, no, ir)?;
+        }
         // Ablauflogik in Quelltextfolge (Spec 12a): MODULE ohne Feldbezug, FIELD und Kettenmodule der PAI
         for item in &d.flow {
             match item {
+                FlowItem::Loop(lp) => {
+                    // Die Schleife ist ein synthetisches Modul (siehe `table_loop_modules`)
+                    let func =
+                        self.module_fn(lp.phase, &tc_module_name(d.number, lp.phase), lp.line)?;
+                    self.call_void(
+                        self.rt.screen_module,
+                        &[
+                            no.into(),
+                            self.u32c(phase_code(lp.phase)).into(),
+                            func.as_global_value().as_pointer_value().into(),
+                            self.u32c(0).into(),
+                        ],
+                    )?;
+                }
                 FlowItem::Module(fe) => {
                     if fe.cond != Cond::Plain {
                         return err(
@@ -230,6 +308,181 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_value_request(d, no, vr)?;
         }
         self.call_void(self.rt.screen_end, &[no.into()])
+    }
+
+    /// Tabellenkontrolle (FR-017) im Prolog: Kopf mit Adressen der Steuerstruktur und der Tabelle, dann je Spalte
+    /// die Adresse der Komponente im Arbeitsbereich der PBO-Schleife (Versatz statt fester Adresse, Entwurf 4.4).
+    fn emit_table_control(
+        &mut self,
+        d: &Dynpro,
+        tc: &TableControl,
+        no: IntValue<'ctx>,
+        ir: &Ir,
+    ) -> CResult<()> {
+        let Some(table) = d.flow.iter().find_map(|item| match item {
+            FlowItem::Loop(lp) if lp.phase == Phase::Pbo => Some(lp),
+            _ => None,
+        }) else {
+            return err(
+                tc.line,
+                format!(
+                    "TABLECONTROL {} needs a LOOP in PROCESS BEFORE OUTPUT",
+                    tc.name
+                ),
+            );
+        };
+        let Some(control) = ir
+            .controls
+            .iter()
+            .find(|c| c.screen == d.number && c.name.eq_ignore_ascii_case(&tc.name))
+        else {
+            return err(
+                tc.line,
+                format!("TABLECONTROL {} has no CONTROLS declaration", tc.name),
+            );
+        };
+        let Some(struct_idx) = global_struct_index(ir, &control.name) else {
+            return err(
+                tc.line,
+                format!(
+                    "CONTROLS {} is not a structure of the program",
+                    control.name
+                ),
+            );
+        };
+        // Komponenten der Steuerstruktur in Deklarationsreihenfolge: top_line, current_line, lines, left_col
+        let ctl = self.global_ptr(&control.name, tc.line)?;
+        let st = self.layouts[struct_idx].st;
+        let top = llvm(self.builder.build_struct_gep(st, ctl, 0, "tc_top"))?;
+        let cur = llvm(self.builder.build_struct_gep(st, ctl, 1, "tc_cur"))?;
+        let lines = llvm(self.builder.build_struct_gep(st, ctl, 2, "tc_lines"))?;
+        let tab = self.global_ptr(&table.table.to_lowercase(), tc.line)?;
+        let loopc = self.global_ptr("sy-loopc", tc.line)?;
+        let stepl = self.global_ptr("sy-stepl", tc.line)?;
+        self.call_void(
+            self.rt.screen_tc,
+            &[
+                no.into(),
+                self.u32c(tc.row as u32).into(),
+                self.u32c(tc.col as u32).into(),
+                self.u32c(tc.rows as u32).into(),
+                tab.into(),
+                top.into(),
+                cur.into(),
+                lines.into(),
+                loopc.into(),
+                stepl.into(),
+            ],
+        )?;
+        for col in &tc.columns {
+            let (ty, data) = self.field_binding(ir, &col.component, col.line)?;
+            let (Some(code), Some(length)) = (ty.abi_code(), ty.abi_length()) else {
+                return err(
+                    col.line,
+                    format!(
+                        "Type of table control column '{}' is not supported",
+                        col.component
+                    ),
+                );
+            };
+            self.call_void(
+                self.rt.screen_tc_column,
+                &[
+                    no.into(),
+                    self.lit(&col.component).into(),
+                    self.utf16_len(&col.component).into(),
+                    self.lit(&col.header).into(),
+                    self.utf16_len(&col.header).into(),
+                    self.u32c(col.width as u32).into(),
+                    data.into(),
+                    self.u32c(code).into(),
+                    self.u32c(length as u32).into(),
+                    self.u32c(ty.abi_decimals() as u32).into(),
+                    self.u32c(col.attrs.bits()).into(),
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Schleife über die sichtbaren Zeilen einer Tabellenkontrolle (FR-017), im synthetischen Modul der Schleife.
+    /// PBO je Zeile: Schrittindex (setzt SY-STEPL), Zeile der Tabelle in den Arbeitsbereich, die Module, dann die
+    /// Anzeige der Zeile. PAI je Zeile: Schrittindex, Eingaben der Zeile in den Arbeitsbereich, die Module.
+    /// Die Anzahl der Zeilen kommt von der Laufzeit (`begin` in PBO, gespeichert in PAI).
+    fn emit_tc_loop(
+        &mut self,
+        no: u32,
+        phase: Phase,
+        table: &str,
+        wa: Option<&str>,
+        modules: &[String],
+        line: usize,
+    ) -> CResult<()> {
+        let no_v = self.u32c(no);
+        let (h, e) = self.table(table, line)?;
+        let count = match phase {
+            Phase::Pbo => self.call_int(self.rt.screen_tc_begin, &[no_v.into()])?,
+            Phase::Pai => self.call_int(self.rt.screen_tc_pai_begin, &[no_v.into()])?,
+        };
+        let idx = llvm(self.alloca.build_alloca(self.i32t, "tc_i"))?;
+        llvm(self.builder.build_store(idx, self.i32t.const_zero()))?;
+        let limit = llvm(self.alloca.build_alloca(self.i32t, "tc_limit"))?;
+        llvm(self.builder.build_store(limit, count))?;
+
+        let head = self.new_block("tc_head")?;
+        let bodyb = self.new_block("tc_body")?;
+        let exit = self.new_block("tc_exit")?;
+        self.br_if_open(head)?;
+
+        self.builder.position_at_end(head);
+        let cur = llvm(self.builder.build_load(self.i32t, idx, "tc_li"))?.into_int_value();
+        let cnt = llvm(self.builder.build_load(self.i32t, limit, "tc_lim"))?.into_int_value();
+        let more = llvm(
+            self.builder
+                .build_int_compare(IntPredicate::SLT, cur, cnt, "tc_more"),
+        )?;
+        llvm(self.builder.build_conditional_branch(more, bodyb, exit))?;
+
+        self.builder.position_at_end(bodyb);
+        let i = llvm(self.builder.build_load(self.i32t, idx, "tc_ib"))?.into_int_value();
+        let abs = self.call_int(self.rt.screen_tc_step, &[no_v.into(), i.into()])?;
+        match phase {
+            Phase::Pbo => {
+                if let Some(wa) = wa {
+                    let (wp, wty) = self.data(wa, line)?;
+                    if wty != e.ty() {
+                        return err(
+                            line,
+                            format!("Work area does not match the table type: '{wa}'"),
+                        );
+                    }
+                    let abs64 = llvm(self.builder.build_int_z_extend(abs, self.i64t, "tc_abs"))?;
+                    let row = self.call_ptr(self.rt.table_row, &[h.into(), abs64.into()])?;
+                    let v = self.read_row(row, e)?;
+                    let dst = self.dest_of(wty, wp, line)?;
+                    self.store(dst, v, line)?;
+                }
+            }
+            Phase::Pai => {
+                self.call_void(self.rt.screen_tc_read, &[no_v.into(), i.into()])?;
+            }
+        }
+        for name in modules {
+            let func = self.module_fn(phase, name, line)?;
+            self.call_void(func, &[])?;
+        }
+        if phase == Phase::Pbo {
+            self.call_void(self.rt.screen_tc_show, &[no_v.into(), i.into()])?;
+        }
+        let next = llvm(
+            self.builder
+                .build_int_add(i, self.i32t.const_int(1, false), "tc_next"),
+        )?;
+        llvm(self.builder.build_store(idx, next))?;
+        llvm(self.builder.build_unconditional_branch(head))?;
+
+        self.builder.position_at_end(exit);
+        Ok(())
     }
 
     /// `FIELD name MODULE m` im Block `PROCESS ON VALUE-REQUEST` (Spec 12b): `abap_rt_screen_pov_field`. Der Name ist
@@ -390,6 +643,13 @@ impl<'ctx> Codegen<'ctx> {
                 self.rt.set_pf_status,
                 &[self.lit(name).into(), self.utf16_len(name).into()],
             ),
+            ScreenOp::TcLoop {
+                no,
+                phase,
+                table,
+                wa,
+                modules,
+            } => self.emit_tc_loop(*no, *phase, table, wa.as_deref(), modules, line),
             ScreenOp::Message { kind, text } => self.call_void(
                 self.rt.message,
                 &[
@@ -688,6 +948,77 @@ ENDGUISTATUS
     }
 
     /// Namen der `abap_rt_screen_*`-Aufrufe im IR-Text, in der Reihenfolge des Textes.
+    /// Tabellenkontrolle (FR-017): Prolog mit Kopf und Spalten, je eine Schleife für PBO und PAI als synthetisches
+    /// Modul, und die Laufzeitaufrufe der Schleifen.
+    #[test]
+    fn table_control_registers_header_columns_and_loop_modules() {
+        let abap = "\
+REPORT ztc.
+TYPES: BEGIN OF ty_pos, matnr TYPE c LENGTH 10, menge TYPE i, END OF ty_pos.
+DATA gt_pos TYPE TABLE OF ty_pos.
+DATA gs_pos TYPE ty_pos.
+CONTROLS tc_pos TYPE TABLEVIEW USING SCREEN 0100.
+START-OF-SELECTION.
+  CALL SCREEN 0100.
+MODULE status_0100 OUTPUT.
+  SET PF-STATUS 'STATUS_0100'.
+ENDMODULE.
+MODULE pos_pbo OUTPUT.
+ENDMODULE.
+MODULE pos_pai INPUT.
+  LEAVE SCREEN.
+ENDMODULE.
+";
+        let dynp = "\
+DYNPRO 0100
+  TABLECONTROL TC_POS 3 2 ROWS 4
+    COLUMN GS_POS-MATNR WIDTH 12 HEADER 'Material' INPUT
+    COLUMN GS_POS-MENGE WIDTH 11 INPUT
+  ENDTABLECONTROL
+  FLOW
+    PROCESS BEFORE OUTPUT
+      MODULE STATUS_0100
+      LOOP AT GT_POS INTO GS_POS WITH CONTROL TC_POS
+        MODULE POS_PBO
+      ENDLOOP
+    PROCESS AFTER INPUT
+      LOOP AT GT_POS
+        MODULE POS_PAI
+      ENDLOOP
+  ENDFLOW
+ENDDYNPRO
+GUISTATUS STATUS_0100
+  FKEY F3 'Back' CODE BACK TYPE B
+ENDGUISTATUS
+";
+        let ll = ll_of(&screen_program(abap, dynp));
+        assert_eq!(
+            ll.matches("call void @abap_rt_screen_tc(").count(),
+            1,
+            "{ll}"
+        );
+        assert_eq!(
+            ll.matches("call void @abap_rt_screen_tc_column(").count(),
+            2,
+            "{ll}"
+        );
+        assert!(
+            ll.contains("define void @abap_module_pbo___tc_0100_pbo("),
+            "{ll}"
+        );
+        assert!(
+            ll.contains("define void @abap_module_pai___tc_0100_pai("),
+            "{ll}"
+        );
+        assert!(ll.contains("@abap_rt_screen_tc_begin("), "{ll}");
+        assert!(ll.contains("@abap_rt_screen_tc_pai_begin("), "{ll}");
+        assert!(ll.contains("@abap_rt_screen_tc_step("), "{ll}");
+        assert!(ll.contains("@abap_rt_screen_tc_show("), "{ll}");
+        assert!(ll.contains("@abap_rt_screen_tc_read("), "{ll}");
+        // Die PBO-Zeile wird aus der Tabelle in den Arbeitsbereich kopiert
+        assert!(ll.contains("@abap_rt_table_row("), "{ll}");
+    }
+
     fn screen_call_names(ll: &str) -> Vec<String> {
         ll.lines()
             .filter_map(|l| {

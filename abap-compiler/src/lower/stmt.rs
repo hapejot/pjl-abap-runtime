@@ -215,6 +215,7 @@ impl Lowerer {
                     return err(line, "MOVE without TO");
                 };
                 let target = parse_target(&toks[to + 1..], line)?;
+                self.reject_control_current_line(&target, line)?;
                 let value = parse_expr(&toks[1..to], line)?;
                 out.push(Stmt::Assign {
                     target,
@@ -1001,6 +1002,7 @@ impl Lowerer {
                             return Ok(());
                         }
                         let target = parse_target(&toks[..eq], line)?;
+                        self.reject_control_current_line(&target, line)?;
                         let value = parse_expr(&toks[eq + 1..], line)?;
                         out.push(Stmt::Assign {
                             target,

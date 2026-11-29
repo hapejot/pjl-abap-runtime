@@ -442,7 +442,7 @@ Der Runner aus `abap-compiler/tests/acceptance.rs` vergleicht die Abzüge zeiche
 ```
 FIELD ZKUNNR            ' Cursor auf das Feld (nur Test)
 TYPE '4711'             ' Zeichen am Cursor schreiben (Überschreibmodus)
-KEY TAB                 ' ENTER, TAB, BTAB, F1..F12, SHIFT-F1..SHIFT-F12 (= F13..F24), ESC, BACKSPACE, DELETE, UP, DOWN, LEFT, RIGHT
+KEY TAB                 ' ENTER, TAB, BTAB, F1..F12, SHIFT-F1..SHIFT-F12 (= F13..F24), ESC, BACKSPACE, DELETE, UP, DOWN, LEFT, RIGHT, PAGEUP, PAGEDOWN
 KEY ENTER
 SNAPSHOT                ' Gitter in expected_screen.txt
 ```
@@ -476,7 +476,7 @@ Vergleich zeichengenau über die getrimmten Zeilen.
 | **0** | Linktest: `abap-rt` mit `crossterm` in eine `.exe` linken und ein leeres Fenster (Alternativscreen) öffnen und schließen. |
 | **1 (MVP)** | `DYNPRO`, `SIZE`, `TITLE`, `TEXT`, `FIELD` mit `INPUT`/`OUTPUT`/`REQUIRED`/`INVISIBLE`/`COLOR`, `BUTTON`, `FRAME`. `FLOW` mit `PROCESS` und `MODULE` (ohne Feldmodule), inkl. `AT EXIT-COMMAND` (Semantik offen, Abschnitt 12). `GUISTATUS` mit `FKEY`. `CALL SCREEN`, `SET SCREEN`, `LEAVE SCREEN`, `LEAVE TO SCREEN`, `LEAVE PROGRAM`, `SET PF-STATUS`, `MESSAGE`, `sy-ucomm`. Typen `c`, `n`, `d`, `t`, `i`, `p`. Headless-Tests und `crossterm`-Lauf. |
 | **2** | `CHAIN`/`ENDCHAIN`, `FIELD ... MODULE ... ON INPUT`, `ON REQUEST` (einfache Auswahlliste), `SET CURSOR`, `GET CURSOR`, `EXCLUDE`, `Shift+F`, `PASSWORD`, `CALL SCREEN ... STARTING AT`, `SET TITLEBAR`, Strukturkomponenten als Feld. |
-| **3** | Subscreens, Tabellenkontrollen (`LOOP AT ... WITH CONTROL`), Registerleisten, Selektionsbilder. |
+| **3** | Subscreens, Tabellenkontrollen (`LOOP AT ... WITH CONTROL`), Registerleisten, Selektionsbilder. Tabellenkontrolle Stufe A ist umgesetzt (FR-017, Abschnitt 12d). Stufe B ist offen. |
 
 ## 11. Hinweise zur Umsetzung
 
@@ -626,6 +626,40 @@ Quelle: vom Auftraggeber eingefügter Text aus allgemeinem ABAP-Wissen, nicht ge
   - `SET SCREEN` im Fenster wechselt nur den Inhalt. Die Lage bleibt. Das neue Dynpro muss in die Innenfläche passen, seine Art (KIND) wird nicht geprüft (Annahme, vom Auftraggeber zu bestätigen).
   - Innenfläche ohne `ENDING AT`: `SIZE`. Mit `ENDING AT`: (y2−y−1) × (x2−x−1).
   - Ein normales `CALL SCREEN` auf ein `KIND MODAL`-Dynpro zeigt es im Vollbild (nicht spezifiziert).
+
+## 12d. Tabellenkontrolle (Phase 3, Stufe A, FR-017)
+
+Verbindlich ist [FR-017](feature-requests/FR-017-dynpro-tabellenkontrolle.md) (Festlegungen, Umsetzung, offene Punkte).
+Der Entwurf mit Grammatik und Laufzeitmodell steht in [dynpro-tabellen-vorschlag.md](dynpro-tabellen-vorschlag.md).
+Die Projektfestlegungen zur Sprache stehen in `sprache.md`, Abschnitt 5l.
+
+**Layout (`.dynp`):** Im Dynpro genau eine Tabellenkontrolle. Die Kopfzeile steht in der Zeile von `TABLECONTROL`,
+die `ROWS n` Datenzeilen folgen darunter. Spalten liegen nebeneinander, getrennt durch ein Leerzeichen.
+
+```
+tabelle      = "TABLECONTROL" name zeile spalte "ROWS" anzahl NL
+               { spalte_def }
+               "ENDTABLECONTROL" NL .
+spalte_def   = "COLUMN" komponente "WIDTH" breite [ "HEADER" zeichenkette ] { spalten_attribut } NL .
+spalten_attribut = "INPUT" | "OUTPUT" | "REQUIRED" | "INVISIBLE" | "INTENSIFIED" | "COLOR" farbe .
+flow-schleife = "LOOP" "AT" name [ "INTO" name "WITH" "CONTROL" name ] NL { "MODULE" name NL } "ENDLOOP" NL .
+```
+
+- `WIDTH` ist Pflicht und mindestens die Anzeigebreite des Typs (4.7). Ohne `INPUT` und `OUTPUT` ist die Spalte `INPUT`.
+  `PASSWORD` ist in Spalten nicht erlaubt. Eine `INVISIBLE` Spalte belegt keine Zellen.
+- Die Ablauflogik braucht je Tabellenkontrolle eine Schleife in `PROCESS BEFORE OUTPUT` (mit `INTO` und `WITH CONTROL`)
+  und eine in `PROCESS AFTER INPUT` (nur `LOOP AT tab`). Der Schleifenkörper enthält nur `MODULE`-Zeilen.
+- **ABAP:** `CONTROLS tc TYPE TABLEVIEW USING SCREEN n.` Die Steuerstruktur hat `top_line`, `current_line`, `lines`,
+  `left_col` (alle `i`). `current_line` ist schreibgeschützt. `SY-LOOPC` (sichtbare Zeilen) und `SY-STEPL` (Schleifenindex)
+  sind Systemfelder.
+
+**Laufzeit:** `TOP_LINE` wird beim PBO normiert. `LINES` setzt die Laufzeit aus der Tabelle. Die Zellen sind Felder des
+Dynpros; leere Zeilen sind nicht eingabebereit, werden nicht übertragen und nicht geprüft. Blättern über Pfeil, Bild auf und
+Bild ab (`PAGEUP`, `PAGEDOWN` im Eingabeskript). Die Festlegungen (Blättern, Tab, leere Zeilen) sind Projektfestlegungen,
+die SAP nicht belegt hat (siehe FR-017).
+
+**Grenzen in Stufe A:** `FIELD` und `CHAIN` in einer Tabellenschleife sind ein Übersetzungsfehler. Das Zurückschreiben in
+die Tabelle (`MODIFY`) ist im Compiler für interne Tabellen nicht umgesetzt. Stufe B ist nicht begonnen.
 
 ## 13. Offene Punkte
 

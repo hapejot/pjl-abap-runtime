@@ -162,6 +162,8 @@ struct Lowerer {
     screen_refs: Vec<ScreenRef>,
     /// SQL-Anweisungen (Phase 1); der Index ist die `id` der `Stmt::Sql`-Anweisungen
     sql_requests: Vec<abap_sql_ir::SqlRequest>,
+    /// Tabellenkontrollen (`CONTROLS`, FR-017)
+    controls: Vec<ControlDecl>,
 }
 
 /// Signatur einer Methode aus der Klassendefinition.
@@ -184,6 +186,7 @@ fn parse_l2_program(
         modules: Vec::new(),
         screen_refs: Vec::new(),
         sql_requests: Vec::new(),
+        controls: Vec::new(),
         errors: Vec::new(),
         structs: Vec::new(),
         names: HashMap::new(),
@@ -409,6 +412,7 @@ fn parse_l2_program(
         screen_refs: lw.screen_refs,
         screens: None,
         sql_requests: lw.sql_requests,
+        controls: lw.controls,
     })
 }
 

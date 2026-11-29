@@ -1,0 +1,1 @@
+Only one table control per DYNPRO: CONTROLS tc_pos already uses SCREEN 0100

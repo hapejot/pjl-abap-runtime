@@ -1,0 +1,1 @@
+Only one TABLECONTROL is allowed per DYNPRO 0100

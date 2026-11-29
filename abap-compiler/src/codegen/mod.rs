@@ -236,6 +236,21 @@ struct Rt<'ctx> {
     screen_pai_chain: FunctionValue<'ctx>,
     /// Wertehilfe-Eintrag (Spec 12b): `abap_rt_screen_pov_field(no, name, len, func)`
     screen_pov_field: FunctionValue<'ctx>,
+    /// Tabellenkontrolle (FR-017): `abap_rt_screen_tc(no, row, col, rows, tab, top, cur, lines, loopc, stepl)`
+    screen_tc: FunctionValue<'ctx>,
+    /// Spalte der Tabellenkontrolle: `abap_rt_screen_tc_column(no, name, len, header, hlen, width, data, type,
+    /// length, decimals, attrs)`; `data` ist die Adresse der Komponente im Arbeitsbereich
+    screen_tc_column: FunctionValue<'ctx>,
+    /// PBO-Schleife beginnt: `abap_rt_screen_tc_begin(no) -> sichtbare Zeilen mit Eintrag`
+    screen_tc_begin: FunctionValue<'ctx>,
+    /// PAI-Schleife beginnt: `abap_rt_screen_tc_pai_begin(no) -> Zeilen der letzten Anzeige`
+    screen_tc_pai_begin: FunctionValue<'ctx>,
+    /// Schleifenschritt: `abap_rt_screen_tc_step(no, i) -> Tabellenindex (0-basiert)`, setzt SY-STEPL
+    screen_tc_step: FunctionValue<'ctx>,
+    /// PBO je Zeile nach den Modulen: `abap_rt_screen_tc_show(no, i)`
+    screen_tc_show: FunctionValue<'ctx>,
+    /// PAI je Zeile vor den Modulen: `abap_rt_screen_tc_read(no, i)`
+    screen_tc_read: FunctionValue<'ctx>,
     screen_end: FunctionValue<'ctx>,
     status_begin: FunctionValue<'ctx>,
     status_fkey: FunctionValue<'ctx>,
@@ -600,6 +615,63 @@ impl<'ctx> Codegen<'ctx> {
                 "abap_rt_screen_pov_field",
                 void.fn_type(&[i32t.into(), ptrt.into(), i64t.into(), ptrt.into()], false),
             ),
+            screen_tc: f(
+                "abap_rt_screen_tc",
+                void.fn_type(
+                    &[
+                        i32t.into(),
+                        i32t.into(),
+                        i32t.into(),
+                        i32t.into(),
+                        ptrt.into(),
+                        ptrt.into(),
+                        ptrt.into(),
+                        ptrt.into(),
+                        ptrt.into(),
+                        ptrt.into(),
+                    ],
+                    false,
+                ),
+            ),
+            screen_tc_column: f(
+                "abap_rt_screen_tc_column",
+                void.fn_type(
+                    &[
+                        i32t.into(),
+                        ptrt.into(),
+                        i64t.into(),
+                        ptrt.into(),
+                        i64t.into(),
+                        i32t.into(),
+                        ptrt.into(),
+                        i32t.into(),
+                        i32t.into(),
+                        i32t.into(),
+                        i32t.into(),
+                    ],
+                    false,
+                ),
+            ),
+            screen_tc_begin: f(
+                "abap_rt_screen_tc_begin",
+                i32t.fn_type(&[i32t.into()], false),
+            ),
+            screen_tc_pai_begin: f(
+                "abap_rt_screen_tc_pai_begin",
+                i32t.fn_type(&[i32t.into()], false),
+            ),
+            screen_tc_step: f(
+                "abap_rt_screen_tc_step",
+                i32t.fn_type(&[i32t.into(), i32t.into()], false),
+            ),
+            screen_tc_show: f(
+                "abap_rt_screen_tc_show",
+                void.fn_type(&[i32t.into(), i32t.into()], false),
+            ),
+            screen_tc_read: f(
+                "abap_rt_screen_tc_read",
+                void.fn_type(&[i32t.into(), i32t.into()], false),
+            ),
             screen_end: f("abap_rt_screen_end", void.fn_type(&[i32t.into()], false)),
             status_begin: f(
                 "abap_rt_status_begin",
@@ -864,7 +936,9 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         // MODULE-Funktionen (Spec 8.2), Signatur extern "C" fn(). Deklariert vor dem Prolog, der sie referenziert.
-        for m in &ir.modules {
+        // Tabellenschleifen (FR-017) sind synthetische Module, je eines pro LOOP in der Ablauflogik.
+        let tc_modules = screen::table_loop_modules(ir.screens.as_ref());
+        for m in ir.modules.iter().chain(tc_modules.iter()) {
             let key = (m.phase, m.name.clone());
             if self.module_fns.contains_key(&key) {
                 return err(
@@ -901,6 +975,9 @@ impl<'ctx> Codegen<'ctx> {
             ("sy-dynnr", Ty::Char(4)),
             ("sy-subrc", Ty::Int),
             ("sy-dbcnt", Ty::Int),
+            // Tabellenkontrolle (FR-017): Zeilen sichtbar und Schleifenindex
+            ("sy-loopc", Ty::Int),
+            ("sy-stepl", Ty::Int),
         ] {
             let slot = self.global_slot(name, ty);
             self.pending_init.push((slot, ty));
@@ -957,7 +1034,7 @@ impl<'ctx> Codegen<'ctx> {
             let result = self.emit_form(f);
             self.collect(result);
         }
-        for m in &ir.modules {
+        for m in ir.modules.iter().chain(tc_modules.iter()) {
             let func = self.module_fns[&(m.phase, m.name.clone())];
             let result = self.emit_module(func, &m.body);
             self.collect(result);

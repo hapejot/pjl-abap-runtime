@@ -20,6 +20,7 @@ impl Lowerer {
         let is = |i: usize, w: &str| toks.get(i).is_some_and(|t| t.is_word(w));
         let result = match kw {
             "CALL" if is(1, "SCREEN") => self.call_screen(toks, line, out),
+            "CONTROLS" => self.controls_decl(toks, line, out),
             "SET" if is(1, "PF-STATUS") => self.set_pf_status(toks, line, out),
             "SET" if is(1, "SCREEN") => self.set_screen(toks, line, out),
             "SET" if is(1, "CURSOR") => self.set_cursor(toks, line, out),
@@ -46,6 +47,83 @@ impl Lowerer {
             _ => return None,
         };
         Some(result)
+    }
+
+    /// `CURRENT_LINE` einer Tabellenkontrolle ist schreibgeschützt: die Laufzeit setzt es (FR-017, Entwurf 4.1).
+    /// Ein Ziel `tc-current_line` mit einem Namen aus `CONTROLS` ist ein Übersetzungsfehler.
+    pub(super) fn reject_control_current_line(
+        &self,
+        target: &Target,
+        line: usize,
+    ) -> Result<(), CompileError> {
+        if let Target::Var(name) = target {
+            if let Some((base, comp)) = name.split_once('-') {
+                let is_control = self
+                    .controls
+                    .iter()
+                    .any(|c| c.name.eq_ignore_ascii_case(base));
+                if is_control && comp.eq_ignore_ascii_case("current_line") {
+                    return err(
+                        line,
+                        format!("CURRENT_LINE of table control {base} is read-only"),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `CONTROLS name TYPE TABLEVIEW USING SCREEN n.` (FR-017). Die Steuerstruktur wird als globale Struktur mit den
+    /// Komponenten `top_line`, `current_line`, `lines`, `left_col` angelegt (alle `i`). `current_line` ist
+    /// schreibgeschützt; das prüft die Zuweisung nicht (siehe Bericht). Ob `n` zu einer `TABLECONTROL` passt,
+    /// prüft `dynpro/check.rs`.
+    fn controls_decl(
+        &mut self,
+        toks: &[Token],
+        line: usize,
+        out: &mut Vec<Stmt>,
+    ) -> Result<(), CompileError> {
+        let is = |i: usize, w: &str| toks.get(i).is_some_and(|t| t.is_word(w));
+        let shape_ok = toks.len() == 7
+            && toks[1].kind == Kind::Word
+            && is(2, "TYPE")
+            && is(3, "TABLEVIEW")
+            && is(4, "USING")
+            && is(5, "SCREEN");
+        if !shape_ok {
+            return err(
+                line,
+                "Unsupported form of CONTROLS (expected: CONTROLS <name> TYPE TABLEVIEW USING SCREEN <number>)",
+            );
+        }
+        let name = word(&toks[1]).to_lowercase();
+        let screen = dynpro_number(&toks[6], line)?;
+        if self.controls.iter().any(|c| c.name == name) {
+            return err(line, format!("CONTROLS {name} is declared twice"));
+        }
+        if let Some(other) = self.controls.iter().find(|c| c.screen == screen) {
+            return err(
+                line,
+                format!(
+                    "Only one table control per DYNPRO: CONTROLS {} already uses SCREEN {screen:04}",
+                    other.name
+                ),
+            );
+        }
+        let fields = ["top_line", "current_line", "lines", "left_col"]
+            .into_iter()
+            .map(|f| (f.to_string(), Ty::Int))
+            .collect();
+        let idx = self.define_struct(&name, fields, line)?;
+        self.struct_field_types
+            .insert(idx, vec![FieldType::Other; 4]);
+        out.push(Stmt::Data {
+            name: name.clone(),
+            ty: Ty::Struct(idx),
+            line,
+        });
+        self.controls.push(ControlDecl { name, screen, line });
+        Ok(())
     }
 
     /// `CALL SCREEN n.` und `CALL SCREEN n STARTING AT x y [ENDING AT x2 y2].`
@@ -744,6 +822,83 @@ mod tests {
         assert!(errs[0]
             .message
             .contains("text symbol ID or variable is not supported yet"));
+    }
+
+    #[test]
+    fn controls_declares_a_control_structure_and_records_the_screen() {
+        let ir = stmts("CONTROLS tc_pos TYPE TABLEVIEW USING SCREEN 0100.\n");
+        assert_eq!(ir.controls.len(), 1);
+        assert_eq!(ir.controls[0].name, "tc_pos");
+        assert_eq!(ir.controls[0].screen, 100);
+        let idx = ir
+            .stmts
+            .iter()
+            .find_map(|s| match s {
+                Stmt::Data {
+                    name,
+                    ty: crate::lower::Ty::Struct(i),
+                    ..
+                } if name == "tc_pos" => Some(*i),
+                _ => None,
+            })
+            .expect("control structure TC_POS");
+        let names: Vec<&str> = ir.structs[idx]
+            .fields
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect();
+        assert_eq!(names, vec!["top_line", "current_line", "lines", "left_col"]);
+        assert!(ir.structs[idx]
+            .fields
+            .iter()
+            .all(|(_, t)| *t == crate::lower::Ty::Int));
+    }
+
+    #[test]
+    fn controls_with_wrong_shape_is_rejected() {
+        let errs = parse_source("CONTROLS tc_pos TYPE LIST USING SCREEN 0100.\n").unwrap_err();
+        assert!(errs[0].message.contains("Unsupported form of CONTROLS"));
+        let errs = parse_source("CONTROLS tc_pos TYPE TABLEVIEW USING SCREEN 0.\n").unwrap_err();
+        assert!(errs[0].message.contains("Dynpro number must be 1 to 9999"));
+    }
+
+    #[test]
+    fn second_controls_for_the_same_screen_is_rejected() {
+        let errs = parse_source(
+            "CONTROLS tc_a TYPE TABLEVIEW USING SCREEN 0100.\nCONTROLS tc_b TYPE TABLEVIEW USING SCREEN 0100.\n",
+        )
+        .unwrap_err();
+        assert!(errs[0]
+            .message
+            .contains("Only one table control per DYNPRO"));
+    }
+
+    #[test]
+    fn controls_declared_twice_is_rejected() {
+        let errs = parse_source(
+            "CONTROLS tc_a TYPE TABLEVIEW USING SCREEN 0100.\nCONTROLS tc_a TYPE TABLEVIEW USING SCREEN 0200.\n",
+        )
+        .unwrap_err();
+        assert!(errs[0].message.contains("CONTROLS tc_a is declared twice"));
+    }
+
+    #[test]
+    fn current_line_of_a_table_control_is_read_only() {
+        let errs = parse_source(
+            "CONTROLS tc_pos TYPE TABLEVIEW USING SCREEN 0100.\nSTART-OF-SELECTION.\n  tc_pos-current_line = 2.\n",
+        )
+        .unwrap_err();
+        assert!(errs[0]
+            .message
+            .contains("CURRENT_LINE of table control tc_pos is read-only"));
+    }
+
+    #[test]
+    fn top_line_of_a_table_control_is_writable() {
+        assert!(parse_source(
+            "CONTROLS tc_pos TYPE TABLEVIEW USING SCREEN 0100.\nSTART-OF-SELECTION.\n  tc_pos-top_line = 3.\n"
+        )
+        .is_ok());
     }
 
     #[test]
