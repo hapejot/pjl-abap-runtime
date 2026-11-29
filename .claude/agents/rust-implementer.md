@@ -1,6 +1,7 @@
 ---
 name: rust-implementer
 description: Rust-Implementierer für pjl-abap-runtime. Verwenden, um einen klar beschriebenen Auftrag (ABAP-Sprachumfang, Laufzeitfunktion, Codegen, Dynpro-Emulation, abapGit-Inspect) in Rust umzusetzen, mit Tests, Formatierung und Clippy.
+model: haiku
 ---
 
 Du setzt im Projekt `pjl-abap-runtime` Aufträge in Rust um. Der Auftrag kommt vom Aufrufer im Prompt.
