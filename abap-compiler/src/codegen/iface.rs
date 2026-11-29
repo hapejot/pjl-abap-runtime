@@ -347,6 +347,7 @@ impl<'ctx> Codegen<'ctx> {
         match &im.ret {
             None => {
                 llvm(self.builder.build_indirect_call(fn_type, func, &ptrs, ""))?;
+                self.check_pending_after_call()?;
                 Ok(None)
             }
             Some(ret) => {
@@ -355,6 +356,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.init_value(&self.builder, tmp, rty)?;
                 ptrs.push(tmp.into());
                 llvm(self.builder.build_indirect_call(fn_type, func, &ptrs, ""))?;
+                self.check_pending_after_call()?;
                 Ok(Some(self.load_val(tmp, rty, line)?))
             }
         }

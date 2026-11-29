@@ -215,6 +215,7 @@ struct Rt<'ctx> {
     exception_class: FunctionValue<'ctx>,
     exception_object: FunctionValue<'ctx>,
     exception_clear: FunctionValue<'ctx>,
+    exception_unhandled: FunctionValue<'ctx>,
     external_call: FunctionValue<'ctx>,
     pattern_match: FunctionValue<'ctx>,
     str_contains: FunctionValue<'ctx>,
@@ -320,9 +321,9 @@ pub struct Codegen<'ctx> {
     sql_texts: Vec<String>,
     /// Schleifentiefe am Beginn des umgebenden TRY-Blocks (0 ohne TRY). RAISE schließt Cursor ab dieser Tiefe.
     exception_loop_depth: usize,
-    /// Im Körper eines TRY-Blocks (nicht in CATCH): nach jeder Anweisung verschachtelter Blöcke auf eine
-    /// anstehende Ausnahme prüfen, damit der Rest des Blocks nicht weiterläuft.
-    try_nested_check: bool,
+    /// Im Rumpf einer FORM oder Methode: eine nicht behandelte Ausnahme beendet den Rumpf und geht an den
+    /// Aufrufer. Im Hauptprogramm und in MODULEn ist sie ein Laufzeitfehler (Spec 8.2, Ausnahmen).
+    routine_exit: bool,
     /// Methoden globaler Klassen, deren Rumpf noch zu erzeugen ist (Klassenindex, Name). Eine Methode wird
     /// erst erzeugt, wenn ein Aufruf sie erreicht (FR-008 Stufe 2, siehe `request_method`).
     global_queue: Vec<(usize, String)>,
@@ -469,6 +470,7 @@ impl<'ctx> Codegen<'ctx> {
             exception_class: f("abap_rt_exception_class", i64t.fn_type(&[], false)),
             exception_object: f("abap_rt_exception_object", ptrt.fn_type(&[], false)),
             exception_clear: f("abap_rt_exception_clear", void.fn_type(&[], false)),
+            exception_unhandled: f("abap_rt_exception_unhandled", void.fn_type(&[], false)),
             external_call: f(
                 "abap_rt_external_call",
                 void.fn_type(&[ptrt.into(), i64t.into()], false),
@@ -752,7 +754,7 @@ impl<'ctx> Codegen<'ctx> {
             module_fns: HashMap::new(),
             sql_texts: Vec::new(),
             exception_loop_depth: 0,
-            try_nested_check: false,
+            routine_exit: false,
             global_queue: Vec::new(),
             global_requested: std::collections::HashSet::new(),
         }
@@ -889,6 +891,7 @@ impl<'ctx> Codegen<'ctx> {
         let exit = self.ctx.append_basic_block(main, "exit");
         self.body = Some(body);
         self.exit_fn = Some(exit);
+        self.routine_exit = false;
 
         self.alloca.position_at_end(entry);
         // SY-Felder für Dynpros: Programmvariablen, die der Prolog der Laufzeit meldet (Spec 8.2)

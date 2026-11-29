@@ -89,14 +89,15 @@ impl FieldType {
         }
     }
 
-    /// Länge für `abap_rt_screen_field`: Zeichen bei c und n, Ziffern bei i (10) und p (2 × Bytes − 1).
+    /// Länge für `abap_rt_screen_field`: Zeichen bei c und n, Ziffern bei i (10), Bytes bei p (so die ABI
+    /// in `abap-rt/src/screen/abi.rs`; der Speicher des Feldes ist `bytes` lang, nicht 2 × Bytes − 1).
     pub fn abi_length(self) -> Option<usize> {
         match self {
             FieldType::Char(n) | FieldType::Numc(n) => Some(n),
             FieldType::Date => Some(10),
             FieldType::Time => Some(6),
             FieldType::Int => Some(10),
-            FieldType::Packed { bytes, .. } => Some(2 * bytes - 1),
+            FieldType::Packed { bytes, .. } => Some(bytes),
             FieldType::String | FieldType::Other => None,
         }
     }

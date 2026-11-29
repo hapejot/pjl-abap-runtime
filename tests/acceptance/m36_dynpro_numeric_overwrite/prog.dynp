@@ -1,0 +1,21 @@
+* Numerische Felder (i, DEC ze_betrag) überschreiben: alter Wert 12340 bzw. 0.00 (Befund 3, Spec 4.7)
+DYNPRO 0100
+  SIZE 20 80
+  TITLE 'Ueberschreiben'
+
+  TEXT 2 2 'Ganzzahl'
+  FIELD FI 2 24 INPUT
+  TEXT 4 2 'Betrag'
+  FIELD FP 4 24 INPUT
+
+  FLOW
+    PROCESS BEFORE OUTPUT
+      MODULE STATUS_0100
+    PROCESS AFTER INPUT
+      MODULE USER_COMMAND_0100
+  ENDFLOW
+ENDDYNPRO
+
+GUISTATUS STATUS_0100
+  FKEY F3  'Back'    CODE BACK   TYPE B
+ENDGUISTATUS

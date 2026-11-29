@@ -1,0 +1,16 @@
+' Negativer Wert in das i-Feld (12340 -> -1234), positiver DEC-Wert (0.00 -> 123.45), dann ENTER
+FIELD FI
+TYPE '-1234'
+FIELD FP
+TYPE '123.45'
+SNAPSHOT
+KEY ENTER
+SNAPSHOT
+' Kürzere Werte ohne Reste: 7 im i-Feld, Tab markiert den DEC-Wert, 1.00 ersetzt 123.45
+FIELD FI
+TYPE '7'
+KEY TAB
+TYPE '1.00'
+KEY ENTER
+SNAPSHOT
+KEY F3

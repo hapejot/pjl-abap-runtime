@@ -1,0 +1,17 @@
+Projektentscheidungen ohne Beleg im ABAP-Standard (Ausgabeformat der Beträge und Daten, Saldo, Belegnummer, Eingabe der Beträge im Dynpro, Umfang der Buchungen).
+
+Nicht aus dem ABAP-Standard belegt, daher hier geprüft:
+- Betragsausgabe mit WRITE: Dezimalpunkt fest, keine Tausendertrenner, Negativwert mit nachgestelltem Minus (z. B. "50500.00-"). Nach dem Standard richtet sich das nach dem Benutzerformat (z. B. "1.250,00" oder "1,250.00"). Der feste Punkt ist eine Projektfestlegung (doc/sprache.md, Abschnitt 1 und 7). Das Minus hinten ist nur für die Umwandlung nach Zeichen belegt (Spiegelseite, Stichwort Conversion type p), nicht für WRITE am System.
+- Datumsausgabe TT.MM.JJJJ (z. B. "01.11.2026") mit WRITE: Projektfestlegung (doc/sprache.md, Abschnitt 2, DATS). Im System abhängig vom Benutzer.
+- Tabulatoren zwischen Feldern einer WRITE-Kette: Projektfestlegung (doc/sprache.md, Abschnitt 7, Punkt 2). Die Spalten sind deshalb nicht bündig.
+- Saldo = Summe Soll minus Summe Haben, für Aktiv- und Passivkonten gleich. Die Kontoart A/P wird nur angezeigt, es gibt keinen Aktiv-/Passiv-Ausweis. Festlegung für ein einfaches Beispiel.
+- Anfangssaldo 0.00 im Kontoauszug: keine Vortragsbuchungen, keine Perioden. Festlegung.
+- Buchung mit einem Betrag: Soll und Haben sind automatisch gleich hoch. Die Anforderung "Buchung nur wenn Soll = Haben-Betrag" ist so umgesetzt. Annahme, nicht gegen ein Buchungsmodell belegt. Zusätzlich geprüft: Soll-Konto und Haben-Konto verschieden, Betrag größer 0, beide Konten vorhanden.
+- Belegnummer: höchste vorhandene Nummer plus 1, kein Nummernkreis. Die Spalte ist INT4 statt NUMC (wie kunnr in poc-crm). Festlegung.
+- Festschreibung: Gebuchte Belege können nicht geändert oder gelöscht werden (keine Storno-Funktion). Festlegung der Fachlogik.
+- Kontoauszug: Sortierung nach Buchungsdatum, dann Belegnummer. Laufender Saldo: Soll plus, Haben minus. Gegenkonto ist das jeweils andere Konto der Buchung.
+- Bilanz-Kontrolle "Summe Soll = Summe Haben": Die Kontrolle läuft über die Konten der Stammdaten. Eine Buchung auf ein fehlendes Konto würde die Kontrolle brechen, ist aber in dieser Anwendung nicht möglich. Der Text der Kontrolle ist Projektfestlegung.
+- Kontoauszug nur für das zuletzt angezeigte Konto (beim Verlassen mit F3), danach die Gesamtbilanz. Festlegung, weil der Bericht nach dem Dynpro läuft.
+- Anzeige und Eingabe der Dynpro-Beträge (Summen, Saldo, Betrag): DEC in Euro, rechtsbündig, Dezimaltrenner `.` fest (Projektfestlegung, doc/dynpro-spezifikation.md, Abschnitt 4.7). Die Breite der Felder (ze_betrag, 15 Stellen, 2 Nachkommastellen) ist nicht gegen ein SAP-Dynpro geprüft.
+- Restzeichen beim Überschreiben (Befund 3, behoben in abap-rt, doc/sprache.md, Abschnitt 5k): Numerische Felder werden beim Betreten markiert, das erste Zeichen ersetzt den Inhalt. Das Eingabeskript löscht deshalb nicht mehr vorher. Die Markierungsregel selbst ist eine Projektfestlegung und nicht gegen SAP belegt.
+- Datenbankwerte für Beträge als Text (doc/sql-spezifikation.md, Abschnitt "Werte": DEC geht als Zeichenkette). Der Lauf hat die Beträge exakt gelesen und geschrieben.

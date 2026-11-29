@@ -295,6 +295,9 @@ Die F-Taste-Zuordnung hängt am GUI-Status, nicht am Dynpro.
 ### 6.3 Eingabe im Terminal
 
 - Druckbare Zeichen überschreiben das Feld ab dem Cursor.
+- Ein `i`- oder `p`-Feld, das per Tab, Shift+Tab, `FIELD` oder beim ersten Tastendruck betreten wird, ist markiert:
+  das erste gültige Zeichen ersetzt den ganzen Inhalt, Backspace oder Delete löschen ihn. Pfeiltasten und jede
+  andere Taste heben die Markierung auf (Annahme, siehe `doc/sprache.md` Abschnitt 5k; SAP-Standard nicht belegt).
 - Backspace links, Delete unter dem Cursor, Pfeiltasten innerhalb des Feldes und zwischen Feldern.
 - Ein Zeichen, das das Feld überlaufen würde, wird abgewiesen.
 - Ein Zeichen, das nicht zum Typ passt (Buchstabe in `n`), wird sofort abgewiesen.

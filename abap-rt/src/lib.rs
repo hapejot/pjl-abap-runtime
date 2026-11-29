@@ -96,6 +96,15 @@ pub extern "C" fn abap_rt_exception_clear() {
     EXCEPTION_OBJECT.store(0, Ordering::SeqCst);
 }
 
+/// Laufzeitfehler: Ausnahme ist nicht behandelt (UNCAUGHT_EXCEPTION). Beendet das Programm mit Status 1.
+/// Der Aufruf geht von einer Stelle aus, an der keine Behandlung mehr folgt (Hauptprogramm, MODULE).
+#[no_mangle]
+pub extern "C" fn abap_rt_exception_unhandled() -> ! {
+    let _ = io::stdout().flush();
+    eprintln!("Runtime error: uncaught exception (UNCAUGHT_EXCEPTION)");
+    std::process::exit(1)
+}
+
 /// # Safety
 /// `name` zeigt auf `len` UTF-16-Einheiten.
 #[no_mangle]

@@ -10,42 +10,68 @@ impl<'ctx> Codegen<'ctx> {
         for s in stmts {
             let result = self.emit_stmt(s);
             self.collect(result);
-            if self.try_nested_check {
-                let check = self.check_pending_in_try();
-                self.collect(check);
-            }
+            let check = self.check_pending_after_stmt();
+            self.collect(check);
         }
         Ok(())
     }
 
-    /// Nach einer Anweisung in einem verschachtelten Block des TRY-Körpers: liegt eine Ausnahme vor (aus einem
-    /// Methodenaufruf etwa), werden die Cursor der Schleifen innerhalb des TRY-Blocks geschlossen und der Ablauf
-    /// springt zur Behandlung. Die Anweisungen danach laufen nicht weiter (Spezifikation, Abschnitt 6.2 und 10).
-    fn check_pending_in_try(&mut self) -> CResult<()> {
-        let Some(dispatch) = self.exception_target else {
-            return Ok(());
-        };
+    /// Nach einer Anweisung: liegt eine Ausnahme vor (aus einem Methodenaufruf etwa), wird der Ablauf an dieser
+    /// Stelle beendet und die Ausnahme weitergereicht. Die Anweisungen danach laufen nicht weiter
+    /// (Spezifikation, Abschnitt 6.2 und 10).
+    fn check_pending_after_stmt(&mut self) -> CResult<()> {
+        self.check_pending()
+    }
+
+    /// Nach dem Aufruf einer FORM oder Methode: der Aufruf kann eine Ausnahme hinterlassen. Sie wird im Aufrufer
+    /// behandelt oder weitergereicht; der Rest der Anweisung läuft dann nicht.
+    pub(super) fn check_pending_after_call(&mut self) -> CResult<()> {
+        self.check_pending()
+    }
+
+    /// Prüft das Ausnahme-Flag und reicht eine anstehende Ausnahme an dieser Stelle weiter.
+    fn check_pending(&mut self) -> CResult<()> {
         if !self.current_open() {
             return Ok(());
         }
-        let raised = self.new_block("try_nested_raised")?;
-        let next = self.new_block("try_nested_next")?;
+        let raised = self.new_block("exception_raised")?;
+        let next = self.new_block("exception_next")?;
         let pending = self.call_int(self.rt.exception_pending, &[])?;
         let condition = llvm(self.builder.build_int_compare(
             IntPredicate::NE,
             pending,
             self.i32t.const_zero(),
-            "exception_pending_nested",
+            "exception_pending_check",
         ))?;
         llvm(
             self.builder
                 .build_conditional_branch(condition, raised, next),
         )?;
         self.builder.position_at_end(raised);
-        let depth = self.exception_loop_depth;
-        self.close_cursors(depth)?;
-        llvm(self.builder.build_unconditional_branch(dispatch))?;
+        self.propagate_exception()?;
         self.builder.position_at_end(next);
+        Ok(())
+    }
+
+    /// Reicht eine Ausnahme an der aktuellen Stelle weiter. Der Block endet danach.
+    /// - Im TRY-Körper oder im CLEANUP eines inneren TRY: Cursor der Schleifen innerhalb des äußeren TRY
+    ///   schließen, Sprung zur Behandlung.
+    /// - Im Rumpf einer FORM oder Methode ohne TRY: alle Cursor der Routine schließen, Rumpf verlassen.
+    /// - Im Hauptprogramm oder in einem MODULE: nicht behandelt, Laufzeitfehler (UNCAUGHT_EXCEPTION).
+    pub(super) fn propagate_exception(&mut self) -> CResult<()> {
+        if let Some(dispatch) = self.exception_target {
+            let depth = self.exception_loop_depth;
+            self.close_cursors(depth)?;
+            llvm(self.builder.build_unconditional_branch(dispatch))?;
+            return Ok(());
+        }
+        if let (true, Some(exit)) = (self.routine_exit, self.exit_fn) {
+            self.close_cursors(0)?;
+            llvm(self.builder.build_unconditional_branch(exit))?;
+            return Ok(());
+        }
+        self.call_void(self.rt.exception_unhandled, &[])?;
+        llvm(self.builder.build_unreachable())?;
         Ok(())
     }
 
@@ -267,21 +293,15 @@ impl<'ctx> Codegen<'ctx> {
                         self.i64t.const_int(class_idx as u64 + 1, false).into(),
                     ],
                 )?;
-                let Some(target) = self.exception_target.or(self.exit_fn) else {
-                    return err(*line, "RAISE EXCEPTION without jump target");
-                };
-                // Cursor der Schleifen innerhalb des TRY-Blocks schließen, bevor die Ausnahme springt
-                let depth = self.exception_loop_depth;
-                self.close_cursors(depth)?;
-                llvm(self.builder.build_unconditional_branch(target))?;
+                self.propagate_exception()?;
                 self.open_dead_block()
             }
             Stmt::Try {
                 body,
                 catches,
                 cleanup,
-                line,
-            } => self.emit_try(body, catches, cleanup, *line),
+                ..
+            } => self.emit_try(body, catches, cleanup),
             Stmt::Return { .. } => {
                 let Some(exit) = self.exit_fn else {
                     return err(0, "RETURN without routine");
@@ -1200,7 +1220,6 @@ impl<'ctx> Codegen<'ctx> {
         body: &[Stmt],
         catches: &[CatchClause],
         cleanup: &[Stmt],
-        line: usize,
     ) -> CResult<()> {
         let dispatch = self.new_block("exception_dispatch")?;
         let continuation = self.new_block("try_done")?;
@@ -1209,30 +1228,12 @@ impl<'ctx> Codegen<'ctx> {
         self.exception_target = Some(dispatch);
         self.exception_loop_depth = self.loops.len();
         let try_mark = self.innermost_mark();
-        let outer_nested = self.try_nested_check;
-        self.try_nested_check = true;
 
         for statement in body {
             self.emit_stmt(statement)?;
-            if self.builder.get_insert_block().is_none() {
-                break;
-            }
-            let next = self.new_block("try_next")?;
-            let pending = self.call_int(self.rt.exception_pending, &[])?;
-            let condition = llvm(self.builder.build_int_compare(
-                IntPredicate::NE,
-                pending,
-                self.i32t.const_zero(),
-                "exception_pending",
-            ))?;
-            llvm(
-                self.builder
-                    .build_conditional_branch(condition, dispatch, next),
-            )?;
-            self.builder.position_at_end(next);
+            self.check_pending_after_stmt()?;
         }
         // Ab hier gilt der Körper nicht mehr: CATCH und CLEANUP springen zum äußeren Ziel
-        self.try_nested_check = outer_nested;
         self.exception_target = outer_target;
         self.exception_loop_depth = outer_depth;
         self.br_if_open(continuation)?;
@@ -1306,13 +1307,10 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.position_at_end(next_test);
         }
         self.emit_block(cleanup)?;
-        let target = outer_target.or(self.exit_fn).ok_or_else(|| CompileError {
-            line,
-            message: "Unhandled exception without jump target".into(),
-        })?;
-        // Cursor der Schleifen, die außerhalb des TRY-Blocks liegen und verlassen werden
-        self.close_cursors(outer_depth)?;
-        self.br_if_open(target)?;
+        // Nicht behandelt: an das äußere TRY weiterreichen, sonst an den Rumpf-Ausgang oder als Laufzeitfehler
+        if self.current_open() {
+            self.propagate_exception()?;
+        }
         self.builder.position_at_end(continuation);
         Ok(())
     }

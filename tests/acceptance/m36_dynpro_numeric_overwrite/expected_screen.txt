@@ -1,0 +1,75 @@
+Ueberschreiben                                                                  
+                                                                                
+ Ganzzahl              -1234                                                    
+                                                                                
+ Betrag                123.45                                                   
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Back                                                                         
+                                                                                
+                                                                                
+----
+Ueberschreiben                                                                  
+                                                                                
+ Ganzzahl                    1234-                                              
+                                                                                
+ Betrag                       123.45                                            
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Back                                                                         
+                                                                                
+                                                                                
+----
+Ueberschreiben                                                                  
+                                                                                
+ Ganzzahl                       7                                               
+                                                                                
+ Betrag                         1.00                                            
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Back                                                                         
+                                                                                
+                                                                                
+----

@@ -71,6 +71,7 @@ impl<'ctx> Codegen<'ctx> {
         self.exception_target = None;
         self.exception_loop_depth = 0;
         self.in_form = false;
+        self.routine_exit = false;
         self.body = Some(body);
         self.exit_fn = Some(exit);
         self.self_ctx = None;
@@ -110,6 +111,7 @@ impl<'ctx> Codegen<'ctx> {
         self.exception_target = None;
         self.exception_loop_depth = 0;
         self.in_form = true;
+        self.routine_exit = true;
         self.body = Some(body);
         self.exit_fn = Some(exit);
         self.self_ctx = None;
@@ -207,7 +209,8 @@ impl<'ctx> Codegen<'ctx> {
             return err(line, format!("FORM '{name}' is not defined"));
         };
         let ptrs = self.arg_ptrs(args, &sig.params, name, line)?;
-        self.call_void(sig.f, &ptrs)
+        self.call_void(sig.f, &ptrs)?;
+        self.check_pending_after_call()
     }
 
     /// Methodenaufruf als Statement: Rückgabewert (falls vorhanden) wird verworfen.
@@ -315,6 +318,7 @@ impl<'ctx> Codegen<'ctx> {
         match mi.ret {
             None => {
                 self.call_void(mi.f, &ptrs)?;
+                self.check_pending_after_call()?;
                 Ok(None)
             }
             Some(rty) => {
@@ -322,6 +326,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.init_value(&self.builder, tmp, rty)?;
                 ptrs.push(tmp.into());
                 self.call_void(mi.f, &ptrs)?;
+                self.check_pending_after_call()?;
                 Ok(Some(self.load_val(tmp, rty, line)?))
             }
         }

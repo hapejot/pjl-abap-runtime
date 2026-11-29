@@ -1,0 +1,13 @@
+[connections.DEFAULT]
+adapter = "sqlite"
+path = 'finance.sqlite'
+
+[tables.ZKONTO]
+connection = "DEFAULT"
+target = "zkonto"
+key = ["KONTO"]
+
+[tables.ZBUCHUNG]
+connection = "DEFAULT"
+target = "zbuchung"
+key = ["BELEGNR"]

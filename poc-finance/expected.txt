@@ -1,0 +1,19 @@
+Finanz-Bericht
+Kontoauszug Konto	 	1200      	 	Bankkonto Girokonto                     	 	A
+Anfangssaldo	 	0.00
+01.11.2026	 	Beleg	 	         1	 	Einlage Eigenkapital                              	 	Gegenkonto	 	1800      	 	Soll 	 	50000.00	 	Saldo	 	50000.00
+15.11.2026	 	Beleg	 	         5	 	Zahlung Kunde 1                                   	 	Gegenkonto	 	1600      	 	Soll 	 	3200.00	 	Saldo	 	53200.00
+20.11.2026	 	Beleg	 	         6	 	Lieferant bezahlt                                 	 	Gegenkonto	 	2000      	 	Haben	 	1800.00	 	Saldo	 	51400.00
+28.11.2026	 	Beleg	 	         8	 	Bankgebuehren                                     	 	Gegenkonto	 	6000      	 	Haben	 	35.50	 	Saldo	 	51364.50
+28.11.2026	 	Beleg	 	         9	 	Test Buchung                                      	 	Gegenkonto	 	1600      	 	Soll 	 	123.45	 	Saldo	 	51487.95
+Endsaldo	 	51487.95
+Gesamtbilanz
+1000      	 	Kasse                                   	 	A	 	Soll	 	750.00	 	Haben	 	0.00	 	Saldo	 	750.00
+1200      	 	Bankkonto Girokonto                     	 	A	 	Soll	 	53323.45	 	Haben	 	1835.50	 	Saldo	 	51487.95
+1600      	 	Forderungen aus Lieferungen             	 	A	 	Soll	 	3200.00	 	Haben	 	3323.45	 	Saldo	 	123.45-
+1800      	 	Eigenkapital                            	 	P	 	Soll	 	0.00	 	Haben	 	50500.00	 	Saldo	 	50500.00-
+2000      	 	Verbindlichkeiten aus Lieferungen       	 	P	 	Soll	 	1800.00	 	Haben	 	1800.00	 	Saldo	 	0.00
+4000      	 	Umsatzerloese                           	 	P	 	Soll	 	0.00	 	Haben	 	3450.00	 	Saldo	 	3450.00-
+6000      	 	Materialaufwand                         	 	A	 	Soll	 	1835.50	 	Haben	 	0.00	 	Saldo	 	1835.50
+Summe Soll	 	60908.95	 	Summe Haben	 	60908.95
+Kontrolle: Summe Soll = Summe Haben

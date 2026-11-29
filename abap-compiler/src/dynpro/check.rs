@@ -861,7 +861,8 @@ ENDGUISTATUS
             bytes: 3,
             decimals: 2,
         };
-        assert_eq!(packed.abi_length(), Some(5));
+        // Länge in Bytes (ABI): der Speicher ist 3 Bytes lang, nicht 2 × 3 − 1 Ziffern
+        assert_eq!(packed.abi_length(), Some(3));
         assert_eq!(packed.width(), Some(7));
         assert_eq!(FieldType::String.abi_code(), None);
     }

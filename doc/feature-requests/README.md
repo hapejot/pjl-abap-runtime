@@ -1,18 +1,18 @@
 # Feature-Requests an den Compiler
 
-Stand: 2026-11-28. Hier stehen Funktionen, die echtes ABAP hat und `abapc` noch fehlen. Ein Request
+Stand: 2026-11-29. Hier stehen Funktionen, die echtes ABAP hat und `abapc` noch fehlen. Ein Request
 entsteht, wenn ein Beispiel (poc-crm, poc-finance) an einer Lücke hängt. Die Umsetzung entscheidet der
 Nutzer. Der Compiler wird nicht still erweitert.
 
 ## Index
 
-| Nr | Titel | Beispiel | Status |
-|---|---|---|---|
-| [FR-001](FR-001-interfaces-und-factory.md) | Interfaces als Referenztyp, `CREATE OBJECT ... TYPE`, Factory für DAOs | poc-crm | umgesetzt (Stufe 1 Compiler, Stufe 2 Factory im Beispiel) |
-| [FR-002](FR-002-tabellen-als-parameter.md) | Interne Tabellen als Methodenparameter und Klassenattribute | poc-crm | umgesetzt (Stufen 1 bis 3; Einschränkungen siehe FR-002) |
-| [FR-003](FR-003-verkettete-aufrufe-und-komponentenzugriff.md) | Verkettete Methodenaufrufe, Komponentenzugriff auf Objektattribute | poc-crm | umgesetzt (Einschränkungen siehe FR-003) |
-| [FR-004](FR-004-zahl-in-zeichenfeld.md) | Zuweisung einer Zahl an ein Zeichenfeld (eigene Regel nach SAP-Testlauf, kein `WRITE`) | poc-crm | umgesetzt (Offenes siehe FR-004; Beispiel poc-crm nicht geändert) |
-| [FR-005](FR-005-konvertierungsroutinen.md) | Konvertierungsroutinen für Ausgabe und Eingabe (Domäne) | offen, Beispiel noch nicht untersucht | umgesetzt (Stufe 1: `ALPHA` bei `WRITE`, Eingabe und Dynpro offen; siehe FR-005) |
+| Nr                                                            | Titel                                                                                  | Beispiel                              | Status                                                                           |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------- |
+| [FR-001](FR-001-interfaces-und-factory.md)                    | Interfaces als Referenztyp, `CREATE OBJECT ... TYPE`, Factory für DAOs                 | poc-crm                               | umgesetzt (Stufe 1 Compiler, Stufe 2 Factory im Beispiel)                        |
+| [FR-002](FR-002-tabellen-als-parameter.md)                    | Interne Tabellen als Methodenparameter und Klassenattribute                            | poc-crm                               | umgesetzt (Stufen 1 bis 3; Einschränkungen siehe FR-002)                         |
+| [FR-003](FR-003-verkettete-aufrufe-und-komponentenzugriff.md) | Verkettete Methodenaufrufe, Komponentenzugriff auf Objektattribute                     | poc-crm                               | umgesetzt (Einschränkungen siehe FR-003)                                         |
+| [FR-004](FR-004-zahl-in-zeichenfeld.md)                       | Zuweisung einer Zahl an ein Zeichenfeld (eigene Regel nach SAP-Testlauf, kein `WRITE`) | poc-crm                               | umgesetzt (Offenes siehe FR-004; Beispiel poc-crm nicht geändert)                |
+| [FR-005](FR-005-konvertierungsroutinen.md)                    | Konvertierungsroutinen für Ausgabe und Eingabe (Domäne)                                | offen, Beispiel noch nicht untersucht | umgesetzt (Stufe 1: `ALPHA` bei `WRITE`, Eingabe und Dynpro offen; siehe FR-005) |
 
 | [FR-006](FR-006-append-auf-objektattribut.md) | `APPEND` auf ein Tabellenattribut eines Objekts (stiller Laufzeitabbruch, Exit 78) | keines direkt (Mock-Prüfung) | umgesetzt (Fehlerfälle für Zeilentyp sind Projektfestlegung; siehe FR-006) |
 | [FR-007](FR-007-ddic-typen-vollstaendig.md) | DDIC-Typen aus dem Paket vollständig als TYPE nutzen (Basistypen, INCLUDE, Tabellentypen) | keines direkt | umgesetzt (Stufen 1 und 2, Dynpro für Datenelemente; Einschränkungen siehe FR-007) |
@@ -23,6 +23,7 @@ Nutzer. Der Compiler wird nicht still erweitert.
 | [FR-013](FR-013-gleitkomma-fltp.md) | Gleitkommatyp FLTP | keines direkt | offen |
 | [FR-014](FR-014-bytetypen-raw-rawstring-xstring.md) | Bytetypen RAW, RAWSTRING, XSTRING | keines direkt | offen |
 | [FR-015](FR-015-waehrung-und-menge-curr-quan.md) | Währungs- und Mengenfelder CURR und QUAN (Referenzfeld) | keines direkt | offen |
+| [FR-016](FR-016-dec-in-text.md) | Gepackte Zahlen (DEC, `p`) in Zeichenketten umwandeln (String-Template, WRITE TO, Zuweisung an `c`) | poc-finance | offen |
 | [FR-011](FR-011-datum-initialwert.md) | Initialwert des Datumstyps `d` (DATS) wie in ABAP (`00000000` bei der Deklaration, nicht erst nach `CLEAR`) | poc-crm (`abschluss`) | umgesetzt |
 
 Reihenfolge der Umsetzung (festgelegt vom Nutzer, 2026-11-28): FR-002, FR-003, FR-001, FR-004, FR-005.
@@ -81,6 +82,9 @@ hier festgehalten, bis sie behoben sind.
   in `elem_of` (`abap-compiler/src/lower/decl.rs`) still auf `i` (`Ty::Int`, 4 Byte) abgebildet. Bereich und Typ sind
   dann falsch, ohne Meldung. Beim Lesen des Quelltextes gefunden, nicht ausgeführt. Nicht Teil von FR-007 (dort geht
   es um DDIC-Typen), daher nicht geändert. Status: offen. Fix-Art offen: wie FR-007 (Abweisung) oder Breitenstufen.
+  Zusatz 2026-11-29 (Probe): `DATA x TYPE p LENGTH 8 DECIMALS 2.` wird ebenfalls als `i` übersetzt (`1250.` ergibt
+  `1250`, Zuweisung von Text meldet `Text cannot be assigned to an integer field`). Die DDIC-Form `ze_betrag` (`DEC`)
+  ist dagegen echtes `p`. Der Standard kennt `TYPE p DECIMALS 2` (Spiegelseite, Beispiel `abenstring_template_number_abexa`).
 - **B-7 (unklare Ablehnung)**: Eine lokale Variable in einer Methode mit dem Namen einer globalen Variable wird mit
   `Field 'ls' is already declared` abgelehnt. In ABAP verdeckt die lokale Variable die globale. Beobachtet am
   2026-11-28 bei `tests/acceptance/m25_ttyp_param_attr` (Erstfassung). Status: offen.
@@ -94,6 +98,24 @@ hier festgehalten, bis sie behoben sind.
   `self_parameter_by_value_without_ref_to_is_a_translation_error`, `self_reference_with_ref_to_is_allowed`.
   Annahme: Die Regel stammt aus dem Standard (Drittquelle OO615, nicht im System geprüft). Zum Wortlaut der
   Meldung siehe `doc/sprache.md`, Abschnitt 5g.
+- **B-9 (Laufzeitfehler, Dynpro mit DEC)**: Ein Dynpro-Feld mit DEC-Typ (DDIC `ze_betrag`) bricht zur Laufzeit mit
+  `Runtime error: invalid packed number` ab. Das gilt auch bei Wert 0 und auch als `INPUT`. Ein Feld vom Typ `i` im selben
+  Dynpro läuft. Reproduziert am 2026-11-29 mit `DATA fsoll TYPE ze_betrag.` und `FIELD FSOLL 2 24 OUTPUT` in einem
+  Dynpro 0100 (Minimalfall, Anzeige eines Wertes, Zurück mit F3). `doc/dynpro-spezifikation.md`, Abschnitt 4.7, sieht DEC
+  im Dynpro vor. Stelle: Übertragung des Dynpro-Feldes in der Laufzeit (`abap-rt`, Screen) oder im Codegen (vermutet, nicht
+  eingegrenzt). Status: umgesetzt, Fall `m36_dynpro_dec_field`. Workaround in `poc-finance` entfernt (Beträge wieder als DEC im Dynpro).
+- **B-10 (stille Ausnahme, Abbruch fehlt)**: Eine Ausnahme wird nur in der Methode mit dem `TRY`-Block sauber beendet.
+  Wird sie zwei Aufrufebenen tiefer ausgelöst (`TRY` in A, Aufruf von B, B ruft C auf, C führt `RAISE EXCEPTION` aus),
+  führt B die Anweisungen nach dem Aufruf von C noch aus. Reproduziert am 2026-11-29: Eine Probe mit `WRITE` in B nach
+  dem Aufruf erscheint trotz Ausnahme in der Ausgabe. Im Beispiel `poc-finance` hat dadurch der Service eine Buchung
+  trotz der Fehlermeldung (Soll = Haben) geschrieben. Zweiter Teil: Eine nicht gefangene Ausnahme (ohne `TRY`) bricht das
+  Programm nicht ab, sondern läuft weiter. Die Doku sagt: Der Aufrufer endet sofort (`abapraise_exception`, Spiegelseite),
+  und nicht behandelte Ausnahmen führen zu einem Laufzeitfehler (`abenabap_exceptions`, Spiegelseite). Status: umgesetzt, Fälle `m36_exception_two_levels`, `m36_exception_no_match_passes_up`,
+  `m36_error_exception_unhandled_method`.
+  Workaround in `poc-finance` entfernt (Prüfung wieder im Service).
+- **B-11 (Laufzeitabbruch bei übersetzter Anweisung)**: `WRITE lv_p TO lv_c.` wird übersetzt. Zur Laufzeit bricht das
+  Programm mit `abapc runtime: external function module 'write_to' not implemented` ab, Exit 78. Gleiche Art wie B-4.
+  Reproduziert am 2026-11-29 mit einem `DEC`-Feld. Status: offen. Gehört zur Lücke in FR-016.
 
 ## Vorlage
 

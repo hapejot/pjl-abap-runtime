@@ -588,6 +588,54 @@ Projektfestlegung (Übersetzungsfehler statt stillem Verwerfen):
 | `m32_error_char_to_struct` | `Character value can only be assigned to a flat structure of character fields (not supported yet)` | Projektfestlegung für eine Struktur mit `i`-Komponente. Die Fehlerart der SAP-Regel ist nicht belegt |
 | `m32_error_string_to_struct` | `String cannot be assigned to a structure (not supported yet)` | Projektfestlegung, Verhalten nicht belegt |
 
+## 5j. Ausnahmen über Aufrufebenen (B-10)
+
+Eine Ausnahme, die in einer FORM oder Methode ausgelöst wird (`RAISE EXCEPTION`, auch in einer aufgerufenen
+Routine), beendet die Anweisung und den Rumpf an jeder Ebene, bis ein passendes `CATCH` sie fängt. Die Anweisungen
+danach laufen nicht. Ein `CATCH`, das nicht passt, reicht die Ausnahme an den Aufrufer weiter. Eine Ausnahme ohne
+Behandlung im Hauptprogramm oder in einem MODULE ist ein Laufzeitfehler mit Programmabbruch (Exit-Code 1).
+
+Belegt über die Keyword-Doku (Ausschnitte, Volltext nicht gelesen): Unbehandelte Ausnahmen werden an den Aufrufer
+weitergereicht, bis ein `CATCH` sie fängt oder ein Laufzeitfehler entsteht (abenexceptions_procedures,
+abapraise_exception_class). Nicht belegt: Dass die Anweisungen nach dem Aufruf nicht laufen, folgt aus dem Abbruch;
+der Wortlaut ist nicht geprüft.
+
+Annahme, nicht belegt: Der Dump-Name `UNCAUGHT_EXCEPTION` stammt aus einer Community-Quelle, nicht aus der Doku
+und nicht aus ST22. Die Meldung `Runtime error: uncaught exception (UNCAUGHT_EXCEPTION)` ist eine Projektfestlegung
+für den Abbruch (Laufzeitfunktion `abap_rt_exception_unhandled`). Sie enthält nicht den Klassennamen.
+
+| Akzeptanzfall | Ausgabe bzw. Fehler | Quelle |
+|---|---|---|
+| `m36_exception_two_levels` | `in B`, `caught in A`, `end` (Rest von B und die Anweisung nach dem TRY werden nicht ausgeführt) | Keyword-Doku (Propagation); Abbruch der Anweisungen nach dem Aufruf: Folgerung |
+| `m36_exception_no_match_passes_up` | `caught in A` (das nicht passende CATCH in B fängt nicht, B wird verlassen) | Keyword-Doku (Propagation über nicht passendes CATCH) |
+| `m36_error_exception_unhandled_method` | `before` auf stdout, Laufzeitfehler mit Exit 1 | Laufzeitfehler belegt; Dump-Name und Meldungswortlaut Projektfestlegung |
+
+## 5k. DEC im Dynpro (B-9)
+
+Ein Feld mit DEC-Typ (`p`) hat im Speicher die Bytezahl aus dem Typ (`INTLEN` oder `LENG / 2 + 1`). Die ABI
+`abap_rt_screen_field` erhält die Länge in Bytes (`abap-rt/src/screen/abi.rs`, Kommentar zu `length`). Der Compiler
+übergab vorher 2 × Bytes − 1 (Ziffern), wodurch die Laufzeit über das Feld hinaus las und mit
+`invalid packed number` abbrach. Die Anzeige folgt Abschnitt 4.7 der Dynpro-Spezifikation: rechtsbündig mit
+Nachkommastellen, Dezimaltrenner `.`.
+
+| Akzeptanzfall | Ausgabe bzw. Anzeige | Quelle |
+|---|---|---|
+| `m36_dynpro_dec_field` | `haben ok`, `soll null`; Anzeige `0.00` (OUTPUT) und `12.00` (INPUT, per ENTER zurückgelesen), rechtsbündig | Dynpro-Spezifikation 4.7 (Anzeige); ABAP-Standard für die Zuweisung und den Vergleich mit Ganzzahl |
+
+Befund 3 (Überschreiben im rechtsbündigen numerischen Feld): Vorher blieben Restzeichen des alten Wertes stehen
+(`i` mit `-1234` über `12340` ergab `-123412340`), und ein `.` aus dem alten Wert blockierte die Eingabe im
+DEC-Feld. Behoben in der Laufzeit (`abap-rt/src/screen/input.rs`): Ein `i`- oder `p`-Feld, das per Tab, `FIELD`
+oder beim ersten Tastendruck betreten wird, ist markiert; das erste Zeichen ersetzt den Inhalt.
+
+| Akzeptanzfall | Anzeige | Quelle |
+|---|---|---|
+| `m36_dynpro_numeric_overwrite` | nach ENTER `      1234-` (i, Vorzeichen hinten) und `123.45` (DEC), rechtsbündig; danach `7` und `1.00`; Ausgabe `int 7`, `dec 1` | Dynpro-Spezifikation 4.7 (Anzeige, Vorzeichen hinten bei `i`); Zuweisung und Vergleich mit Ganzzahl nach ABAP-Standard |
+
+Annahme, nicht belegt: Die Markierung beim Betreten eines numerischen Feldes ist eine Projektfestlegung. Die
+SAP-Standardregel für numerische Felder ist nicht belegt; das Markieren beim Tab-Eintritt ist in SAP GUI eine
+optionale Einstellung (Quelle: SAP-Hilfe 4.6C, Cursor-Optionen). Zeichenfelder (`c`) sind nicht geändert und
+überschreiben weiterhin ab dem Cursor.
+
 ## 6. Ausgabe
 
 - `WRITE` schreibt Felder hintereinander auf dieselbe Zeile. `/` beginnt eine neue Zeile

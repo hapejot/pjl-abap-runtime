@@ -1,0 +1,650 @@
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1000                                                     
+                                                                                
+ Bezeichnung           Kasse                                                    
+                                                                                
+ Kontoart (A/P)        A                                                        
+                                                                                
+ Anzahl Buchungen               2                                               
+                                                                                
+ Summe Soll (EUR)                 750.00                                        
+ Summe Haben (EUR)                  0.00                                        
+ Saldo S-H (EUR)                  750.00                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1200                                                     
+                                                                                
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ Kontoart (A/P)        A                                                        
+                                                                                
+ Anzahl Buchungen               4                                               
+                                                                                
+ Summe Soll (EUR)               53200.00                                        
+ Summe Haben (EUR)               1835.50                                        
+ Saldo S-H (EUR)                51364.50                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Buchungen                                                    
+ Konto                 1200                                                     
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ BUCHUNG                                                                        
+ Belegnummer                    1                                               
+ Datum TT.MM.JJJJ      01.11.2026                                               
+ Buchungstext          Einlage Eigenkapital                                     
+ Soll-Konto            1200                                                     
+ Haben-Konto           1800                                                     
+ Betrag (EUR)                   50000.00                                        
+ Position              1 von 4                                                  
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch             
+                                                                                
+                                                                                
+----
+Finanzbuchhaltung: Buchungen                                                    
+ Konto                 1200                                                     
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ BUCHUNG                                                                        
+ Belegnummer                    5                                               
+ Datum TT.MM.JJJJ      15.11.2026                                               
+ Buchungstext          Zahlung Kunde 1                                          
+ Soll-Konto            1200                                                     
+ Haben-Konto           1600                                                     
+ Betrag (EUR)                    3200.00                                        
+ Position              2 von 4                                                  
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch             
+                                                                                
+                                                                                
+----
+Finanzbuchhaltung: Buchungen                                                    
+ Konto                 1200                                                     
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ BUCHUNG                                                                        
+ Belegnummer                    0                                               
+ Datum TT.MM.JJJJ      28.11.2026                                               
+ Buchungstext          Test Buchung                                             
+ Soll-Konto            1200                                                     
+ Haben-Konto           1600                                                     
+ Betrag (EUR)          123.45                                                   
+ Position              neu                                                      
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch             
+                                                                                
+                                                                                
+----
+Finanzbuchhaltung: Buchungen                                                    
+ Konto                 1200                                                     
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ BUCHUNG                                                                        
+ Belegnummer                    9                                               
+ Datum TT.MM.JJJJ      28.11.2026                                               
+ Buchungstext          Test Buchung                                             
+ Soll-Konto            1200                                                     
+ Haben-Konto           1600                                                     
+ Betrag (EUR)                     123.45                                        
+ Position              5 von 5                                                  
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Buchung gebucht.                                                               
+                                                                                
+F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch             
+                                                                                
+                                                                                
+----
+Finanzbuchhaltung: Buchungen                                                    
+ Konto                 1200                                                     
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ BUCHUNG                                                                        
+ Belegnummer                    0                                               
+ Datum TT.MM.JJJJ      01.12.2026                                               
+ Buchungstext          Gleich                                                   
+ Soll-Konto            1200                                                     
+ Haben-Konto           1200                                                     
+ Betrag (EUR)                       1.00                                        
+ Position              neu                                                      
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Soll- und Haben-Konto müssen verschieden sein.                                 
+                                                                                
+F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch             
+                                                                                
+Eingabe prüfen                                                                  
+----
+Finanzbuchhaltung: Buchungen                                                    
+ Konto                 1200                                                     
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ BUCHUNG                                                                        
+ Belegnummer                    0                                               
+ Datum TT.MM.JJJJ      01.12.2026                                               
+ Buchungstext          Gleich                                                   
+ Soll-Konto            1200                                                     
+ Haben-Konto           9999                                                     
+ Betrag (EUR)                       1.00                                        
+ Position              neu                                                      
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Haben-Konto existiert nicht.                                                   
+                                                                                
+F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch             
+                                                                                
+                                                                                
+----
+Finanzbuchhaltung: Buchungen                                                    
+ Konto                 1200                                                     
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ BUCHUNG                                                                        
+ Belegnummer                    0                                               
+ Datum TT.MM.JJJJ      02.12.2026                                               
+ Buchungstext          Ohne Haben                                               
+ Soll-Konto            1200                                                     
+ Haben-Konto                                                                    
+ Betrag (EUR)                       0.00                                        
+ Position              neu                                                      
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Haben-Konto fehlt.                                                             
+                                                                                
+F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch             
+                                                                                
+Eingabe prüfen                                                                  
+----
+Finanzbuchhaltung: Buchungen                                                    
+ Konto                 1200                                                     
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ BUCHUNG                                                                        
+ Belegnummer                    0                                               
+ Datum TT.MM.JJJJ      02.12.2026                                               
+ Buchungstext          Null                                                     
+ Soll-Konto            1200                                                     
+ Haben-Konto           1600                                                     
+ Betrag (EUR)                       0.00                                        
+ Position              neu                                                      
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Betrag muss größer 0 sein.                                                     
+                                                                                
+F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch             
+                                                                                
+Eingabe prüfen                                                                  
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1200                                                     
+                                                                                
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ Kontoart (A/P)        A                                                        
+                                                                                
+ Anzahl Buchungen               5                                               
+                                                                                
+ Summe Soll (EUR)               53323.45                                        
+ Summe Haben (EUR)               1835.50                                        
+ Saldo S-H (EUR)                51487.95                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1000                                                     
+                                                                                
+ Bezeichnung           Kasse                                                    
+                                                                                
+ Kontoart (A/P)        A                                                        
+                                                                                
+ Anzahl Buchungen               2                                               
+                                                                                
+ Summe Soll (EUR)                 750.00                                        
+ Summe Haben (EUR)                  0.00                                        
+ Saldo S-H (EUR)                  750.00                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1000                                                     
+                                                                                
+ Bezeichnung           Kasse                                                    
+                                                                                
+ Kontoart (A/P)        A                                                        
+         +Löschen bestätigen------------------------------------------+         
+ Anzahl B|                                                            |         
+         | Konto wirklich löschen?                                    |         
+ Summe So|                                                            |         
+ Summe Ha| F5 = Ja     F12 = Nein                                     |         
+ Saldo S-|                                                            |         
+         +------------------------------------------------------------+         
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1000                                                     
+                                                                                
+ Bezeichnung           Kasse                                                    
+                                                                                
+ Kontoart (A/P)        A                                                        
+                                                                                
+ Anzahl Buchungen               2                                               
+                                                                                
+ Summe Soll (EUR)                 750.00                                        
+ Summe Haben (EUR)                  0.00                                        
+ Saldo S-H (EUR)                  750.00                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Konto hat Buchungen und kann nicht gelöscht werden.                            
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1900                                                     
+                                                                                
+ Bezeichnung           Testkonto                                                
+                                                                                
+ Kontoart (A/P)        A                                                        
+                                                                                
+ Anzahl Buchungen               0                                               
+                                                                                
+ Summe Soll (EUR)                   0.00                                        
+ Summe Haben (EUR)                  0.00                                        
+ Saldo S-H (EUR)                    0.00                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Konto gespeichert.                                                             
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer                                                                    
+                                                                                
+ Bezeichnung                                                                    
+                                                                                
+ Kontoart (A/P)                                                                 
+                                                                                
+ Anzahl Buchungen               0                                               
+                                                                                
+ Summe Soll (EUR)                   0.00                                        
+ Summe Haben (EUR)                  0.00                                        
+ Saldo S-H (EUR)                    0.00                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Konto gelöscht.                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1950                                                     
+                                                                                
+ Bezeichnung           X                                                        
+                                                                                
+ Kontoart (A/P)        Z                                                        
+                                                                                
+ Anzahl Buchungen               0                                               
+                                                                                
+ Summe Soll (EUR)                   0.00                                        
+ Summe Haben (EUR)                  0.00                                        
+ Saldo S-H (EUR)                    0.00                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Kontoart muss A (Aktiv) oder P (Passiv) sein.                                  
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+Eingabe prüfen                                                                  
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer                                                                    
+                                                                                
+ Bezeichnung                                                                    
+                                                                                
+ Kontoart (A/P)                                                                 
+                                                                                
+ Anzahl Buchungen               0                                               
+                                                                                
+ Summe Soll (EUR)                   0.00                                        
+ Summe Haben (EUR)                  0.00                                        
+ Saldo S-H (EUR)                    0.00                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Eingaben verworfen.                                                            
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1000                                                     
+                                                                                
+ Bezeichnung           Doppelt                                                  
+                                                                                
+ Kontoart (A/P)        A                                                        
+                                                                                
+ Anzahl Buchungen               0                                               
+                                                                                
+ Summe Soll (EUR)                   0.00                                        
+ Summe Haben (EUR)                  0.00                                        
+ Saldo S-H (EUR)                    0.00                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Kontonummer ist bereits vergeben.                                              
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1200                                                     
+                                                                                
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ Kontoart (A/P)        A                                                        
+                                                                                
+ Anzahl Buchungen               5                                               
+                                                                                
+ Summe Soll (EUR)               53323.45                                        
+ Summe Haben (EUR)               1835.50                                        
+ Saldo S-H (EUR)                51487.95                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1000                                                     
+                                                                                
+ Bezeichnung           Kasse                                                    
+                                                                                
+ Kontoart (A/P)        A                                                        
+                                                                                
+ Anzahl Buchungen               2                                               
+                                                                                
+ Summe Soll (EUR)                 750.00                                        
+ Summe Haben (EUR)                  0.00                                        
+ Saldo S-H (EUR)                  750.00                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1000                                                     
+                                                                                
+ Bezeichnung           Kasse                                                    
+                                                                                
+ Kontoart (A/P)        A                                                        
+                                                                                
+ Anzahl Buchungen               2                                               
+                                                                                
+ Summe Soll (EUR)                 750.00                                        
+ Summe Haben (EUR)                  0.00                                        
+ Saldo S-H (EUR)                  750.00                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Kein weiteres Konto in dieser Richtung.                                        
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1200                                                     
+                                                                                
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ Kontoart (A/P)        A                                                        
+                                                                                
+ Anzahl Buchungen               5                                               
+                                                                                
+ Summe Soll (EUR)               53323.45                                        
+ Summe Haben (EUR)               1835.50                                        
+ Saldo S-H (EUR)                51487.95                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----
+Finanzbuchhaltung: Buchungen                                                    
+ Konto                 1200                                                     
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ BUCHUNG                                                                        
+ Belegnummer                    1                                               
+ Datum TT.MM.JJJJ      01.11.2026                                               
+ Buchungstext          Einlage Eigenkapital                                     
+ Soll-Konto            1200                                                     
+ Haben-Konto           1800                                                     
+ Betrag (EUR)                   50000.00                                        
+ Position              1 von 5                                                  
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Keine weitere Buchung in dieser Richtung.                                      
+                                                                                
+F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch             
+                                                                                
+                                                                                
+----
+Finanzbuchhaltung: Buchungen                                                    
+ Konto                 1200                                                     
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ BUCHUNG                                                                        
+ Belegnummer                    1                                               
+ Datum TT.MM.JJJJ      01.11.2026                                               
+ Buchungstext          Einlage Eigenkapital                                     
+ Soll-Konto            1200                                                     
+ Haben-Konto           1800                                                     
+ Betrag (EUR)                   50000.00                                        
+ Position              1 von 5                                                  
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Keine weitere Buchung in dieser Richtung.                                      
+                                                                                
+F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch             
+                                                                                
+                                                                                
+----
+Finanzbuchhaltung: Konto                                                        
+                                                                                
+ Kontonummer           1200                                                     
+                                                                                
+ Bezeichnung           Bankkonto Girokonto                                      
+                                                                                
+ Kontoart (A/P)        A                                                        
+                                                                                
+ Anzahl Buchungen               5                                               
+                                                                                
+ Summe Soll (EUR)               53323.45                                        
+ Summe Haben (EUR)               1835.50                                        
+ Saldo S-H (EUR)                51487.95                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
+F10 Buchungen                                                                   
+                                                                                
+----

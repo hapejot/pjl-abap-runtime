@@ -3,7 +3,7 @@
 //! Der Cursor liegt in Dynpro-Koordinaten (1-basiert). Eingabefelder haben einen Anzeigepuffer, der beim
 //! Laden aus den ABAP-Variablen gefüllt wird und bis zur Übertragung unverändert bleibt.
 
-use super::model::{Button, Dynpro, FKind, Field, GuiStatus};
+use super::model::{AbapType, Button, Dynpro, FKind, Field, GuiStatus};
 use super::terminal::Key;
 use super::value::{self, InputError, Value};
 
@@ -71,6 +71,10 @@ pub struct Editor {
     /// Eingabebeschränkung nach E oder W aus einem Feld- oder Kettenmodul (Abschnitt 12a). `None`: alle Felder
     /// sind eingabebereit. Sonst gilt je Feld Index, `true` für eingabebereite Felder.
     enabled: Option<Vec<bool>>,
+    /// Numerisches Feld (`i`, `p`), das beim Betreten per Tab, `FIELD` oder beim ersten Tastendruck markiert ist.
+    /// Das nächste druckbare Zeichen ersetzt dann den ganzen Inhalt, damit keine Reste des alten Wertes bleiben
+    /// (Annahme, siehe Bericht; die SAP-Standardregel ist nicht belegt). Jede andere Taste hebt die Markierung auf.
+    selected: Option<usize>,
 }
 
 impl Default for Editor {
@@ -87,6 +91,7 @@ impl Editor {
             bufs: Vec::new(),
             marks: Vec::new(),
             enabled: None,
+            selected: None,
         }
     }
 
@@ -182,6 +187,15 @@ impl Editor {
     /// Setzt den Cursor (z. B. nach einem Fehler auf das Feld).
     pub fn focus(&mut self, pos: Pos) {
         self.cursor = Some(pos);
+        self.selected = None;
+    }
+
+    /// Markiert das numerische Feld an `pos`, wenn der Cursor von außen hineinkommt (Tab, `FIELD`, Start).
+    fn select_entry(&mut self, dynpro: &Dynpro, pos: Pos) {
+        self.selected = field_at(dynpro, pos).filter(|&index| {
+            matches!(dynpro.fields[index].ty, AbapType::Int | AbapType::Packed)
+                && self.editable(dynpro, index)
+        });
     }
 
     /// Setzt den Cursor auf ein Feld (nur Eingabeskript). Unbekannte Namen sind ein Fehler.
@@ -195,23 +209,43 @@ impl Editor {
             row: field.row,
             col: field.col,
         });
+        self.select_entry(
+            dynpro,
+            Pos {
+                row: field.row,
+                col: field.col,
+            },
+        );
         Ok(())
     }
 
     /// Verarbeitet einen Tastendruck. `status` liefert die Funktionstasten.
     pub fn handle(&mut self, dynpro: &Dynpro, status: Option<&GuiStatus>, key: Key) -> Outcome {
         let mut pos = self.cursor(dynpro);
+        if self.cursor.is_none() {
+            self.select_entry(dynpro, pos);
+        }
+        if !matches!(
+            key,
+            Key::Char(_) | Key::Backspace | Key::Delete | Key::Tab | Key::BackTab
+        ) {
+            self.selected = None;
+        }
         let outcome = match key {
             Key::Char(ch) => {
                 self.type_char(dynpro, &mut pos, ch);
                 Outcome::Nothing
             }
             Key::Backspace => {
-                self.backspace(dynpro, &mut pos);
+                if !self.clear_selected(dynpro, pos) {
+                    self.backspace(dynpro, &mut pos);
+                }
                 Outcome::Nothing
             }
             Key::Delete => {
-                self.delete(dynpro, pos);
+                if !self.clear_selected(dynpro, pos) {
+                    self.delete(dynpro, pos);
+                }
                 Outcome::Nothing
             }
             Key::Left => {
@@ -236,10 +270,12 @@ impl Editor {
             }
             Key::Tab => {
                 pos = step(dynpro, pos, true, self.restriction());
+                self.select_entry(dynpro, pos);
                 Outcome::Nothing
             }
             Key::BackTab => {
                 pos = step(dynpro, pos, false, self.restriction());
+                self.select_entry(dynpro, pos);
                 Outcome::Nothing
             }
             Key::Enter => {
@@ -278,10 +314,31 @@ impl Editor {
         }
         let field = &dynpro.fields[index];
         let offset = (pos.col - field.col) as usize;
+        // Markiertes numerisches Feld: das Zeichen ersetzt den ganzen Inhalt (siehe `selected`).
+        if self.selected == Some(index) {
+            let blank = vec![' '; self.bufs[index].len()];
+            if value::accepts(field, &blank, offset, ch) {
+                self.bufs[index] = blank;
+                self.selected = None;
+            }
+        }
         if value::accepts(field, &self.bufs[index], offset, ch) {
             self.bufs[index][offset] = ch;
             self.mark(index);
             pos.col += 1;
+        }
+    }
+
+    /// Löscht den Inhalt eines markierten Feldes unter dem Cursor. Liefert `false`, wenn keine Markierung gilt.
+    fn clear_selected(&mut self, dynpro: &Dynpro, pos: Pos) -> bool {
+        match (self.selected, field_at(dynpro, pos)) {
+            (Some(selected), Some(index)) if selected == index => {
+                self.bufs[index].iter_mut().for_each(|c| *c = ' ');
+                self.mark(index);
+                self.selected = None;
+                true
+            }
+            _ => false,
         }
     }
 
@@ -482,6 +539,7 @@ mod tests {
             bufs: d.fields.iter().map(|f| vec![' '; f.width]).collect(),
             marks: Vec::new(),
             enabled: None,
+            selected: None,
         }
     }
 
@@ -922,5 +980,93 @@ mod tests {
         e.lift_restriction();
         e.handle(&d, None, Key::Char('z'));
         assert_eq!(text(&e, 0), "z  ");
+    }
+
+    /// Anzeigepuffer eines `i`-Feldes (Breite 11) mit altem Wert, rechtsbündig.
+    fn int_buf(value: i32) -> Vec<char> {
+        format!("{:>10} ", value).chars().collect()
+    }
+
+    #[test]
+    fn int_entry_replaces_the_old_value_so_no_remnants_stay() {
+        let d = dynpro(vec![field(2, 2, AbapType::Int, 4, INPUT)]);
+        let mut e = editor_for(&d);
+        e.bufs[0] = int_buf(12340);
+        // Ohne gesetzten Cursor: das Feld ist beim ersten Zeichen markiert, der alte Wert wird ersetzt.
+        for ch in ['-', '1', '2', '3', '4'] {
+            e.handle(&d, None, Key::Char(ch));
+        }
+        assert_eq!(text(&e, 0), "-1234      ");
+        assert_eq!(
+            value::parse(&d.fields[0], &e.bufs[0]),
+            Ok(Value::Int(-1234))
+        );
+    }
+
+    #[test]
+    fn packed_entry_replaces_old_value_and_accepts_the_decimal_point() {
+        let mut f = field(2, 2, AbapType::Packed, 8, INPUT);
+        f.decimals = 2;
+        f.width = display_width(AbapType::Packed, 8, 2);
+        let d = dynpro(vec![f]);
+        let mut e = editor_for(&d);
+        // Alter Wert 0.00, rechtsbündig in der Anzeigebreite.
+        e.bufs[0] = format!("{:>width$}", "0.00", width = d.fields[0].width)
+            .chars()
+            .collect();
+        for ch in "123.45".chars() {
+            e.handle(&d, None, Key::Char(ch));
+        }
+        match value::parse(&d.fields[0], &e.bufs[0]) {
+            Ok(Value::Packed(dec)) => assert_eq!(dec.format(), "123.45"),
+            other => panic!("expected a packed value, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn delete_on_selected_numeric_field_clears_the_whole_value() {
+        let d = dynpro(vec![field(2, 2, AbapType::Int, 4, INPUT)]);
+        let mut e = editor_for(&d);
+        e.bufs[0] = int_buf(12340);
+        e.handle(&d, None, Key::Delete);
+        assert_eq!(text(&e, 0), " ".repeat(11));
+        assert!(e.marked(0));
+    }
+
+    #[test]
+    fn cursor_movement_removes_the_selection_and_typing_overwrites_again() {
+        let d = dynpro(vec![field(2, 2, AbapType::Int, 4, INPUT)]);
+        let mut e = editor_for(&d);
+        e.bufs[0] = int_buf(12340);
+        e.handle(&d, None, Key::Right);
+        e.handle(&d, None, Key::Char('7'));
+        assert_eq!(text(&e, 0), " 7   12340 ");
+    }
+
+    #[test]
+    fn tab_into_a_numeric_field_selects_it_and_rejected_keys_keep_the_selection() {
+        let d = dynpro(vec![
+            field(2, 2, AbapType::Int, 4, INPUT),
+            field(4, 2, AbapType::Int, 4, INPUT),
+        ]);
+        let mut e = editor_for(&d);
+        e.bufs[1] = int_buf(777);
+        let before = text(&e, 1);
+        e.handle(&d, None, Key::Tab);
+        // Ein Buchstabe wird abgewiesen, der alte Wert bleibt, die Markierung bleibt.
+        e.handle(&d, None, Key::Char('a'));
+        assert_eq!(text(&e, 1), before);
+        e.handle(&d, None, Key::Char('5'));
+        assert_eq!(text(&e, 1), "5          ");
+    }
+
+    #[test]
+    fn focus_without_entry_keeps_overwrite_semantics() {
+        let d = dynpro(vec![field(2, 2, AbapType::Int, 4, INPUT)]);
+        let mut e = editor_for(&d);
+        e.bufs[0] = int_buf(12340);
+        e.focus(Pos { row: 2, col: 2 });
+        e.handle(&d, None, Key::Char('9'));
+        assert_eq!(text(&e, 0), "9    12340 ");
     }
 }

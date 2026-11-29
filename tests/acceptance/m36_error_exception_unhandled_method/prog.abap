@@ -1,0 +1,20 @@
+CLASS failure DEFINITION INHERITING FROM cx_static_check.
+ENDCLASS.
+CLASS failure IMPLEMENTATION.
+ENDCLASS.
+
+CLASS lcl_c DEFINITION.
+  PUBLIC SECTION.
+    CLASS-METHODS run.
+ENDCLASS.
+CLASS lcl_c IMPLEMENTATION.
+  METHOD run.
+    DATA exc TYPE REF TO failure.
+    CREATE OBJECT exc.
+    RAISE EXCEPTION exc.
+  ENDMETHOD.
+ENDCLASS.
+
+WRITE / 'before'.
+lcl_c=>run( ).
+WRITE / 'not reached'.

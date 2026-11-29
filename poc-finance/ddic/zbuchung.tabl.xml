@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<abapGit version="v1.0.0" serializer="LCL_OBJECT_TABL" serializer_version="v1.0.0">
+ <asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">
+  <asx:values>
+   <DD02V>
+    <TABNAME>ZBUCHUNG</TABNAME>
+    <DDLANGUAGE>D</DDLANGUAGE>
+    <TABCLASS>TRANSP</TABCLASS>
+   </DD02V>
+   <DD03P_TABLE>
+    <DD03P>
+     <FIELDNAME>BELEGNR</FIELDNAME>
+     <KEYFLAG>X</KEYFLAG>
+     <ROLLNAME>ZE_BELEGNR</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>BUCHDAT</FIELDNAME>
+     <ROLLNAME>ZE_BUCHDAT</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>BTEXT</FIELDNAME>
+     <ROLLNAME>ZE_BTEXT</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>SOLL</FIELDNAME>
+     <ROLLNAME>ZE_KONTO</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>HABEN</FIELDNAME>
+     <ROLLNAME>ZE_KONTO</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>BETRAG</FIELDNAME>
+     <ROLLNAME>ZE_BETRAG</ROLLNAME>
+    </DD03P>
+   </DD03P_TABLE>
+  </asx:values>
+ </asx:abap>
+</abapGit>
