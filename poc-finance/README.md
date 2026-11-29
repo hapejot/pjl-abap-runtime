@@ -6,7 +6,7 @@ Am Ende schreibt das Programm einen Bericht als WRITE-Liste: Kontoauszug und Ges
 Dateien in diesem Ordner:
 
 - `prog.abap`: Programm (Schichten, siehe unten)
-- `prog.dynp`: Dynpros 0100 (Konto), 0200 (Buchungen), 0300 (Bestätigung, Modalfenster)
+- `prog.dynp`: Dynpros 0100 (Konto), 0200 (Buchung), 0300 (Bestätigung, Modalfenster), 0400 (Kontoseite mit Tabelle)
 - `db.sql`: Tabellen mit Primärschlüssel und Startdaten (frei erfundene Beispieldaten)
 - `ddic/`: DDIC-Objekte als abapGit-XML (Domänen, Datenelemente, Tabellen), frei erfunden
 - `finance.toml`: Konfiguration der Datenbank (nur Adapter und Pfad, keine Geheimnisse)
@@ -106,7 +106,18 @@ Konto (0100):
 | F7 | neues Konto |
 | F8 | Eingaben verwerfen |
 | F9 | Konto löschen, mit Bestätigung (nur ohne Buchungen) |
-| F10 | Buchungen des Kontos (Dynpro 0200) |
+| F10 | Kontoseite: alle Buchungen des Kontos als Tabelle (Dynpro 0400) |
+
+Kontoseite (0400): Kopf mit Konto, Bezeichnung, Anzahl und Saldo. Darunter eine Tabelle mit allen Buchungen des Kontos,
+nach Datum und Belegnummer sortiert, mit Datum, Beleg, Buchungstext, Gegenkonto, S/H und Betrag. S/H ist `Soll`, wenn das Konto
+die Soll-Seite ist, sonst `Haben`. Die Tabelle ist nur Anzeige. Bild auf und ab blättert in der Tabelle, Pfeil auf und ab
+um eine Zeile. Der Buchungstext wird auf 20 Zeichen gekürzt, damit die Tabelle in 80 Spalten passt.
+
+| Taste | Funktion |
+|---|---|
+| F3 | Zurück zum Konto |
+| F5 | Einzelbuchung: erste Buchung des Kontos (Dynpro 0200), bei fehlenden Buchungen neue Buchung |
+| F7 | Neue Buchung (Dynpro 0200), Soll-Konto ist das Konto der Kontoseite |
 
 Buchungen (0200): Festgeschriebene Buchungen werden nur angezeigt. Eine neue Buchung wird mit F7 erfasst, das Soll-Konto ist
 vorbelegt.

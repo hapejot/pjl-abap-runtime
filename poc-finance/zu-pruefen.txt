@@ -1,5 +1,8 @@
 Projektentscheidungen ohne Beleg im ABAP-Standard (Ausgabeformat der Beträge und Daten, Saldo, Belegnummer, Eingabe der Beträge im Dynpro, Umfang der Buchungen).
 
+- Kontoseite (Dynpro 0400): Buchungstext auf 20 Zeichen gekürzt, Spaltenbreiten (10, 11, 20, 10, 5, 17) und Blätterverhalten
+  (Tabellenkontrolle nach FR-017, Stufe A) sind Projektfestlegungen. Nicht gegen ein SAP-Dynpro geprüft.
+
 Nicht aus dem ABAP-Standard belegt, daher hier geprüft:
 - Betragsausgabe mit WRITE: Dezimalpunkt fest, keine Tausendertrenner, Negativwert mit nachgestelltem Minus (z. B. "50500.00-"). Nach dem Standard richtet sich das nach dem Benutzerformat (z. B. "1.250,00" oder "1,250.00"). Der feste Punkt ist eine Projektfestlegung (doc/sprache.md, Abschnitt 1 und 7). Das Minus hinten ist nur für die Umwandlung nach Zeichen belegt (Spiegelseite, Stichwort Conversion type p), nicht für WRITE am System.
 - Datumsausgabe TT.MM.JJJJ (z. B. "01.11.2026") mit WRITE: Projektfestlegung (doc/sprache.md, Abschnitt 2, DATS). Im System abhängig vom Benutzer.

@@ -23,6 +23,17 @@ TYPES: BEGIN OF ty_maske,
          frage       TYPE c LENGTH 56,
        END OF ty_maske.
 
+* Eine Zeile der Kontoseite (Tabellenkontrolle in Dynpro 0400). Der Buchungstext ist auf 20 Zeichen gekürzt,
+* damit die Tabelle in 80 Spalten passt. Betrag und Saldo sind aus Sicht des Kontos: Soll positiv, Haben negativ.
+TYPES: BEGIN OF ty_kzeile,
+         buchdat TYPE ze_buchdat,
+         belegnr TYPE ze_belegnr,
+         btext   TYPE c LENGTH 20,
+         gegen   TYPE ze_konto,
+         art     TYPE c LENGTH 5,
+         betrag  TYPE ze_betrag,
+       END OF ty_kzeile.
+
 * Ausnahme der Validierung. Der Text steht im Attribut.
 CLASS lcx_fin DEFINITION INHERITING FROM cx_static_check.
   PUBLIC SECTION.
@@ -447,6 +458,11 @@ CLASS lcl_fin_view DEFINITION.
     METHODS refresh_saldo.
     METHODS open_buchungen
       RETURNING VALUE(rv_ok) TYPE c.
+    METHODS kontoseite_ok
+      RETURNING VALUE(rv_ok) TYPE c.
+    METHODS kontoseite_zeilen
+      EXPORTING et_zeilen TYPE TABLE OF ty_kzeile.
+    METHODS neue_buchung.
     METHODS handle_0200
       IMPORTING iv_ucomm TYPE c LENGTH 70
       RETURNING VALUE(rv_error) TYPE c.
@@ -796,6 +812,41 @@ CLASS lcl_fin_view IMPLEMENTATION.
     ENDIF.
   ENDMETHOD.
 
+  METHOD kontoseite_ok.
+    IF mv_kmode = 'L'.
+      rv_ok = 'X'.
+    ELSE.
+      ms_maske-info = 'Konto zuerst mit F2 anlegen.'.
+      rv_ok = ' '.
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD kontoseite_zeilen.
+    DATA lt_buchungen TYPE TABLE OF zbuchung.
+    DATA ls_buchung TYPE zbuchung.
+    DATA ls_zeile TYPE ty_kzeile.
+    CLEAR et_zeilen.
+    mo_service->list_buchungen( EXPORTING iv_konto = mv_konto IMPORTING et_buchungen = lt_buchungen ).
+    LOOP AT lt_buchungen INTO ls_buchung.
+      ls_zeile-buchdat = ls_buchung-buchdat.
+      ls_zeile-belegnr = ls_buchung-belegnr.
+      ls_zeile-btext = ls_buchung-btext.
+      IF ls_buchung-soll = mv_konto.
+        ls_zeile-gegen = ls_buchung-haben.
+        ls_zeile-art = 'Soll'.
+      ELSE.
+        ls_zeile-gegen = ls_buchung-soll.
+        ls_zeile-art = 'Haben'.
+      ENDIF.
+      ls_zeile-betrag = ls_buchung-betrag.
+      APPEND ls_zeile TO et_zeilen.
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD neue_buchung.
+    new_buchung( ).
+  ENDMETHOD.
+
   METHOD handle_0100.
     rv_error = ' '.
     CASE iv_ucomm.
@@ -963,6 +1014,11 @@ DATA go_dao_buchung TYPE REF TO lif_dao_buchung.
 DATA go_service TYPE REF TO lcl_fin_service.
 DATA go_view TYPE REF TO lcl_fin_view.
 DATA go_report TYPE REF TO lcl_report.
+DATA gt_kz TYPE TABLE OF ty_kzeile.
+DATA gs_kz TYPE ty_kzeile.
+
+* Tabellenkontrolle der Kontoseite (Dynpro 0400). Die Steuerstruktur gehört zum Dynpro.
+CONTROLS tc_kz TYPE TABLEVIEW USING SCREEN 0400.
 
 START-OF-SELECTION.
   go_dao_konto = lcl_dao_factory=>get_konto_dao( ).
@@ -1025,9 +1081,9 @@ MODULE user_command_0100 INPUT.
     WHEN 'BACK'.
       LEAVE TO SCREEN 0.
     WHEN 'BOOK'.
-      gv_ok = go_view->open_buchungen( ).
+      gv_ok = go_view->kontoseite_ok( ).
       IF gv_ok = 'X'.
-        CALL SCREEN 0200.
+        CALL SCREEN 0400.
         go_view->clear_info( ).
       ENDIF.
     WHEN 'DELETE'.
@@ -1072,6 +1128,43 @@ MODULE user_command_0200 INPUT.
       IF gv_error = 'E'.
         MESSAGE 'Eingabe prüfen' TYPE 'E'.
       ENDIF.
+  ENDCASE.
+ENDMODULE.
+
+* ---------------------------------------------------------------
+* Dynpro 0400: Kontoseite. Kopf mit Konto und Saldo, darunter alle Buchungen des Kontos in einer Tabellenkontrolle.
+* Die Tabelle ist nur Anzeige. Einzelbuchung über F5, neue Buchung über F7 (Dynpro 0200).
+* ---------------------------------------------------------------
+MODULE status_0400 OUTPUT.
+  SET PF-STATUS 'STATUS_0400'.
+  go_view->refresh_saldo( ).
+  go_view->kontoseite_zeilen( IMPORTING et_zeilen = gt_kz ).
+  PERFORM to_dynpro.
+ENDMODULE.
+
+MODULE kz_pbo OUTPUT.
+ENDMODULE.
+
+MODULE kz_pai INPUT.
+ENDMODULE.
+
+MODULE user_command_0400 INPUT.
+  ok_code = sy-ucomm.
+  CLEAR sy-ucomm.
+  PERFORM from_dynpro.
+  CASE ok_code.
+    WHEN 'BACK'.
+      LEAVE SCREEN.
+    WHEN 'SINGLE'.
+      gv_ok = go_view->open_buchungen( ).
+      IF gv_ok = 'X'.
+        CALL SCREEN 0200.
+        go_view->clear_info( ).
+      ENDIF.
+    WHEN 'NEWB'.
+      go_view->neue_buchung( ).
+      CALL SCREEN 0200.
+      go_view->clear_info( ).
   ENDCASE.
 ENDMODULE.
 

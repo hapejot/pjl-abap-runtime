@@ -3,8 +3,11 @@ SNAPSHOT
 ' Blaettern vor (F6): Konto 1200
 KEY F6
 SNAPSHOT
-' Buchungen des Kontos (F10): erste Buchung
+' Kontoseite (F10): alle Buchungen des Kontos in der Tabelle
 KEY F10
+SNAPSHOT
+' Einzelbuchung (F5): erste Buchung
+KEY F5
 SNAPSHOT
 ' Naechste Buchung (F6)
 KEY F6
@@ -21,6 +24,9 @@ FIELD FBETRAG
 TYPE '123.45'
 SNAPSHOT
 KEY F2
+SNAPSHOT
+' Zurueck zur Kontoseite (F3): die neue Buchung steht in der Tabelle
+KEY F3
 SNAPSHOT
 ' Fehler: Soll und Haben gleich, es darf nichts gebucht werden
 KEY F7
@@ -67,8 +73,10 @@ FIELD FBHABEN
 TYPE '1600'
 KEY F2
 SNAPSHOT
-' Abbruch (F12) zurueck zum Konto
+' Abbruch (F12) zurueck zur Kontoseite, F3 zurueck zum Konto
 KEY F12
+SNAPSHOT
+KEY F3
 SNAPSHOT
 ' Konto 1000 laden und loeschen: hat Buchungen
 FIELD FKONTO
@@ -144,13 +152,14 @@ KEY F5
 SNAPSHOT
 KEY F5
 SNAPSHOT
-' Konto 1200, Buchungen: erste Buchung, zurueck am Rand
+' Konto 1200, Kontoseite: Einzelbuchung am Rand (F5 zweimal), zurueck zur Kontoseite und zum Konto
 KEY F6
 SNAPSHOT
 KEY F10
 KEY F5
-SNAPSHOT
 KEY F5
+SNAPSHOT
+KEY F3
 SNAPSHOT
 KEY F3
 SNAPSHOT

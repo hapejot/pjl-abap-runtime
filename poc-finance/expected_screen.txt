@@ -20,7 +20,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
 Finanzbuchhaltung: Konto                                                        
@@ -45,7 +45,32 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
+                                                                                
+----
+Finanzbuchhaltung: Kontoseite                                                   
+ Konto                 1200                                                     
+ Bezeichnung           Bankkonto Girokonto                                      
+ Anzahl Buchungen               4                                               
+ Saldo S-H (EUR)                51364.50                                        
+                                                                                
+ Datum      Beleg       Buchungstext         Gegenkonto S/H   Betrag (EUR)      
+ 01.11.2026          1  Einlage Eigenkapital 1800       Soll           50000.00 
+ 15.11.2026          5  Zahlung Kunde 1      1600       Soll            3200.00 
+ 20.11.2026          6  Lieferant bezahlt    2000       Haben           1800.00 
+ 28.11.2026          8  Bankgebuehren        6000       Haben             35.50 
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Zurück  F5 Einzeln  F7 Neue Buchung                                          
+                                                                                
                                                                                 
 ----
 Finanzbuchhaltung: Buchungen                                                    
@@ -145,6 +170,31 @@ Finanzbuchhaltung: Buchungen
  Buchung gebucht.                                                               
                                                                                 
 F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch             
+                                                                                
+                                                                                
+----
+Finanzbuchhaltung: Kontoseite                                                   
+ Konto                 1200                                                     
+ Bezeichnung           Bankkonto Girokonto                                      
+ Anzahl Buchungen               5                                               
+ Saldo S-H (EUR)                51487.95                                        
+                                                                                
+ Datum      Beleg       Buchungstext         Gegenkonto S/H   Betrag (EUR)      
+ 01.11.2026          1  Einlage Eigenkapital 1800       Soll           50000.00 
+ 15.11.2026          5  Zahlung Kunde 1      1600       Soll            3200.00 
+ 20.11.2026          6  Lieferant bezahlt    2000       Haben           1800.00 
+ 28.11.2026          8  Bankgebuehren        6000       Haben             35.50 
+ 28.11.2026          9  Test Buchung         1600       Soll             123.45 
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Zurück  F5 Einzeln  F7 Neue Buchung                                          
                                                                                 
                                                                                 
 ----
@@ -248,6 +298,31 @@ F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch
                                                                                 
 Eingabe prüfen                                                                  
 ----
+Finanzbuchhaltung: Kontoseite                                                   
+ Konto                 1200                                                     
+ Bezeichnung           Bankkonto Girokonto                                      
+ Anzahl Buchungen               5                                               
+ Saldo S-H (EUR)                51487.95                                        
+                                                                                
+ Datum      Beleg       Buchungstext         Gegenkonto S/H   Betrag (EUR)      
+ 01.11.2026          1  Einlage Eigenkapital 1800       Soll           50000.00 
+ 15.11.2026          5  Zahlung Kunde 1      1600       Soll            3200.00 
+ 20.11.2026          6  Lieferant bezahlt    2000       Haben           1800.00 
+ 28.11.2026          8  Bankgebuehren        6000       Haben             35.50 
+ 28.11.2026          9  Test Buchung         1600       Soll             123.45 
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Zurück  F5 Einzeln  F7 Neue Buchung                                          
+                                                                                
+                                                                                
+----
 Finanzbuchhaltung: Konto                                                        
                                                                                 
  Kontonummer           1200                                                     
@@ -270,7 +345,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
 Finanzbuchhaltung: Konto                                                        
@@ -295,7 +370,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
 Finanzbuchhaltung: Konto                                                        
@@ -320,7 +395,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
 Finanzbuchhaltung: Konto                                                        
@@ -345,7 +420,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
 Finanzbuchhaltung: Konto                                                        
@@ -370,7 +445,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
 Finanzbuchhaltung: Konto                                                        
@@ -395,7 +470,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
 Finanzbuchhaltung: Konto                                                        
@@ -420,7 +495,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
 Eingabe prüfen                                                                  
 ----
 Finanzbuchhaltung: Konto                                                        
@@ -445,7 +520,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
 Finanzbuchhaltung: Konto                                                        
@@ -470,7 +545,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
 Finanzbuchhaltung: Konto                                                        
@@ -495,7 +570,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
 Finanzbuchhaltung: Konto                                                        
@@ -520,7 +595,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
 Finanzbuchhaltung: Konto                                                        
@@ -545,7 +620,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
 Finanzbuchhaltung: Konto                                                        
@@ -570,7 +645,7 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
 Finanzbuchhaltung: Buchungen                                                    
@@ -598,28 +673,28 @@ F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch
                                                                                 
                                                                                 
 ----
-Finanzbuchhaltung: Buchungen                                                    
+Finanzbuchhaltung: Kontoseite                                                   
  Konto                 1200                                                     
  Bezeichnung           Bankkonto Girokonto                                      
+ Anzahl Buchungen               5                                               
+ Saldo S-H (EUR)                51487.95                                        
                                                                                 
- BUCHUNG                                                                        
- Belegnummer                    1                                               
- Datum TT.MM.JJJJ      01.11.2026                                               
- Buchungstext          Einlage Eigenkapital                                     
- Soll-Konto            1200                                                     
- Haben-Konto           1800                                                     
- Betrag (EUR)                   50000.00                                        
- Position              1 von 5                                                  
-                                                                                
-                                                                                
+ Datum      Beleg       Buchungstext         Gegenkonto S/H   Betrag (EUR)      
+ 01.11.2026          1  Einlage Eigenkapital 1800       Soll           50000.00 
+ 15.11.2026          5  Zahlung Kunde 1      1600       Soll            3200.00 
+ 20.11.2026          6  Lieferant bezahlt    2000       Haben           1800.00 
+ 28.11.2026          8  Bankgebuehren        6000       Haben             35.50 
+ 28.11.2026          9  Test Buchung         1600       Soll             123.45 
                                                                                 
                                                                                 
                                                                                 
                                                                                 
                                                                                 
- Keine weitere Buchung in dieser Richtung.                                      
                                                                                 
-F2 Buchen  F3 Zurück  F5 <Buchung  F6 Buchung>  F7 Neu  F12 Abbruch             
+                                                                                
+                                                                                
+                                                                                
+F3 Zurück  F5 Einzeln  F7 Neue Buchung                                          
                                                                                 
                                                                                 
 ----
@@ -645,6 +720,6 @@ Finanzbuchhaltung: Konto
                                                                                 
                                                                                 
 F2 Sichern  F3 Zurück  F5 <Konto  F6 Konto>  F7 Neu  F8 Abbruch  F9 Löschen     
-F10 Buchungen                                                                   
+F10 Kontoseite                                                                  
                                                                                 
 ----
