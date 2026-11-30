@@ -1,0 +1,134 @@
+* CBAM-Demo. Dynpro 0100: Übersicht (Berichtsjahr, Bagatellgrenze, Bedarf, Bestand, Quartalsprüfung).
+DYNPRO 0100
+  SIZE 20 80
+  TITLE 'CBAM-Zertifikate: Übersicht'
+
+  TEXT 1 2 'Berichtsjahr'
+  FIELD FJAHR 1 32 INPUT
+  TEXT 2 2 'Anzahl Importe'
+  FIELD FANZ 2 32 OUTPUT
+  TEXT 3 2 'Nettomasse ohne H2/EL (t)'
+  FIELD FNETTO 3 32 OUTPUT
+  TEXT 6 2 'H2 = Wasserstoff, EL = Strom: nicht mitgezählt'
+  TEXT 4 2 'Bagatellgrenze (t)'
+  FIELD FGRENZE 4 32 OUTPUT
+  TEXT 5 2 'Bagatellgrenze erreicht'
+  FIELD FBAGJN 5 32 OUTPUT
+
+  TEXT 7 2 'Eingebettete Emissionen (t)'
+  FIELD FEMB 7 32 OUTPUT
+  TEXT 8 2 'Zertifikatsbedarf (t)'
+  FIELD FBED 8 32 OUTPUT
+  TEXT 9 2 'Zertifikatsbestand (t)'
+  FIELD FBEST 9 32 OUTPUT
+
+  TEXT 11 2 'Quartal (1 bis 4)'
+  FIELD FQUART 11 32 INPUT
+  TEXT 12 2 'Ergebnis Quartalsprüfung'
+  FIELD FQERG 12 32 OUTPUT
+
+  FIELD FINFO 19 2 OUTPUT
+
+  FLOW
+    PROCESS BEFORE OUTPUT
+      MODULE STATUS_0100
+    PROCESS AFTER INPUT
+      MODULE USER_COMMAND_0100
+  ENDFLOW
+ENDDYNPRO
+
+* Dynpro 0200: Importposition (Einzelposition mit Berechnung der eingebetteten Emission).
+* Felder, die im Dynpro fehlen (Nachweisnummer, Quelle, Status), setzt die Logik.
+DYNPRO 0200
+  SIZE 20 80
+  TITLE 'CBAM-Zertifikate: Importposition'
+
+  TEXT 1 2 'Import-Nr'
+  FIELD FIMPID 1 32 OUTPUT
+  TEXT 2 2 'Quartal (1 bis 4)'
+  FIELD FIQUART 2 32 INPUT
+  TEXT 3 2 'Zolldokument'
+  FIELD FZOLL 3 32 INPUT
+  TEXT 4 2 'Einfuhrdatum TT.MM.JJJJ'
+  FIELD FEDAT 4 32 INPUT
+  TEXT 5 2 'KN-Code'
+  FIELD FCN 5 32 INPUT
+  TEXT 6 2 'Sektor'
+  FIELD FSEK 6 32 INPUT
+  TEXT 7 2 'Herkunftsland'
+  FIELD FLAND 7 32 INPUT
+  TEXT 8 2 'Lieferant'
+  FIELD FLIEF 8 32 INPUT
+  TEXT 9 2 'Anlage-ID'
+  FIELD FANL 9 32 INPUT
+  TEXT 10 2 'Nettomasse (t)'
+  FIELD FNETIMP 10 32 INPUT
+  TEXT 11 2 'Verifizierte Emission je t'
+  FIELD FVEM 11 32 INPUT
+  TEXT 12 2 'Benchmark'
+  FIELD FBENCH 12 32 INPUT
+  TEXT 13 2 'CBAM-Faktor'
+  FIELD FCBF 13 32 INPUT
+  TEXT 14 2 'CO2-Preis gezahlt (t)'
+  FIELD FCO2 14 32 INPUT
+  TEXT 15 2 'Eingebettete Emission (t)'
+  FIELD FEMBI 15 32 OUTPUT
+
+  FIELD FINFO 19 2 OUTPUT
+
+  FLOW
+    PROCESS BEFORE OUTPUT
+      MODULE STATUS_0200
+    PROCESS AFTER INPUT
+      MODULE USER_COMMAND_0200
+  ENDFLOW
+ENDDYNPRO
+
+* Dynpro 0300: Zertifikatsbewegung (Kauf, Abgabe, Rückkauf). Buchung mit F2.
+DYNPRO 0300
+  SIZE 20 80
+  TITLE 'CBAM-Zertifikate: Bewegung'
+
+  TEXT 1 2 'Art (P, S oder R)'
+  FIELD FART 1 32 INPUT
+  TEXT 2 2 'P Kauf, S Abgabe, R Rückkauf'
+
+  TEXT 4 2 'Menge (t)'
+  FIELD FMENGE 4 32 INPUT
+  TEXT 5 2 'Preis je t (EUR)'
+  FIELD FPREIS 5 32 INPUT
+
+  TEXT 7 2 'Bestand (t)'
+  FIELD FBEST 7 32 OUTPUT
+  TEXT 8 2 'Betrag (EUR)'
+  FIELD FBETRAG 8 32 OUTPUT
+
+  FIELD FINFO 19 2 OUTPUT
+
+  FLOW
+    PROCESS BEFORE OUTPUT
+      MODULE STATUS_0300
+    PROCESS AFTER INPUT
+      MODULE USER_COMMAND_0300
+  ENDFLOW
+ENDDYNPRO
+
+GUISTATUS STATUS_0100
+  FKEY F3 'Ende' CODE BACK TYPE B
+  FKEY F5 'Importe' CODE IMPORTE
+  FKEY F6 'Zertifikate' CODE ZERT
+  FKEY F7 'Quartal prüfen' CODE QPRUEF
+ENDGUISTATUS
+
+GUISTATUS STATUS_0200
+  FKEY F2 'Sichern' CODE SAVE
+  FKEY F3 'Zurück' CODE BACK TYPE B
+  FKEY F5 '<Vorherige' CODE PREV
+  FKEY F6 'Nächste>' CODE NEXT
+  FKEY F7 'Neue Position' CODE NEW
+ENDGUISTATUS
+
+GUISTATUS STATUS_0300
+  FKEY F2 'Buchen' CODE SAVE
+  FKEY F3 'Zurück' CODE BACK TYPE B
+ENDGUISTATUS

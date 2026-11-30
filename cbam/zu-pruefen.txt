@@ -1,0 +1,75 @@
+Zu prüfen: Erwartungen und Festlegungen des CBAM-Beispiels (cbam/)
+
+Stand: 2026-11-30, nach den Antworten des Nutzers. Der Headless-Lauf bricht derzeit ab (Laufzeitfehler, siehe README.md).
+Die Werte unten sind Rechenerwartungen aus den Beispieldaten in db.sql, noch nicht am Programm bestätigt.
+
+Beispieldaten 2026 (db.sql): Import 1 IR, Sektor IR, C, 120.000 t, verifiziert 2.500000, eingebettet 300.000 t.
+Import 2 EL, Sektor EL, C, 10.000 t, verifiziert 0.500000, eingebettet 5.000 t.
+Import 3 AL, Sektor AL, I, 30.000 t, ohne verifizierten Wert, Standardwert 9.100000, eingebettet 273.000 t, CO2-Preis 5.000 t.
+
+Vom Nutzer bestätigt:
+- Bagatellgrenze 50 t (Schreibweise „50.000“ = 50 t).
+- „Bagatellgrenze erreicht“ = ja, wenn die Nettomasse höchstens 50 t beträgt. Bei 150 t also nein.
+- Import 2 (Sektor EL) zählt NICHT im Zertifikatsbedarf. H2 und EL zählen auch nicht bei der Nettomasse.
+- Bedarf, Anzeige und Quartalsprüfung nutzen die gespeicherten Werte (embedded_em_t, benchmark, cbam_factor,
+  carbon_price_paid_t). Berechnung der eingebetteten Emission nur beim Sichern.
+
+Erwartungen 2026 (aus der Rechnung, nicht am Programm bestätigt):
+
+1. Zertifikatsbedarf 2026: 562,891 t.
+   Import 1 = 300 - 3,984 = 296,016. Import 3 = 273 - 1,125 - 5 = 266,875. Import 2 (EL) fällt weg. Summe 562,891 t.
+   Entschieden (Nutzer): H2 und EL zählen weder bei der Nettomasse noch beim Zertifikatsbedarf mit. Umgesetzt in
+   prog.abap (Nettomasse und Bedarf). Bei den Beispieldaten gibt es keinen H2-Import, der Wert ändert sich also nicht.
+   Ergebnis Lauf: 562.891 (Erwartung stimmt).
+
+2. Nettomasse ohne H2/EL: 150 t (120 + 30). Anzeige „Nettomasse ohne H2/EL (t)“, Erklärung im Dynpro (Zeile 6).
+
+3. Eingebettete Emissionen 2026: 578 t (300 + 5 + 273, gespeicherte Werte, alle Sektoren).
+
+4. Quartalsprüfung Quartal 1 vor dem Kauf: nicht erfüllt (Bestand 0, eingebettet bis Quartal 1 = 300 t, Schwelle 150 t).
+   Nach dem Kauf von 300 t: erfüllt (Bestand 300 t >= 150 t). Die 50-%-Regel ist Skizze, fachlich nicht geprüft.
+
+5. Abgabe über dem Bestand (400 t bei 300 t): Fehler „Menge übersteigt den Zertifikatsbestand.“, nichts gebucht.
+   Danach Abgabe 100 t: Bestand 200 t.
+
+6. Neue Position (Import 4, Sektor IR, 40 t, verifiziert 2.0, Benchmark 1.328, Faktor 0.025): eingebettet 80 t,
+   Bedarf dieser Position 80 - 1,328 = 78,672 t. Danach: Anzahl 4, Nettomasse ohne H2/EL 190 t, eingebettet 658 t,
+   Bedarf 562,891 + 78,672 = 641,563 t.
+
+7. Bagatellfall 2025 (keine Importe): Anzahl 0, Nettomasse 0 t, Bagatelle ja, Bedarf 0 t.
+
+Festlegungen ohne Bestätigung:
+
+8. Preis je t: nicht negativ für alle Bewegungsarten. Der Auftrag nennt nur den Kauf. Bitte bestätigen.
+
+9. Währung im Ledger: EUR (Projektfestlegung).
+
+10. Startjahr 2026: fester Wert im Programm, kein Systemdatum.
+
+11. Berichtsjahr leer: Meldung „Berichtsjahr fehlt.“. Die Übersicht zeigt dann die Werte des zuletzt gültigen Jahres.
+    Anzeige: Das Datenelement ZE_GJAHR trägt CONVEXIT ZCL_CBAM_GJAHR (domain ZD_GJAHR). 0000 wird als 0 angezeigt, sonst
+    die Zahl ohne führende Nullen. Die Eingabe wird mit führenden Nullen auf vier Stellen gebracht. Der Lauf zeigt 0 (Abzug 21).
+    Die Regel steckt in der Klasse ZCL_CBAM_GJAHR (lokal im Programm), nicht als Festlegung für alle n-Felder.
+
+12. Nummern: Importnummer und Bewegungsnummer = höchste vorhandene plus 1 (kein Nummernkreis).
+
+13. Nachweisfelder: carbon_price_proof und verification_ref stehen nicht im Dynpro. Bei einer neuen Position leer,
+    bei einer Änderung bleiben die gespeicherten Werte erhalten. Ein CO2-Preisabzug ohne Nachweisnummer wird nicht geprüft.
+
+14. Einfuhrdatum: wird nicht gegen das Berichtsjahr geprüft (Auftrag nennt keine Regel).
+
+15. Kostenlose Zuteilung: vereinfacht nach Skizze (Benchmark mal CBAM-Faktor mal Nettomasse). Fachlich nicht geprüft.
+
+16. Bedarf je Import: max(0, eingebettet - kostenlose Zuteilung - CO2-Abzug). Regel aus der Skizze, fachlich nicht geprüft.
+
+17. Fehlermeldungen (Festlegungen, nur Texte): „Quartal muss 1 bis 4 sein.“, „KN-Code fehlt.“, „Herkunftsland fehlt.“,
+    „Nettomasse muss größer 0 sein.“, „Art muss P (Kauf), S (Abgabe) oder R (Rückkauf) sein.“, „Menge muss größer 0 sein.“,
+    „Preis darf nicht negativ sein.“, „Kein verifizierter Wert und kein Standardwert für KN-Code und Land.“ (beim Sichern).
+
+18. Nicht belegte Compiler-Angaben (siehe FR-018 und FR-019): Keyword-Doku zu Aggregaten und CONSTANTS nicht online gelesen.
+
+19. Laufzeit: Mit AMOUNT DEC 18 2 (10 Byte) läuft der Headless-Lauf durch (23 Abzüge). Geprüft gegen die Rechnung:
+    Bedarf 562.891, Bagatelle nein, Quartal 1 vor Kauf nicht erfüllt, nach Kauf 300 t erfüllt, Abgabe 400 t über
+    Bestand mit Fehler, Abgabe 100 t danach Bestand 200 t, Kaufbetrag 24000.00, neue Position eingebettet 80.000,
+    danach 4 Importe, Nettomasse 190.000, Bedarf 641.563. Berichtsjahr leer: Abweichung, siehe Punkt 11.
+    expected_screen.txt (23 Abzüge) ist der alte Stand, unverändert. expected.txt fehlt (keine stdout-Ausgabe).

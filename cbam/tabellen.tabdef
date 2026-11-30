@@ -1,0 +1,44 @@
+TABLE ZCBAM_IMPORT
+  IMPORT_ID          INT4 KEY
+  GJAHR              NUMC 4
+  QUARTER            INT4
+  CUSTOMS_DOC        CHAR 35
+  IMPORT_DATE        DATS
+  CN_CODE            CHAR 8
+  SECTOR             CHAR 2
+  ORIGIN             CHAR 1
+  SUPPLIER           CHAR 10
+  INSTALLATION_ID    CHAR 40
+  NET_MASS_T         DEC 15 3
+  VERIFIED_EM_PER_T  DEC 15 6
+  VERIFICATION_REF   CHAR 40
+  EMBEDDED_EM_T      DEC 15 3
+  EM_SOURCE          CHAR 1
+  BENCHMARK          DEC 15 6
+  CBAM_FACTOR        DEC 6 4
+  CARBON_PRICE_PAID_T DEC 15 3
+  CARBON_PRICE_PROOF CHAR 40
+  STATUS             CHAR 1
+
+TABLE ZCBAM_DEFVAL
+  CN_CODE            CHAR 8 KEY
+  COUNTRY            CHAR 1 KEY
+  GJAHR              NUMC 4 KEY
+  DEFAULT_EM_PER_T   DEC 15 6
+  BENCHMARK          DEC 15 6
+  VALID_FROM         DATS
+  LEGAL_SOURCE       CHAR 60
+
+TABLE ZCBAM_LEDGER
+  MOVEMENT_ID        INT4 KEY
+  GJAHR              NUMC 4
+  MVT_TYPE           CHAR 1
+  QTY                DEC 15 3
+  PRICE              DEC 15 2
+  AMOUNT             DEC 18 2
+  CURRENCY           CHAR 3
+  REGISTRY_REF       CHAR 40
+  DECLARATION_REF    CHAR 40
+  FI_DOCUMENT        CHAR 10
+  BUKRS              CHAR 4
+  CREATED_ON         DATS

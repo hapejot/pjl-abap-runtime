@@ -1,0 +1,18 @@
+[connections.DEFAULT]
+adapter = "sqlite"
+path = 'cbam.sqlite'
+
+[tables.ZCBAM_IMPORT]
+connection = "DEFAULT"
+target = "zcbam_import"
+key = ["IMPORT_ID"]
+
+[tables.ZCBAM_DEFVAL]
+connection = "DEFAULT"
+target = "zcbam_defval"
+key = ["CN_CODE", "COUNTRY", "GJAHR"]
+
+[tables.ZCBAM_LEDGER]
+connection = "DEFAULT"
+target = "zcbam_ledger"
+key = ["MOVEMENT_ID"]

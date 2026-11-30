@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<abapGit version="v1.0.0" serializer="LCL_OBJECT_TABL" serializer_version="v1.0.0">
+ <asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">
+  <asx:values>
+   <DD02V>
+    <TABNAME>ZCBAM_DEFVAL</TABNAME>
+    <DDLANGUAGE>D</DDLANGUAGE>
+    <TABCLASS>TRANSP</TABCLASS>
+   </DD02V>
+   <DD03P_TABLE>
+    <DD03P>
+     <FIELDNAME>CN_CODE</FIELDNAME>
+     <KEYFLAG>X</KEYFLAG>
+     <ROLLNAME>ZE_CN_CODE</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>COUNTRY</FIELDNAME>
+     <KEYFLAG>X</KEYFLAG>
+     <ROLLNAME>ZE_COUNTRY</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>GJAHR</FIELDNAME>
+     <KEYFLAG>X</KEYFLAG>
+     <ROLLNAME>ZE_GJAHR</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>DEFAULT_EM_PER_T</FIELDNAME>
+     <ROLLNAME>ZE_DEFAULT_EM_PER_T</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>BENCHMARK</FIELDNAME>
+     <ROLLNAME>ZE_BENCHMARK</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>VALID_FROM</FIELDNAME>
+     <ROLLNAME>ZE_VALID_FROM</ROLLNAME>
+    </DD03P>
+    <DD03P>
+     <FIELDNAME>LEGAL_SOURCE</FIELDNAME>
+     <ROLLNAME>ZE_LEGAL_SOURCE</ROLLNAME>
+    </DD03P>
+   </DD03P_TABLE>
+  </asx:values>
+ </asx:abap>
+</abapGit>

@@ -1,0 +1,43 @@
+table cbam_import 
+  import_id           int4 key
+  gjahr                   numc 4 element gjahr
+  quarter                 int1
+  customs_doc             char 35
+  import_date             dats
+  cn_code                 char 8
+  sector                  char 2
+  origin                  char 1 element land1
+  supplier                char 10 element lifnr
+  installation_id         char 40
+  net_mass_t              dec 15 3
+  verified_em_per_t       dec 15 6
+  verification_ref        char 40
+  embedded_em_t           dec 15 3
+  em_source               char 1
+  benchmark               dec 15 6
+  cbam_factor             dec 5 4
+  carbon_price_paid_t     dec 15 3
+  carbon_price_proof      char 40
+  status                  char 1
+
+table cbam_defval
+  cn_code             char 8 key
+  country             char 1 key element land1
+  gjahr               numc 4 key element gjahr
+  default_em_per_t        dec 15 6
+  benchmark               dec 15 6
+  valid_from              dats
+  legal_source            char 60
+
+table cbam_ledger 
+  movement_id         int4 key
+  gjahr                   numc 4 element gjahr
+  mvt_type                char 1
+  qty                     dec 15 3
+  price                   dec 15 2
+  amount                  dec 17 2
+  currency                char 3 element cuky
+  registry_ref            char 40
+  declaration_ref         char 40
+  fi_document             char 10 element belnr_d
+  bukrs                   char 4 element bukrs

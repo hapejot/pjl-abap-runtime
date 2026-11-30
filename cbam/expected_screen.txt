@@ -1,0 +1,575 @@
+CBAM-Zertifikate: Übersicht                                                     
+ Berichtsjahr                  2026                                             
+ Anzahl Importe                         3                                       
+ Nettomasse ohne H2/EL (t)               150.000                                
+ Bagatellgrenze (t)                       50.000                                
+ Bagatellgrenze erreicht       nein                                             
+ H2 = Wasserstoff, EL = Strom: nicht mitgezählt                                 
+ Eingebettete Emissionen (t)             578.000                                
+ Zertifikatsbedarf (t)                   562.891                                
+ Zertifikatsbestand (t)                    0.000                                
+                                                                                
+ Quartal (1 bis 4)                      0                                       
+ Ergebnis Quartalsprüfung                                                       
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Ende  F5 Importe  F6 Zertifikate  F7 Quartal prüfen                          
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Übersicht                                                     
+ Berichtsjahr                  2026                                             
+ Anzahl Importe                         3                                       
+ Nettomasse ohne H2/EL (t)               150.000                                
+ Bagatellgrenze (t)                       50.000                                
+ Bagatellgrenze erreicht       nein                                             
+ H2 = Wasserstoff, EL = Strom: nicht mitgezählt                                 
+ Eingebettete Emissionen (t)             578.000                                
+ Zertifikatsbedarf (t)                   562.891                                
+ Zertifikatsbestand (t)                    0.000                                
+                                                                                
+ Quartal (1 bis 4)                      1                                       
+ Ergebnis Quartalsprüfung      nicht erfüllt                                    
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Ende  F5 Importe  F6 Zertifikate  F7 Quartal prüfen                          
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Bewegung                                                      
+ Art (P, S oder R)             P                                                
+ P Kauf, S Abgabe, R Rückkauf                                                   
+                                                                                
+ Menge (t)                               300.000                                
+ Preis je t (EUR)                          80.00                                
+                                                                                
+ Bestand (t)                               0.000                                
+ Betrag (EUR)                               24000.00                            
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Buchen  F3 Zurück                                                            
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Bewegung                                                      
+ Art (P, S oder R)                                                              
+ P Kauf, S Abgabe, R Rückkauf                                                   
+                                                                                
+ Menge (t)                                 0.000                                
+ Preis je t (EUR)                           0.00                                
+                                                                                
+ Bestand (t)                             300.000                                
+ Betrag (EUR)                                   0.00                            
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Bewegung gebucht.                                                              
+                                                                                
+F2 Buchen  F3 Zurück                                                            
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Übersicht                                                     
+ Berichtsjahr                  2026                                             
+ Anzahl Importe                         3                                       
+ Nettomasse ohne H2/EL (t)               150.000                                
+ Bagatellgrenze (t)                       50.000                                
+ Bagatellgrenze erreicht       nein                                             
+ H2 = Wasserstoff, EL = Strom: nicht mitgezählt                                 
+ Eingebettete Emissionen (t)             578.000                                
+ Zertifikatsbedarf (t)                   562.891                                
+ Zertifikatsbestand (t)                  300.000                                
+                                                                                
+ Quartal (1 bis 4)                      1                                       
+ Ergebnis Quartalsprüfung      erfüllt                                          
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Ende  F5 Importe  F6 Zertifikate  F7 Quartal prüfen                          
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Bewegung                                                      
+ Art (P, S oder R)             S                                                
+ P Kauf, S Abgabe, R Rückkauf                                                   
+                                                                                
+ Menge (t)                               400.000                                
+ Preis je t (EUR)                          85.00                                
+                                                                                
+ Bestand (t)                             300.000                                
+ Betrag (EUR)                               34000.00                            
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Menge übersteigt den Zertifikatsbestand.                                       
+                                                                                
+F2 Buchen  F3 Zurück                                                            
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Bewegung                                                      
+ Art (P, S oder R)                                                              
+ P Kauf, S Abgabe, R Rückkauf                                                   
+                                                                                
+ Menge (t)                                 0.000                                
+ Preis je t (EUR)                           0.00                                
+                                                                                
+ Bestand (t)                             200.000                                
+ Betrag (EUR)                                   0.00                            
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Bewegung gebucht.                                                              
+                                                                                
+F2 Buchen  F3 Zurück                                                            
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Übersicht                                                     
+ Berichtsjahr                  2026                                             
+ Anzahl Importe                         3                                       
+ Nettomasse ohne H2/EL (t)               150.000                                
+ Bagatellgrenze (t)                       50.000                                
+ Bagatellgrenze erreicht       nein                                             
+ H2 = Wasserstoff, EL = Strom: nicht mitgezählt                                 
+ Eingebettete Emissionen (t)             578.000                                
+ Zertifikatsbedarf (t)                   562.891                                
+ Zertifikatsbestand (t)                  200.000                                
+                                                                                
+ Quartal (1 bis 4)                      1                                       
+ Ergebnis Quartalsprüfung      erfüllt                                          
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Ende  F5 Importe  F6 Zertifikate  F7 Quartal prüfen                          
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Importposition                                                
+ Import-Nr                              1                                       
+ Quartal (1 bis 4)                      1                                       
+ Zolldokument                  DE-2026-000001                                   
+ Einfuhrdatum TT.MM.JJJJ       15.01.2026                                       
+ KN-Code                       72081000                                         
+ Sektor                        IR                                               
+ Herkunftsland                 C                                                
+ Lieferant                     SUP-CN-01                                        
+ Anlage-ID                     ANL-001                                          
+ Nettomasse (t)                          120.000                                
+ Verifizierte Emission je t             2.500000                                
+ Benchmark                              1.328000                                
+ CBAM-Faktor                      0.0250                                        
+ CO2-Preis gezahlt (t)                     0.000                                
+ Eingebettete Emission (t)               300.000                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Vorherige  F6 Nächste>  F7 Neue Position             
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Importposition                                                
+ Import-Nr                              2                                       
+ Quartal (1 bis 4)                      2                                       
+ Zolldokument                  DE-2026-000002                                   
+ Einfuhrdatum TT.MM.JJJJ       20.04.2026                                       
+ KN-Code                       27160000                                         
+ Sektor                        EL                                               
+ Herkunftsland                 C                                                
+ Lieferant                     SUP-CN-02                                        
+ Anlage-ID                     ANL-002                                          
+ Nettomasse (t)                           10.000                                
+ Verifizierte Emission je t             0.500000                                
+ Benchmark                              1.328000                                
+ CBAM-Faktor                      0.0250                                        
+ CO2-Preis gezahlt (t)                     0.000                                
+ Eingebettete Emission (t)                 5.000                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Vorherige  F6 Nächste>  F7 Neue Position             
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Importposition                                                
+ Import-Nr                              3                                       
+ Quartal (1 bis 4)                      3                                       
+ Zolldokument                  DE-2026-000003                                   
+ Einfuhrdatum TT.MM.JJJJ       08.07.2026                                       
+ KN-Code                       76011000                                         
+ Sektor                        AL                                               
+ Herkunftsland                 I                                                
+ Lieferant                     SUP-IN-07                                        
+ Anlage-ID                     ANL-007                                          
+ Nettomasse (t)                           30.000                                
+ Verifizierte Emission je t             0.000000                                
+ Benchmark                              1.500000                                
+ CBAM-Faktor                      0.0250                                        
+ CO2-Preis gezahlt (t)                     5.000                                
+ Eingebettete Emission (t)               273.000                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Vorherige  F6 Nächste>  F7 Neue Position             
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Importposition                                                
+ Import-Nr                              3                                       
+ Quartal (1 bis 4)                      3                                       
+ Zolldokument                  DE-2026-000003                                   
+ Einfuhrdatum TT.MM.JJJJ       08.07.2026                                       
+ KN-Code                       76011000                                         
+ Sektor                        AL                                               
+ Herkunftsland                 I                                                
+ Lieferant                     SUP-IN-07                                        
+ Anlage-ID                     ANL-007                                          
+ Nettomasse (t)                           30.000                                
+ Verifizierte Emission je t             0.000000                                
+ Benchmark                              1.500000                                
+ CBAM-Faktor                      0.0250                                        
+ CO2-Preis gezahlt (t)                     5.000                                
+ Eingebettete Emission (t)               273.000                                
+                                                                                
+                                                                                
+                                                                                
+ Keine weitere Position in dieser Richtung.                                     
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Vorherige  F6 Nächste>  F7 Neue Position             
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Importposition                                                
+ Import-Nr                              2                                       
+ Quartal (1 bis 4)                      2                                       
+ Zolldokument                  DE-2026-000002                                   
+ Einfuhrdatum TT.MM.JJJJ       20.04.2026                                       
+ KN-Code                       27160000                                         
+ Sektor                        EL                                               
+ Herkunftsland                 C                                                
+ Lieferant                     SUP-CN-02                                        
+ Anlage-ID                     ANL-002                                          
+ Nettomasse (t)                           10.000                                
+ Verifizierte Emission je t             0.500000                                
+ Benchmark                              1.328000                                
+ CBAM-Faktor                      0.0250                                        
+ CO2-Preis gezahlt (t)                     0.000                                
+ Eingebettete Emission (t)                 5.000                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Vorherige  F6 Nächste>  F7 Neue Position             
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Importposition                                                
+ Import-Nr                              0                                       
+ Quartal (1 bis 4)                      0                                       
+ Zolldokument                                                                   
+ Einfuhrdatum TT.MM.JJJJ                                                        
+ KN-Code                                                                        
+ Sektor                                                                         
+ Herkunftsland                                                                  
+ Lieferant                                                                      
+ Anlage-ID                                                                      
+ Nettomasse (t)                            0.000                                
+ Verifizierte Emission je t             0.000000                                
+ Benchmark                              0.000000                                
+ CBAM-Faktor                      0.0000                                        
+ CO2-Preis gezahlt (t)                     0.000                                
+ Eingebettete Emission (t)                 0.000                                
+                                                                                
+                                                                                
+                                                                                
+ Neue Position: Daten eingeben, dann F2 sichern.                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Vorherige  F6 Nächste>  F7 Neue Position             
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Importposition                                                
+ Import-Nr                              0                                       
+ Quartal (1 bis 4)                      0                                       
+ Zolldokument                  DE-2026-000004                                   
+ Einfuhrdatum TT.MM.JJJJ       15.09.2026                                       
+ KN-Code                       72091000                                         
+ Sektor                        IR                                               
+ Herkunftsland                 C                                                
+ Lieferant                     SUP-CN-04                                        
+ Anlage-ID                     ANL-004                                          
+ Nettomasse (t)                           40.000                                
+ Verifizierte Emission je t             2.000000                                
+ Benchmark                              1.328000                                
+ CBAM-Faktor                      0.0250                                        
+ CO2-Preis gezahlt (t)                     0.000                                
+ Eingebettete Emission (t)                 0.000                                
+                                                                                
+                                                                                
+                                                                                
+ Quartal muss 1 bis 4 sein.                                                     
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Vorherige  F6 Nächste>  F7 Neue Position             
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Importposition                                                
+ Import-Nr                              0                                       
+ Quartal (1 bis 4)                      4                                       
+ Zolldokument                  DE-2026-000004                                   
+ Einfuhrdatum TT.MM.JJJJ       15.09.2026                                       
+ KN-Code                       72091000                                         
+ Sektor                        IR                                               
+ Herkunftsland                 C                                                
+ Lieferant                     SUP-CN-04                                        
+ Anlage-ID                     ANL-004                                          
+ Nettomasse (t)                           40.000                                
+ Verifizierte Emission je t             2.000000                                
+ Benchmark                              1.328000                                
+ CBAM-Faktor                      0.0250                                        
+ CO2-Preis gezahlt (t)                     0.000                                
+ Eingebettete Emission (t)                 0.000                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Vorherige  F6 Nächste>  F7 Neue Position             
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Importposition                                                
+ Import-Nr                              0                                       
+ Quartal (1 bis 4)                      4                                       
+ Zolldokument                  DE-2026-000004                                   
+ Einfuhrdatum TT.MM.JJJJ       15.09.2026                                       
+ KN-Code                                                                        
+ Sektor                        IR                                               
+ Herkunftsland                 C                                                
+ Lieferant                     SUP-CN-04                                        
+ Anlage-ID                     ANL-004                                          
+ Nettomasse (t)                           40.000                                
+ Verifizierte Emission je t             2.000000                                
+ Benchmark                              1.328000                                
+ CBAM-Faktor                      0.0250                                        
+ CO2-Preis gezahlt (t)                     0.000                                
+ Eingebettete Emission (t)                 0.000                                
+                                                                                
+                                                                                
+                                                                                
+ KN-Code fehlt.                                                                 
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Vorherige  F6 Nächste>  F7 Neue Position             
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Importposition                                                
+ Import-Nr                              0                                       
+ Quartal (1 bis 4)                      4                                       
+ Zolldokument                  DE-2026-000004                                   
+ Einfuhrdatum TT.MM.JJJJ       15.09.2026                                       
+ KN-Code                       76011000                                         
+ Sektor                        IR                                               
+ Herkunftsland                 X                                                
+ Lieferant                     SUP-CN-04                                        
+ Anlage-ID                     ANL-004                                          
+ Nettomasse (t)                           40.000                                
+ Verifizierte Emission je t             0.000000                                
+ Benchmark                              1.328000                                
+ CBAM-Faktor                      0.0250                                        
+ CO2-Preis gezahlt (t)                     0.000                                
+ Eingebettete Emission (t)                 0.000                                
+                                                                                
+                                                                                
+                                                                                
+ Kein verifizierter Wert und kein Standardwert für KN-Code und Land.            
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Vorherige  F6 Nächste>  F7 Neue Position             
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Importposition                                                
+ Import-Nr                              4                                       
+ Quartal (1 bis 4)                      4                                       
+ Zolldokument                  DE-2026-000004                                   
+ Einfuhrdatum TT.MM.JJJJ       15.09.2026                                       
+ KN-Code                       72091000                                         
+ Sektor                        IR                                               
+ Herkunftsland                 C                                                
+ Lieferant                     SUP-CN-04                                        
+ Anlage-ID                     ANL-004                                          
+ Nettomasse (t)                           40.000                                
+ Verifizierte Emission je t             2.000000                                
+ Benchmark                              1.328000                                
+ CBAM-Faktor                      0.0250                                        
+ CO2-Preis gezahlt (t)                     0.000                                
+ Eingebettete Emission (t)                80.000                                
+                                                                                
+                                                                                
+                                                                                
+ Import gesichert.                                                              
+                                                                                
+F2 Sichern  F3 Zurück  F5 <Vorherige  F6 Nächste>  F7 Neue Position             
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Übersicht                                                     
+ Berichtsjahr                  2026                                             
+ Anzahl Importe                         4                                       
+ Nettomasse ohne H2/EL (t)               190.000                                
+ Bagatellgrenze (t)                       50.000                                
+ Bagatellgrenze erreicht       nein                                             
+ H2 = Wasserstoff, EL = Strom: nicht mitgezählt                                 
+ Eingebettete Emissionen (t)             658.000                                
+ Zertifikatsbedarf (t)                   641.563                                
+ Zertifikatsbestand (t)                  200.000                                
+                                                                                
+ Quartal (1 bis 4)                      1                                       
+ Ergebnis Quartalsprüfung      erfüllt                                          
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Ende  F5 Importe  F6 Zertifikate  F7 Quartal prüfen                          
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Übersicht                                                     
+ Berichtsjahr                  0                                                
+ Anzahl Importe                         4                                       
+ Nettomasse ohne H2/EL (t)               190.000                                
+ Bagatellgrenze (t)                       50.000                                
+ Bagatellgrenze erreicht       nein                                             
+ H2 = Wasserstoff, EL = Strom: nicht mitgezählt                                 
+ Eingebettete Emissionen (t)             658.000                                
+ Zertifikatsbedarf (t)                   641.563                                
+ Zertifikatsbestand (t)                  200.000                                
+                                                                                
+ Quartal (1 bis 4)                      1                                       
+ Ergebnis Quartalsprüfung      erfüllt                                          
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Berichtsjahr fehlt.                                                            
+                                                                                
+F3 Ende  F5 Importe  F6 Zertifikate  F7 Quartal prüfen                          
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Übersicht                                                     
+ Berichtsjahr                  2025                                             
+ Anzahl Importe                         0                                       
+ Nettomasse ohne H2/EL (t)                 0.000                                
+ Bagatellgrenze (t)                       50.000                                
+ Bagatellgrenze erreicht       ja                                               
+ H2 = Wasserstoff, EL = Strom: nicht mitgezählt                                 
+ Eingebettete Emissionen (t)               0.000                                
+ Zertifikatsbedarf (t)                     0.000                                
+ Zertifikatsbestand (t)                    0.000                                
+                                                                                
+ Quartal (1 bis 4)                      1                                       
+ Ergebnis Quartalsprüfung                                                       
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Ende  F5 Importe  F6 Zertifikate  F7 Quartal prüfen                          
+                                                                                
+                                                                                
+----
+CBAM-Zertifikate: Übersicht                                                     
+ Berichtsjahr                  2026                                             
+ Anzahl Importe                         4                                       
+ Nettomasse ohne H2/EL (t)               190.000                                
+ Bagatellgrenze (t)                       50.000                                
+ Bagatellgrenze erreicht       nein                                             
+ H2 = Wasserstoff, EL = Strom: nicht mitgezählt                                 
+ Eingebettete Emissionen (t)             658.000                                
+ Zertifikatsbedarf (t)                   641.563                                
+ Zertifikatsbestand (t)                  200.000                                
+                                                                                
+ Quartal (1 bis 4)                      1                                       
+ Ergebnis Quartalsprüfung                                                       
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Ende  F5 Importe  F6 Zertifikate  F7 Quartal prüfen                          
+                                                                                
+                                                                                
+----
