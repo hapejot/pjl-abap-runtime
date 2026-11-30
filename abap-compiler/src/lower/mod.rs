@@ -555,8 +555,9 @@ impl Lowerer {
     fn preload_ddic(&mut self, ddic: &Ddic) {
         fn ty(t: &DdicType) -> Option<Ty> {
             Some(match t {
-                DdicType::Char(n) | DdicType::Numc(n) => Ty::Char(*n),
-                DdicType::Time => Ty::Char(6),
+                DdicType::Char(n) => Ty::Char(*n, CharKind::C),
+                DdicType::Numc(n) => Ty::Char(*n, CharKind::N),
+                DdicType::Time => Ty::Char(6, CharKind::T),
                 DdicType::Date => Ty::Date,
                 DdicType::Int => Ty::Int,
                 DdicType::Packed { bytes, scale } => Ty::Packed {
@@ -637,7 +638,7 @@ impl Lowerer {
                 TableType::Standard { row } => {
                     let elem = match self.names.get(row).copied() {
                         Some(Ty::Struct(i)) => Some(Elem::Struct(i)),
-                        Some(Ty::Char(n)) => Some(Elem::Char(n)),
+                        Some(Ty::Char(n, k)) => Some(Elem::Char(n, k)),
                         Some(Ty::Int) => Some(Elem::Int),
                         Some(Ty::Date) => Some(Elem::Date),
                         Some(Ty::Str) => Some(Elem::Str),
@@ -1042,11 +1043,11 @@ mod tests {
 
         assert_eq!(
             ir.classes[0].methods[0].params[0].ty,
-            crate::lower::Ty::Char(crate::dynpro::UCOMM_LENGTH)
+            crate::lower::Ty::Char(crate::dynpro::UCOMM_LENGTH, crate::lower::CharKind::C)
         );
         assert!(ir.stmts.iter().any(|s| matches!(
             s,
-            crate::lower::Stmt::Data { name, ty: crate::lower::Ty::Char(70), .. }
+            crate::lower::Stmt::Data { name, ty: crate::lower::Ty::Char(70, _), .. }
                 if name == "ok_code"
         )));
     }

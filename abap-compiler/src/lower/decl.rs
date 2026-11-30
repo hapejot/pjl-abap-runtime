@@ -1390,15 +1390,18 @@ impl Lowerer {
             {
                 Ok(Elem::Str)
             }
-            [t] if t.is_word("c") => Ok(Elem::Char(1)),
-            [t] if t.is_word("n") => Ok(Elem::Char(1)),
+            [t] if t.is_word("c") => Ok(Elem::Char(1, CharKind::C)),
+            [t] if t.is_word("n") => Ok(Elem::Char(1, CharKind::N)),
             [t] if t.is_word("d") => Ok(Elem::Date),
-            [t] if t.is_word("t") => Ok(Elem::Char(6)),
-            [t] if t.is_word("x") => Ok(Elem::Char(1)),
-            [t] if t.is_word("abap_bool") => Ok(Elem::Char(1)),
-            [t] if t.is_word("symsgid") || t.is_word("scx_attrname") => Ok(Elem::Char(20)),
-            [t] if t.is_word("symsgno") => Ok(Elem::Char(3)),
-            [t] if t.is_word("symsgv") => Ok(Elem::Char(50)),
+            [t] if t.is_word("t") => Ok(Elem::Char(6, CharKind::T)),
+            // `x` wird wie `c` gespeichert; sein Initialwert (X'00') ist noch nicht umgesetzt.
+            [t] if t.is_word("x") => Ok(Elem::Char(1, CharKind::C)),
+            [t] if t.is_word("abap_bool") => Ok(Elem::Char(1, CharKind::C)),
+            [t] if t.is_word("symsgid") || t.is_word("scx_attrname") => {
+                Ok(Elem::Char(20, CharKind::C))
+            }
+            [t] if t.is_word("symsgno") => Ok(Elem::Char(3, CharKind::C)),
+            [t] if t.is_word("symsgv") => Ok(Elem::Char(50, CharKind::C)),
             [t, l, n] if t.is_word("c") && l.is_word("LENGTH") => {
                 let len: usize = n
                     .text
@@ -1407,7 +1410,7 @@ impl Lowerer {
                 if len == 0 {
                     return err(line, "Length must be greater than 0");
                 }
-                Ok(Elem::Char(len))
+                Ok(Elem::Char(len, CharKind::C))
             }
             [t, l, n] if t.is_word("n") && l.is_word("LENGTH") => {
                 let len: usize = n
@@ -1417,7 +1420,7 @@ impl Lowerer {
                 if len == 0 {
                     return err(line, "Length must be greater than 0");
                 }
-                Ok(Elem::Char(len))
+                Ok(Elem::Char(len, CharKind::N))
             }
             [t, l, n] if t.is_word("x") && l.is_word("LENGTH") => {
                 let len: usize = n
@@ -1427,7 +1430,7 @@ impl Lowerer {
                 if len == 0 {
                     return err(line, "Length must be greater than 0");
                 }
-                Ok(Elem::Char(len))
+                Ok(Elem::Char(len, CharKind::C))
             }
             [t, l, n, d, digits]
                 if t.is_word("p") && l.is_word("LENGTH") && d.is_word("DECIMALS") =>
@@ -1445,7 +1448,7 @@ impl Lowerer {
             [t] => match self.names.get(&word(t)) {
                 Some(Ty::Int) => Ok(Elem::Int),
                 Some(Ty::Str) => Ok(Elem::Str),
-                Some(Ty::Char(n)) => Ok(Elem::Char(*n)),
+                Some(Ty::Char(n, k)) => Ok(Elem::Char(*n, *k)),
                 Some(Ty::Date) => Ok(Elem::Date),
                 Some(Ty::Struct(i)) => Ok(Elem::Struct(*i)),
                 Some(Ty::Table(_)) => err(
@@ -1472,7 +1475,7 @@ impl Lowerer {
                     match self.names.get(&name).copied() {
                         Some(Ty::Int) => Ok(Elem::Int),
                         Some(Ty::Str) => Ok(Elem::Str),
-                        Some(Ty::Char(n)) => Ok(Elem::Char(n)),
+                        Some(Ty::Char(n, k)) => Ok(Elem::Char(n, k)),
                         Some(Ty::Date) => Ok(Elem::Date),
                         Some(Ty::Struct(i)) => Ok(Elem::Struct(i)),
                         Some(Ty::External(i)) => Ok(Elem::External(i)),
@@ -1510,7 +1513,7 @@ impl Lowerer {
         match self.names.get(&name.to_lowercase()) {
             Some(Ty::Int) => Ok(Elem::Int),
             Some(Ty::Str) => Ok(Elem::Str),
-            Some(Ty::Char(n)) => Ok(Elem::Char(*n)),
+            Some(Ty::Char(n, k)) => Ok(Elem::Char(*n, *k)),
             Some(Ty::Date) => Ok(Elem::Date),
             Some(Ty::Struct(i)) => Ok(Elem::Struct(*i)),
             Some(Ty::Table(_)) => err(
@@ -1671,11 +1674,11 @@ fn system_field_type(name: &str) -> Option<Ty> {
     match name {
         "sy-subrc" | "sy-tabix" | "sy-index" | "sy-dbcnt" | "sy-cucol" | "sy-curow"
         | "sy-fdpos" | "sy-tfill" | "sy-loopc" | "sy-stepl" => Some(Ty::Int),
-        "sy-repid" => Some(Ty::Char(40)),
-        "sy-uname" => Some(Ty::Char(12)),
-        "sy-ucomm" => Some(Ty::Char(crate::dynpro::UCOMM_LENGTH)),
-        "sy-dynnr" => Some(Ty::Char(4)),
-        "sy-langu" | "sy-msgty" => Some(Ty::Char(1)),
+        "sy-repid" => Some(Ty::Char(40, CharKind::C)),
+        "sy-uname" => Some(Ty::Char(12, CharKind::C)),
+        "sy-ucomm" => Some(Ty::Char(crate::dynpro::UCOMM_LENGTH, CharKind::C)),
+        "sy-dynnr" => Some(Ty::Char(4, CharKind::C)),
+        "sy-langu" | "sy-msgty" => Some(Ty::Char(1, CharKind::C)),
         _ => None,
     }
 }

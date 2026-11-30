@@ -1,5 +1,6 @@
 //! Statements und Kontrollfluss.
 
+use super::layout::same_ty_ignoring_char_kind;
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
@@ -247,7 +248,7 @@ impl<'ctx> Codegen<'ctx> {
                     return Ok(());
                 }
                 if target.ty != Ty::Dynamic
-                    && target.ty != ty
+                    && !same_ty_ignoring_char_kind(target.ty, ty)
                     && self.fs_override.contains_key(source)
                 {
                     // Spezialisierter Zweig mit anderem Typ: nur bei Erreichen zur Laufzeit ein Fehler
@@ -257,7 +258,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder.position_at_end(cont);
                     return Ok(());
                 }
-                if target.ty != Ty::Dynamic && target.ty != ty {
+                if target.ty != Ty::Dynamic && !same_ty_ignoring_char_kind(target.ty, ty) {
                     return err(
                         *line,
                         format!("ASSIGN: '{source}' does not match field symbol '{fs}'"),
@@ -420,7 +421,7 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
                 let dst = self.dest(target, *line)?;
-                // CLEAR: Zahl 0, Zeichen Leerzeichen, String leer
+                // CLEAR: Initialwert des Typs: Zahl 0, `c` Leerzeichen, `n`/`t` Nullen (FR-020), String leer
                 match dst {
                     Dest::Ref(p, _) | Dest::Iface(p, _) => {
                         llvm(self.builder.build_store(p, self.ptrt.const_null()))?;
@@ -433,14 +434,10 @@ impl<'ctx> Codegen<'ctx> {
                         llvm(self.builder.build_store(p, self.packed_zero(bytes)))?;
                     }
                     Dest::Chars(p, n) => {
-                        self.call_void(
-                            self.rt.chars_move,
-                            &[
-                                p.into(),
-                                self.len(n).into(),
-                                self.ptrt.const_null().into(),
-                                self.len(0).into(),
-                            ],
+                        let kind = self.target_char_kind(target, *line)?;
+                        llvm(
+                            self.builder
+                                .build_store(p, self.const_chars(&kind.initial_text(n), n)),
                         )?;
                     }
                     Dest::Date(p) => {
@@ -634,7 +631,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn type_descriptor(&self, ty: Ty, line: usize) -> CResult<PointerValue<'ctx>> {
         let (kind, len): (u64, u64) = match ty {
             Ty::Int => (1, 4),
-            Ty::Char(n) => (2, n as u64),
+            Ty::Char(n, _) => (2, n as u64),
             Ty::Date => (2, DATE_LEN as u64),
             Ty::Str => (3, 0),
             Ty::Struct(_) => (4, self.size_of(ty)),
@@ -855,7 +852,7 @@ impl<'ctx> Codegen<'ctx> {
         let mut total = 0;
         for (_, fty) in &self.layouts[i].fields {
             total += match fty {
-                Ty::Char(n) => *n,
+                Ty::Char(n, _) => *n,
                 Ty::Date => DATE_LEN,
                 Ty::Struct(j) => self.flat_char_len(*j)?,
                 _ => return None,
@@ -880,7 +877,7 @@ impl<'ctx> Codegen<'ctx> {
                 "Character value can only be assigned to a flat structure of character fields (not supported yet)",
             );
         };
-        let (tmp, tmp_dst) = self.temp(Elem::Char(total))?;
+        let (tmp, tmp_dst) = self.temp(Elem::Char(total, CharKind::C))?;
         self.store(tmp_dst, Val::Chars(sp, sl), line)?;
         self.distribute_chars(p, i, tmp, line)
     }
@@ -902,7 +899,7 @@ impl<'ctx> Codegen<'ctx> {
             )?;
             let sub = self.slice_ptr(src, off)?;
             let n = match fty {
-                Ty::Char(n) => {
+                Ty::Char(n, _) => {
                     self.store(Dest::Chars(fp, *n), Val::Chars(sub, *n), line)?;
                     *n
                 }

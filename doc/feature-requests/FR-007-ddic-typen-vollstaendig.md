@@ -100,9 +100,8 @@ Datenelement deklariert wird, lehnt der Compiler ab.
   belegt.
 - **Komponenten einer DDIC-Struktur als Dynpro-Feld** (`ls-komp` mit `ls` aus DDIC): nicht umgesetzt. DDIC-Strukturen
   führen beim Laden keine Dynpro-Typen je Komponente. Der Fehler ist dieselbe Meldung wie bisher.
-- **Initialwert numerischer Zeichenfelder** (`n`, `t`, auch `NUMC`, `TIMS`): ABAP-Standard ist `0` bzw. `000000`
-  (Vermutung, nicht geprüft). Der Codegen legt Zeichenfelder mit Leerzeichen an. Das ist ungeprüft und nicht Teil dieser
-  Umsetzung.
+- **Initialwert numerischer Zeichenfelder** (`n`, `t`, auch `NUMC`, `TIMS`): umgesetzt in FR-020. `n` ist `0` über
+  die Länge, `t` ist `000000`. Offene Punkte siehe FR-020.
 - **poc-crm:** Der Workaround `* WORKAROUND FR-007` in `poc-crm/prog.abap` ist nicht entfernt (Auftrag: poc-crm nicht
   ändern). Eine Kopie mit `DATA: zkunnr TYPE ze_kunnr,` übersetzt ohne Fehler (Exit 0, nur Übersetzung geprüft, kein
   Lauf). Die Akzeptanzfälle `m16_crm` und `m24_*` sind unverändert.

@@ -4,11 +4,33 @@ use super::*;
 use crate::dynpro::{DynproFile, FieldType, Phase};
 use abap_sql_ir::SqlRequest;
 
+/// Zeichenart eines Zeichenfelds. Sie bestimmt den Initialwert (FR-020): `c` Leerzeichen, `n` und `t` Nullen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CharKind {
+    /// `c`: Leerzeichen über die ganze Länge
+    C,
+    /// `n`: Ziffer `0` über die ganze Länge
+    N,
+    /// `t` (TIMS, Länge 6): `000000`
+    T,
+}
+
+impl CharKind {
+    /// Initialwert eines Feldes dieser Art und Länge in Zeichen. `c` ist ein Leertext, der beim
+    /// Auffüllen mit Leerzeichen den Initialwert ergibt.
+    pub fn initial_text(self, len: usize) -> String {
+        match self {
+            CharKind::C => String::new(),
+            CharKind::N | CharKind::T => "0".repeat(len),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ty {
     Int,
-    /// Zeichenfeld fester Länge (in Zeichen)
-    Char(usize),
+    /// Zeichenfeld fester Länge (in Zeichen) und Zeichenart
+    Char(usize, CharKind),
     /// Datum `d` (DATS): 8 Zeichen im Speicher, Initialwert `00000000` (FR-011)
     Date,
     /// Variabel lange Zeichenkette
@@ -43,7 +65,7 @@ pub struct LoopFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Elem {
     Int,
-    Char(usize),
+    Char(usize, CharKind),
     /// Datum `d` (DATS), FR-011
     Date,
     Str,
@@ -55,7 +77,7 @@ impl Elem {
     pub fn ty(self) -> Ty {
         match self {
             Elem::Int => Ty::Int,
-            Elem::Char(n) => Ty::Char(n),
+            Elem::Char(n, kind) => Ty::Char(n, kind),
             Elem::Date => Ty::Date,
             Elem::Str => Ty::Str,
             Elem::Struct(i) => Ty::Struct(i),

@@ -1,5 +1,6 @@
 //! FORM, PERFORM, Methoden und Aufrufe.
 
+use super::layout::same_ty_ignoring_char_kind;
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
@@ -431,7 +432,8 @@ impl<'ctx> Codegen<'ctx> {
                 // Klassenreferenz an einen Interface-Parameter (Upcast). Bei CHANGING gilt Typgleichheit.
                 let upcast = !changing
                     && matches!((ty, t), (Ty::Iface(i), Ty::Ref(c)) if self.implements(c, i));
-                if t != ty && !upcast {
+                // Zeichenfelder gleicher Länge passen unabhängig von `c`, `n` oder `t` (wie vor FR-020)
+                if !same_ty_ignoring_char_kind(t, ty) && !upcast {
                     return err(line, format!("Type does not match formal parameter: '{n}'"));
                 }
                 Ok(p)

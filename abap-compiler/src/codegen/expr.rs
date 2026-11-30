@@ -16,8 +16,9 @@ impl<'ctx> Codegen<'ctx> {
                 if let Some(pointer) = self.date_ref(value)? {
                     return self.is_initial_date_at(pointer);
                 }
+                let kind = self.operand_char_kind(value, line);
                 let value = self.eval(value, line)?;
-                self.is_initial(value, line)
+                self.is_initial(value, kind, line)
             }
             Cond::Assigned(value) => self.is_assigned(value, line),
             Cond::Bound(value) => {
@@ -30,16 +31,18 @@ impl<'ctx> Codegen<'ctx> {
             }
             Cond::Supplied => Ok(self.i32t.const_int(1, false)),
             Cond::In(_, _) => Ok(self.i32t.const_int(0, false)),
-            Cond::Truthy(value) => match self.eval(value, line)? {
+            Cond::Truthy(expr) => match self.eval(expr, line)? {
                 Val::Int(value) => llvm(self.builder.build_int_compare(
                     IntPredicate::NE,
                     value,
                     self.i32t.const_zero(),
                     "truthy_int",
                 )),
-                value => self
-                    .is_initial(value, line)
-                    .and_then(|initial| llvm(self.builder.build_not(initial, "truthy_value"))),
+                value => {
+                    let kind = self.operand_char_kind(expr, line);
+                    self.is_initial(value, kind, line)
+                        .and_then(|initial| llvm(self.builder.build_not(initial, "truthy_value")))
+                }
             },
             Cond::BitSet(value, mask) => {
                 let value = self.int_operand(value, line)?;
@@ -436,7 +439,7 @@ impl<'ctx> Codegen<'ctx> {
             Expr::Slice { name, off, len } => {
                 let (p, ty) = self.data(name, line)?;
                 let n = match ty {
-                    Ty::Char(n) => n,
+                    Ty::Char(n, _) => n,
                     Ty::Date => DATE_LEN,
                     _ => {
                         return err(
@@ -584,7 +587,45 @@ impl<'ctx> Codegen<'ctx> {
         ))
     }
 
-    fn is_initial(&mut self, value: Val<'ctx>, line: usize) -> CResult<IntValue<'ctx>> {
+    /// Zeichenart des Operanden von `IS INITIAL` (FR-020). Feld und Attribut tragen ihre Art. Ein Teilfeld
+    /// ist nach der Keyword-Doku `c` bei `c` und sonst `n` (auch bei `d` und `t`). Andere Ausdrücke zählen als `c`.
+    /// Fehler des Ausdrucks meldet `eval` anschließend selbst, daher hier kein Fehlerpfad.
+    fn operand_char_kind(&self, value: &Expr, line: usize) -> CharKind {
+        let kind = match value {
+            Expr::Var(name) => self
+                .data(name, line)
+                .ok()
+                .map(|(_, ty)| Self::char_kind_of_ty(ty)),
+            Expr::Slice { name, .. } => self
+                .data(name, line)
+                .ok()
+                .map(|(_, ty)| Self::slice_char_kind(ty)),
+            Expr::Attr { obj, attr } => self
+                .object(obj, line)
+                .ok()
+                .and_then(|(p, c)| self.field_of(p, c, attr, line).ok())
+                .map(|(_, ty)| Self::char_kind_of_ty(ty)),
+            _ => None,
+        };
+        kind.unwrap_or(CharKind::C)
+    }
+
+    /// Zeichenart eines Teilfelds `name+off(len)` (FR-020): `c` bleibt `c`, `n`, `d` und `t` ergeben `n`.
+    pub(super) fn slice_char_kind(ty: Ty) -> CharKind {
+        match Self::char_kind_of_ty(ty) {
+            CharKind::C => CharKind::C,
+            CharKind::N | CharKind::T => CharKind::N,
+        }
+    }
+
+    /// `IS INITIAL` für einen Wert der Zeichenart `kind` (FR-020): `c` vergleicht mit Leerzeichen, `n` und `t`
+    /// mit Nullen über die ganze Länge.
+    fn is_initial(
+        &mut self,
+        value: Val<'ctx>,
+        kind: CharKind,
+        line: usize,
+    ) -> CResult<IntValue<'ctx>> {
         match value {
             Val::Int(value) => llvm(self.builder.build_int_compare(
                 IntPredicate::EQ,
@@ -594,14 +635,15 @@ impl<'ctx> Codegen<'ctx> {
             )),
             v @ Val::Dec(_) => self.packed_is_zero(v, line),
             Val::Chars(pointer, length) => {
-                let empty = self.lit("");
+                let initial = kind.initial_text(length);
+                let text = self.lit(&initial);
                 let compared = self.call_int(
                     self.rt.chars_cmp,
                     &[
                         pointer.into(),
                         self.len(length).into(),
-                        empty.into(),
-                        self.len(0).into(),
+                        text.into(),
+                        self.len(initial.encode_utf16().count()).into(),
                     ],
                 )?;
                 llvm(self.builder.build_int_compare(
@@ -641,7 +683,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.is_initial_date_at(field)?
                     } else {
                         let value = self.load_val(field, *ty, line)?;
-                        self.is_initial(value, line)?
+                        self.is_initial(value, Self::char_kind_of_ty(*ty), line)?
                     };
                     result = llvm(self.builder.build_and(result, initial, "initial_and"))?;
                 }

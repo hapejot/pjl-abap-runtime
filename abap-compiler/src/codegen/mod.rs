@@ -38,7 +38,9 @@ use inkwell::values::{
 use inkwell::{AddressSpace, IntPredicate};
 
 use crate::ast::{err, BinOp, CmpOp, CompileError, Cond, Expr, NamedArg};
-use crate::lower::{Arg, CatchClause, Elem, Form, Ir, LoopFilter, LoopTarget, Stmt, Target, Ty};
+use crate::lower::{
+    Arg, CatchClause, CharKind, Elem, Form, Ir, LoopFilter, LoopTarget, Stmt, Target, Ty,
+};
 
 type CResult<T> = Result<T, CompileError>;
 
@@ -971,8 +973,8 @@ impl<'ctx> Codegen<'ctx> {
         // SY-Felder für Dynpros: Programmvariablen, die der Prolog der Laufzeit meldet (Spec 8.2)
         // SY-SUBRC und SY-DBCNT setzt die Laufzeit nach SQL-Anweisungen (Startwert 0)
         for (name, ty) in [
-            ("sy-ucomm", Ty::Char(UCOMM_LENGTH)),
-            ("sy-dynnr", Ty::Char(4)),
+            ("sy-ucomm", Ty::Char(UCOMM_LENGTH, CharKind::C)),
+            ("sy-dynnr", Ty::Char(4, CharKind::C)),
             ("sy-subrc", Ty::Int),
             ("sy-dbcnt", Ty::Int),
             // Tabellenkontrolle (FR-017): Zeilen sichtbar und Schleifenindex

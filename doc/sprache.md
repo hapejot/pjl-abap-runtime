@@ -29,7 +29,33 @@ Akzeptanzfälle unter `tests/acceptance/` (157 Fälle).
 | Feldsymbole | `FIELD-SYMBOLS`, `ASSIGN`, auch dynamisch | belegt: `m9*`, `m4c_is_assigned` |
 
 `n` und `t` werden über DDIC als Zeichenfelder fester Länge abgebildet (`NUMC`, `TIMS`).
-Eine eigenständige Numerik für `n` gibt es nicht.
+Eine eigenständige Numerik für `n` gibt es nicht. Zeichenfelder tragen ihre Zeichenart (`c`, `n`, `t`). Sie
+bestimmt den Initialwert, siehe unten.
+
+**Initialwerte je Typ (FR-020):** Deklaration ohne `VALUE`, `CLEAR`, Strukturkomponenten, Attribute,
+`APPEND INITIAL LINE` und `IS INITIAL` verwenden den Initialwert des Typs.
+
+| Typ | Initialwert | Belegt |
+|---|---|---|
+| `c` | Leerzeichen über die ganze Länge | `m38_initial_c_is_blank` |
+| `n` | Ziffer `0` über die ganze Länge (z. B. `0000`) | `m38_initial_n_declared`, `m38_initial_n_is_initial` |
+| `t` | `000000` | `m38_initial_t_declared` |
+| `d` | `00000000` | FR-011, siehe unten |
+| `i`, `p` | 0 | bestehende Fälle |
+| `string` | leer | bestehende Fälle |
+
+- `IS INITIAL` vergleicht mit dem Initialwert des Typs, nicht mit Leerzeichen. Bei `n(4)` ist es wahr bei `0000`
+  und falsch bei `0001`. Belegt: `m38_initial_n_is_initial`.
+- Teilfeld: `c` ergibt `c`, `n`, `d` und `t` ergeben `n` (Keyword-Doku, Tabelle „Substring Access“). Belegt:
+  `m38_initial_n_substring`.
+- `CLEAR` setzt den Initialwert des Typs. Festlegung des Auftraggebers, nicht aus der Doku belegt. Belegt:
+  `m38_clear_n_and_t`.
+- Strukturkomponenten beginnen mit dem Initialwert ihres Typs. Festlegung des Auftraggebers, nicht aus der Doku
+  belegt. Belegt: `m38_struct_component_n`, `m38_append_initial_line_n`.
+- Feldsymbole (`ASSIGN`) und Formalparameter prüfen Zeichenfelder gleicher Länge ohne Rücksicht auf die Zeichenart.
+  Das ist das Verhalten vor FR-020, nicht eigens belegt. Regressionsfall: `m12_sql_exception_in_endselect`.
+- Offen: Der Initialwert von `x` (X'00') ist nicht umgesetzt, `x` wird wie `c` gespeichert. Zuweisung von Zeichen an
+  `n` ist nicht geregelt (FR-020).
 
 **Datum `d` (`DATS`, FR-011):** eigener Typ `Ty::Date`, nicht mehr `c(8)`. Speicher 8 Zeichen `JJJJMMTT`.
 - Initialwert `00000000` bei Deklaration, in Strukturen, Attributen und Tabellenzeilen. `CLEAR` setzt darauf zurück.
@@ -54,8 +80,8 @@ Eine eigenständige Numerik für `n` gibt es nicht.
 | DDIC | Im Compiler | Bemerkung |
 |---|---|---|
 | `CHAR`, `CLNT`, `LANG`, `CUKY`, `UNIT` | `c` (`Ty::Char`, Länge LENG) | |
-| `NUMC`, `ACCP` | `n` (`Ty::Char`, Dynpro-Typ `n`) | `ACCP` mit LENG 6. Initialwert numerischer Zeichenfelder offen (siehe FR-007) |
-| `TIMS` | `t` (`Ty::Char(6)`) | Dynpro-Typ `t` |
+| `NUMC`, `ACCP` | `n` (`Ty::Char(n, CharKind::N)`, Dynpro-Typ `n`) | `ACCP` mit LENG 6. Initialwert `0` über die Länge (FR-020) |
+| `TIMS` | `t` (`Ty::Char(6, CharKind::T)`) | Dynpro-Typ `t`. Initialwert `000000` (FR-020) |
 | `DATS` | `d` (`Ty::Date`) | FR-011 |
 | `INT4` | `i` | |
 | `STRG` | `string` | |
@@ -221,7 +247,7 @@ Zu FR-006 (`APPEND` auf ein öffentliches Tabellenattribut `obj->attr`):
 
 Zu B-4 (`APPEND INITIAL LINE TO tab` auf eine lokale Tabelle):
 
-Angehängt wird eine Zeile, deren Komponenten die Initialwerte ihres Typs haben (`i` 0, `c` Leerzeichen, `d` `00000000`, `string` leer, Strukturen komponentenweise). Es gibt keinen Quellwert. Belegt nur über Ausschnitte aus Suchtreffern der Keyword-Doku zu `APPEND` (Variante `INITIAL LINE`) und zu den Initialwerten der Datentypen (Volltext nicht gelesen).
+Angehängt wird eine Zeile, deren Komponenten die Initialwerte ihres Typs haben (`i` 0, `c` Leerzeichen, `n` Nullen, `t` `000000`, `d` `00000000`, `string` leer, Strukturen komponentenweise; FR-020). Es gibt keinen Quellwert. Belegt nur über Ausschnitte aus Suchtreffern der Keyword-Doku zu `APPEND` (Variante `INITIAL LINE`) und zu den Initialwerten der Datentypen (Volltext nicht gelesen).
 
 | Akzeptanzfall | Ausgabe | Quelle |
 |---|---|---|

@@ -302,7 +302,7 @@ impl<'ctx> Codegen<'ctx> {
             Target::Slice { name, off, len } => {
                 let (p, ty) = self.data(name, line)?;
                 let n = match ty {
-                    Ty::Char(n) => n,
+                    Ty::Char(n, _) => n,
                     Ty::Date => DATE_LEN,
                     _ => {
                         return err(
@@ -335,7 +335,7 @@ impl<'ctx> Codegen<'ctx> {
             ),
             Ty::Int => Ok(Dest::Int(p)),
             Ty::Packed { bytes, scale } => Ok(Dest::Packed(p, bytes, scale)),
-            Ty::Char(n) => Ok(Dest::Chars(p, n)),
+            Ty::Char(n, _) => Ok(Dest::Chars(p, n)),
             Ty::Date => Ok(Dest::Date(p)),
             Ty::Str => Ok(Dest::Str(p)),
             Ty::Table(_) => err(line, "Table cannot be assigned directly"),
@@ -343,6 +343,25 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Ref(c) => Ok(Dest::Ref(p, c)),
             Ty::Iface(i) => Ok(Dest::Iface(p, i)),
             Ty::External(_) => Ok(Dest::Str(p)),
+        }
+    }
+
+    /// Zeichenart eines Schreibziels für `CLEAR` (FR-020). Teilfelder folgen `slice_char_kind`.
+    pub(super) fn target_char_kind(&self, target: &Target, line: usize) -> CResult<CharKind> {
+        match target {
+            Target::Attr { obj, attr } => {
+                let (p, c) = self.object(obj, line)?;
+                let (_, fty) = self.field_of(p, c, attr, line)?;
+                Ok(Self::char_kind_of_ty(fty))
+            }
+            Target::Var(name) => {
+                let (_, ty) = self.data(name, line)?;
+                Ok(Self::char_kind_of_ty(ty))
+            }
+            Target::Slice { name, .. } => {
+                let (_, ty) = self.data(name, line)?;
+                Ok(Self::slice_char_kind(ty))
+            }
         }
     }
 
@@ -377,7 +396,7 @@ impl<'ctx> Codegen<'ctx> {
                 llvm(self.builder.build_load(self.i32t, p, "ld"))?.into_int_value(),
             )),
             Ty::Packed { bytes, scale } => self.load_packed(p, bytes, scale),
-            Ty::Char(n) => Ok(Val::Chars(p, n)),
+            Ty::Char(n, _) => Ok(Val::Chars(p, n)),
             Ty::Date => Ok(Val::Chars(p, DATE_LEN)),
             Ty::Str => Ok(Val::Str(
                 llvm(self.builder.build_load(self.ptrt, p, "lds"))?.into_pointer_value(),

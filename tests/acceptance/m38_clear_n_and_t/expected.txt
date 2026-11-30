@@ -1,0 +1,3 @@
+n zeros
+n cleared
+t cleared
