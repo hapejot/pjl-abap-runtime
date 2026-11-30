@@ -351,8 +351,7 @@ impl Editor {
                 Outcome::Nothing
             }
             // Ohne Tabellenkontrolle ohne Wirkung (mit einer Tabelle sind sie oben Blättertasten)
-            Key::PageUp => transfer(status, "PGUP".into()),
-            Key::PageDown => transfer(status, "PGDN".into()),
+            Key::PageUp | Key::PageDown => Outcome::Nothing,
             Key::Enter => {
                 let fcode = button_at(dynpro, pos)
                     .map(|b: &Button| b.fcode.clone())
