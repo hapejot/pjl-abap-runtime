@@ -467,6 +467,23 @@ impl<'ctx> Codegen<'ctx> {
                 let Some(value) = value else {
                     return Ok(());
                 };
+                // Klassenroutine (FR-005 Stufe 2): Ausgabe über die statische Methode `output` der Klasse
+                if let Some(routine) = conversion
+                    .as_deref()
+                    .filter(|r| !matches!(*r, "ALPHA" | "DATUM"))
+                {
+                    let call = Expr::StaticCall {
+                        class: routine.to_lowercase(),
+                        method: "output".into(),
+                        args: vec![NamedArg {
+                            name: None,
+                            changing: None,
+                            expr: value.clone(),
+                        }],
+                    };
+                    let v = self.eval(&call, *line)?;
+                    return self.write_value(v, *line);
+                }
                 // Datum `d` wird immer als TT.MM.JJJJ ausgegeben (FR-011), auch ohne Konvertierungsroutine
                 let is_date = self.date_ref(value)?.is_some();
                 let v = self.eval(value, *line)?;

@@ -1,0 +1,1 @@
+method 'input' is missing in class lcl_conv_gjahr

@@ -2,11 +2,12 @@
 //! Alle Zeichenketten gehen als UTF-16 mit Länge in Zeichen (`lit` und `len`), Zahlen als `u32` (i32 in LLVM).
 
 use super::*;
+use crate::ast::{Expr, NamedArg};
 use crate::dynpro::{
     color_bits, Cond, Dynpro, DynproFile, DynproItem, ElementKind, FieldFlow, FieldType, FlowItem,
     GuiStatus, Phase, TableControl, ValueRequest,
 };
-use crate::lower::{Ir, ModuleDef, ScreenOp, Stmt, Ty};
+use crate::lower::{Ir, ModuleDef, ScreenOp, Stmt, Target, Ty};
 
 /// Kennung der Ablaufphase für `abap_rt_screen_module`: 0 PBO, 1 PAI.
 fn phase_code(phase: Phase) -> u32 {
@@ -24,6 +25,80 @@ pub(super) fn tc_module_name(no: u32, phase: Phase) -> String {
         Phase::Pai => "pai",
     };
     format!("__tc_{no:04}_{phase}")
+}
+
+/// Name des Anzeigepuffers einer Variablen mit Klassenroutine (FR-005 Stufe 2). Kein gültiger ABAP-Name, daher
+/// ohne Kollision mit Programmvariablen.
+pub(super) fn display_name(var: &str) -> String {
+    format!("__disp_{var}")
+}
+
+/// Name des synthetischen Konvertierungsmoduls einer Variablen: `out` für PBO (`output`), sonst PAI (`input`).
+fn conversion_module_name(out: bool, var: &str) -> String {
+    if out {
+        format!("__conv_out_{var}")
+    } else {
+        format!("__conv_in_{var}")
+    }
+}
+
+/// Synthetische Module für Dynpro-Felder mit Klassenroutine (FR-005 Stufe 2), je Variable einmal:
+/// PBO `__disp_v = output( v )` und PAI `v = input( __disp_v )`. Nur für Variablen, die ein Dynpro-Feld nennt.
+pub(super) fn conversion_modules(ir: &Ir) -> Vec<ModuleDef> {
+    let Some(file) = ir.screens.as_ref() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut done: Vec<String> = Vec::new();
+    for item in &file.items {
+        let DynproItem::Dynpro(d) = item else {
+            continue;
+        };
+        for el in &d.elements {
+            let ElementKind::Field { name, .. } = &el.kind else {
+                continue;
+            };
+            let key = name.to_lowercase();
+            let Some(cv) = ir.class_variables.iter().find(|v| v.name == key) else {
+                continue;
+            };
+            if done.contains(&key) {
+                continue;
+            }
+            done.push(key.clone());
+            let call = |method: &str, arg: Expr| Expr::StaticCall {
+                class: cv.class.clone(),
+                method: method.into(),
+                args: vec![NamedArg {
+                    name: None,
+                    changing: None,
+                    expr: arg,
+                }],
+            };
+            let display = display_name(&key);
+            out.push(ModuleDef {
+                name: conversion_module_name(true, &key),
+                phase: Phase::Pbo,
+                body: vec![Stmt::Assign {
+                    target: Target::Var(display.clone()),
+                    value: call("output", Expr::Var(key.clone())),
+                    line: el.line,
+                }],
+                line: el.line,
+            });
+            out.push(ModuleDef {
+                name: conversion_module_name(false, &key),
+                phase: Phase::Pai,
+                body: vec![Stmt::Assign {
+                    target: Target::Var(key.clone()),
+                    value: call("input", Expr::Var(display)),
+                    line: el.line,
+                }],
+                line: el.line,
+            });
+        }
+    }
+    out
 }
 
 /// Synthetische Module für die Tabellenschleifen aller Dynpros (FR-017). Jede Schleife der Ablauflogik ist ein
@@ -137,6 +212,19 @@ impl<'ctx> Codegen<'ctx> {
         line: usize,
     ) -> CResult<(FieldType, PointerValue<'ctx>)> {
         let key = name.to_lowercase();
+        // Variable mit Klassenroutine: das Feld zeigt den Anzeigepuffer (c, Feldlänge), siehe `conversion_modules`
+        if let Some(cv) = ir.class_variables.iter().find(|v| v.name == key) {
+            let Ty::Char(len, _) = cv.ty else {
+                return err(
+                    line,
+                    format!("Conversion routine of dynpro field '{name}' needs a character field"),
+                );
+            };
+            return Ok((
+                FieldType::Char(len),
+                self.global_ptr(&display_name(&key), line)?,
+            ));
+        }
         let Some((base, _)) = key.split_once('-') else {
             let Some(ty) = ir.field_types.get(&key).copied() else {
                 return err(line, format!("Field '{name}' is not declared"));
@@ -247,6 +335,39 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(tc) = &d.table {
             self.emit_table_control(d, tc, no, ir)?;
         }
+        // Konvertierung der Eingabe (FR-005 Stufe 2) vor den Einträgen der Ablauflogik. Das Feld wird vorab
+        // übertragen (Eintrag ohne Modul), danach läuft das Konvertierungsmodul, damit Benutzermodule den
+        // konvertierten Wert sehen.
+        for el in &d.elements {
+            let ElementKind::Field { name, .. } = &el.kind else {
+                continue;
+            };
+            let key = name.to_lowercase();
+            if !ir.class_variables.iter().any(|v| v.name == key) {
+                continue;
+            }
+            self.call_void(
+                self.rt.screen_pai_field,
+                &[
+                    no.into(),
+                    self.lit(name).into(),
+                    self.utf16_len(name).into(),
+                    self.ptrt.const_null().into(),
+                    self.u32c(0).into(),
+                    self.u32c(0).into(),
+                ],
+            )?;
+            let func = self.module_fn(Phase::Pai, &conversion_module_name(false, &key), el.line)?;
+            self.call_void(
+                self.rt.screen_module,
+                &[
+                    no.into(),
+                    self.u32c(phase_code(Phase::Pai)).into(),
+                    func.as_global_value().as_pointer_value().into(),
+                    self.u32c(0).into(),
+                ],
+            )?;
+        }
         // Ablauflogik in Quelltextfolge (Spec 12a): MODULE ohne Feldbezug, FIELD und Kettenmodule der PAI
         for item in &d.flow {
             match item {
@@ -302,6 +423,26 @@ impl<'ctx> Codegen<'ctx> {
                     )?;
                 }
             }
+        }
+        // Ausgabe der Anzeige (FR-005 Stufe 2) nach den Benutzermodulen des PBO: Anzeigepuffer aus `output`
+        for el in &d.elements {
+            let ElementKind::Field { name, .. } = &el.kind else {
+                continue;
+            };
+            let key = name.to_lowercase();
+            if !ir.class_variables.iter().any(|v| v.name == key) {
+                continue;
+            }
+            let func = self.module_fn(Phase::Pbo, &conversion_module_name(true, &key), el.line)?;
+            self.call_void(
+                self.rt.screen_module,
+                &[
+                    no.into(),
+                    self.u32c(phase_code(Phase::Pbo)).into(),
+                    func.as_global_value().as_pointer_value().into(),
+                    self.u32c(0).into(),
+                ],
+            )?;
         }
         // Wertehilfe (Spec 12b) in Quelltextfolge, nach allen PAI-Einträgen
         for vr in &d.value_requests {
@@ -375,6 +516,19 @@ impl<'ctx> Codegen<'ctx> {
             ],
         )?;
         for col in &tc.columns {
+            if ir
+                .class_variables
+                .iter()
+                .any(|v| v.name == col.component.to_lowercase())
+            {
+                return err(
+                    col.line,
+                    format!(
+                        "Conversion routine of table control column '{}' is not supported yet",
+                        col.component
+                    ),
+                );
+            }
             let (ty, data) = self.field_binding(ir, &col.component, col.line)?;
             let (Some(code), Some(length)) = (ty.abi_code(), ty.abi_length()) else {
                 return err(

@@ -469,6 +469,63 @@ nicht aus den SAP-Beispielexporten. Der Runner übergibt das Verzeichnis mit `ab
 Abgrenzung: Die Feldlänge der Ausgabe ist die Länge des Feldes, nicht die `OUTPUTLEN` aus der Domäne (Festlegung,
 offen). Klassenattribute und Strukturkomponenten sind in Stufe 1 nicht erfasst (nur `DATA`-Anweisungen).
 
+### 5f, Stufe 2: Klasse als Konvertierungsroutine (FR-005)
+
+Nennt das `CONVEXIT` einer Domäne keine eingebaute Routine (`ALPHA`, `DATUM`), ist es der Name einer Klasse. Die Klasse
+steht im Programm (lokale Klasse). Festlegung des Nutzers (2026-11-30). Die Klasse hat zwei statische Methoden:
+
+- `CLASS-METHODS output IMPORTING iv_intern TYPE <Datenelement> RETURNING VALUE(rv_anzeige) TYPE c LENGTH n`
+- `CLASS-METHODS input IMPORTING iv_anzeige TYPE c LENGTH n RETURNING VALUE(rv_intern) TYPE <Datenelement>`
+
+`n` ist die Länge des Datenelements (nur `c` und `n`). Der Compiler prüft beim Übersetzen (Fehler mit Zeile und Name,
+Präfix `Conversion routine '<Klasse>' of data element '<Element>' is not supported`):
+- die Klasse existiert im Programm (sonst `no class <Klasse> in the program`);
+- `output` und `input` fehlen nicht und sind statisch (`CLASS-METHODS`);
+- die Typen passen zum Datenelement (exakt, nicht nur die Art: Eingabe- und Rückgabetyp `TYPE <Datenelement>`, Anzeige
+  `c LENGTH n`).
+
+Die Prüfung läuft nach dem Lowering, damit die Klasse auch weiter unten im Programm stehen darf.
+
+Annahme (offen, nicht belegt): `TYPE c` ohne `LENGTH` in `RETURNING` wird abgelehnt. Der sap-specialist fand in der
+Doku (Snippets, keine Systemquelle, die Destination war nicht erreichbar), dass der Rückgabewert vollständig typisiert
+sein muss. Der genaue Meldungstext ist nicht belegt (Forum-Beleg: „The type of a returning parameter must be fully
+specified“). Für `IMPORTING` ist generisches `c` ohne `LENGTH` dagegen erlaubt (belegt). Der Compiler kann generische
+Längen nicht (`arg_ptr` verlangt gleiche Länge), daher `c LENGTH n`. `string` ist nicht vorgesehen (Nutzerentscheidung).
+
+Anwendung:
+- `WRITE` einer Variable mit dieser Routine ruft `output` und schreibt das Ergebnis (volle Länge `n`, Auffüllung mit
+  Leerzeichen).
+- Dynpro (PBO): Die Variable zeigt den Anzeigepuffer `__disp_<variable>` (Typ `c LENGTH n`). Ein synthetisches PBO-Modul
+  setzt ihn aus `output` nach den Benutzermodulen des PBO. Der Wert geht dann an das Dynpro.
+- Dynpro (PAI): Vor den Einträgen der Ablauflogik überträgt der Compiler das Feld in den Anzeigepuffer (Eintrag ohne
+  Modul, `abap_rt_screen_pai_field` mit Nullzeiger). Ein synthetisches PAI-Modul setzt danach die Variable aus `input`,
+  bevor Benutzermodule laufen.
+- Ohne Klassenroutine bleibt alles wie bisher. `ALPHA` und `DATUM` sind unverändert eingebaut.
+
+Nicht umgesetzt (Übersetzungsfehler bzw. offen):
+- Tabellenkontrolle: Eine Spalte mit Klassenroutine ist ein Fehler (`... table control column ... is not supported yet`).
+  Nicht durch Akzeptanzfall abgedeckt.
+- Strukturkomponenten mit Klassenroutine: Nicht erfasst. Die Routine von Komponenten wird im Lowering nicht gelesen
+  (wie in Stufe 1).
+- Ungültige Eingabe, `OUTPUTLEN`, Klassenattribute: offen.
+- Dynpro-Felder mit Klassenroutine müssen `c` oder `n` sein (sonst Fehler im Lowering).
+
+Akzeptanzfälle (`ddic/` mit synthetischer Domäne `ZDO_GJAHR`, Datenelement `ZE_GJAHR` = `NUMC 4`, Klasse
+`LCL_CONV_GJAHR`; die Methoden sind im Programm implementiert):
+
+| Fall | Erwartung | Begründung |
+|---|---|---|
+| `m39_class_convexit_write`: `0042`, dann `0000` mit `WRITE / lv_jahr.` | `42  ` und `0   ` | Regel: führende Nullen weg, nur `0000` ergibt `0`, Auffüllung auf 4 |
+| `m39_class_convexit_dynpro`: Dynpro mit `FIELD LV_JAHR`, Startwert `0000`, Eingabe `7` (ENTER), danach F3, `WRITE` | Anzeige `0`, dann `7`; Ausgabe `7   ` | Eingabe `7` wird links mit Nullen auf `0007` gebracht, Ausgabe zeigt `7` |
+| `m39_error_class_missing`: `CONVEXIT` nennt `LCL_FEHLT`, kein Programm-Klasse | Übersetzungsfehler `no class LCL_FEHLT in the program` | Klasse fehlt |
+| `m39_error_method_missing`: Klasse ohne `input` | `method 'input' is missing in class lcl_conv_gjahr` | Methode fehlt |
+| `m39_error_method_not_static`: `METHODS output` statt `CLASS-METHODS` | `method 'output' must be static (CLASS-METHODS)` | nicht statisch |
+| `m39_error_return_bare_c`: `RETURNING ... TYPE c` ohne `LENGTH` | `... RETURNING of c LENGTH 4` | Typ passt nicht zum Datenelement (siehe Annahme) |
+
+Die Regel für die Ein- und Ausgabe steht in den Methoden der Fälle, nicht im Compiler. Die Fälle prüfen die Verdrahtung.
+`expected.txt` ist aus der Regel hergeleitet. `expected_screen.txt` ist ein Lauf der Headless-Laufzeit, dessen Werte
+(`0`, danach `7`) gegen die Regel geprüft wurden.
+
 ## 5g. Klassen und Interfaces aus dem Paket (FR-008, Stufe 1)
 
 Umgesetzt: Globale Klassen (`CLAS`) und Interfaces (`INTF`) aus dem Paket werden als Definition gelesen, aus einem

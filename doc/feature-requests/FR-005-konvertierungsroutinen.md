@@ -1,6 +1,6 @@
 # FR-005: Konvertierungsroutinen für Ausgabe und Eingabe
 
-Status: umgesetzt (Stufe 1, eingeschränkt auf `ALPHA` bei `WRITE`; Eingabe und Dynpro offen, siehe unten)
+Status: umgesetzt Stufe 1 (`ALPHA` bei `WRITE`) und Stufe 2 (Klasse mit statischen Methoden `output`/`input`, `WRITE` und Dynpro-Ausgabe und -Eingabe; siehe Abschnitt Stufe 2). Offen: siehe unten.
 Beispiel: poc-crm (noch nicht untersucht, welche Felder eine Routine brauchen)
 Stelle im Beispiel: offen. Kandidaten sind Dynpro-Felder und Ausgaben mit Domänen, die eine Konvertierungsroutine haben.
 
@@ -82,3 +82,47 @@ Erwartungswerte und Belege: `doc/sprache.md`, Abschnitt 5f.
 - Die Ausgabebreite aus `OUTPUTLEN` ist offen.
 - Der Zusammenhang zwischen Flat-Namen (`variable_conversions` ist nach Variablenname geführt, wie `data_types`) und
   gleichnamigen Parametern in Unterprogrammen ist nicht gesondert geprüft.
+
+## Stufe 2: projekteigene Routinen als statische Methoden einer Klasse (Entscheidung 2026-11-30)
+
+Festlegung des Nutzers: Die Konvertierung hängt am Datenelement, nicht am elementaren Typ. Projekteigene Routinen
+liegen in einer Klasse mit zwei statischen Methoden, `output` (intern nach Anzeige) und `input` (Anzeige nach intern).
+Die Klasse macht die Zugehörigkeit zum Datenelement sichtbar.
+
+- **Bindung:** Das Feld `CONVEXIT` der Domäne (wie in Stufe 1) nennt die Klasse, zum Beispiel `LCL_CONV_GJAHR`. Die
+  Klasse steht im Programm (lokale Klasse). Ein Name, der weder eingebaut noch als Klasse im Programm existiert, ist ein
+  Übersetzungsfehler mit Zeile und Name.
+- **Methoden:** `CLASS-METHODS output IMPORTING iv_intern TYPE <typ> RETURNING VALUE(rv_anzeige) TYPE c` und
+  `CLASS-METHODS input IMPORTING iv_anzeige TYPE c RETURNING VALUE(rv_intern) TYPE <typ>`. Der Compiler prüft beim
+  Übersetzen, dass beide vorhanden und statisch sind und dass Typ und Rückgabe zum Datenelement passen. Eine Abweichung
+  ist ein Übersetzungsfehler.
+- **Aufruf:** `WRITE` ruft `output`, das Dynpro (PBO) ruft `output`, das Dynpro (PAI) ruft `input`. Die Methode wird
+  direkt im Codegen aufgerufen, nicht über den Funktionsbaustein-Mechanismus (CALL FUNCTION ist nicht umgesetzt).
+- **Abgrenzung:** Keine Funktionsbausteine `CONVERSION_EXIT_*` und keine Konvertierung aus dem Export (Routinen werden
+  nur aus dem Programm gelesen). Die Stufe-1-Routine ALPHA bleibt unverändert eingebaut.
+- **Beispiel:** `cbam`: Datenelement `ZE_GJAHR` nennt `ZCL_CBAM_GJAHR`. Die Ausgabe `output` zeigt `0000` als `0` und
+  sonst die Zahl ohne führende Nullen. Die Eingabe `input` nimmt die Zahl und liefert das Jahr als `n(4)`. Die Regel
+  gilt nur für dieses Datenelement, nicht für alle `n`-Felder (die Festlegung zu `n` entfällt damit).
+
+### Stand Stufe 2 (umgesetzt)
+
+- `ddic.rs`: unverändert. Ein `CONVEXIT`, das keine eingebaute Routine ist, wird als Klassenname gelesen.
+- `lower/`: Klassenroutine je `DATA ... TYPE <Datenelement>`. Die Prüfung läuft nach dem Lowering (Klasse, Methoden
+  `output`/`input` statisch, Typen exakt zum Datenelement, Anzeige `c LENGTH n`). Nur `c` und `n` als Datenelement.
+- `codegen/`: `WRITE` ruft `output` über einen synthetischen statischen Aufruf. Dynpro: Anzeigepuffer `__disp_<var>`,
+  synthetische Module `__conv_out_<var>` (PBO) und `__conv_in_<var>` (PAI), Registrierung vor den FIELD-Einträgen (PAI)
+  und nach den Benutzermodulen (PBO). Tabellenkontrollspalte mit Klassenroutine ist ein Fehler.
+- `abap-rt`: keine Änderung.
+- Akzeptanzfälle: `m39_class_convexit_write`, `m39_class_convexit_dynpro`, `m39_error_class_missing`,
+  `m39_error_method_missing`, `m39_error_method_not_static`, `m39_error_return_bare_c`. Erwartungen in `doc/sprache.md`,
+  Abschnitt 5f, Stufe 2.
+
+Annahme, offen und belegbar: `RETURNING ... TYPE c` ohne `LENGTH` wurde abgelehnt. Der Auftrag nennt diese Form. Der
+sap-specialist fand in der Doku (Snippets, keine Systemquelle, Destination nicht erreichbar), dass der Rückgabewert
+vollständig typisiert sein muss. Der Meldungstext ist nicht belegt. Umgesetzt ist `c LENGTH n` mit der Datenelementlänge
+(Nutzerentscheidung 2026-11-30, `string` ausgeschlossen). Zu belegen: Originalseite des Keywords METHODS (RETURNING)
+im Doku-Volltext, und die Regel für generische Typen bei `TYPE n`.
+
+Offen zu Stufe 2: Verhalten bei ungültiger Eingabe (Meldung oder Ausnahme), Ausgabebreite aus `OUTPUTLEN`,
+Strukturkomponenten mit Klassenroutine (werden nicht erfasst, daher kein Fehler), Tabellenkontrolle (Fehler, ohne
+Akzeptanzfall), Klassenattribute.

@@ -940,7 +940,14 @@ impl<'ctx> Codegen<'ctx> {
         // MODULE-Funktionen (Spec 8.2), Signatur extern "C" fn(). Deklariert vor dem Prolog, der sie referenziert.
         // Tabellenschleifen (FR-017) sind synthetische Module, je eines pro LOOP in der Ablauflogik.
         let tc_modules = screen::table_loop_modules(ir.screens.as_ref());
-        for m in ir.modules.iter().chain(tc_modules.iter()) {
+        // Konvertierungsmodule der Dynpro-Felder mit Klassenroutine (FR-005 Stufe 2)
+        let conv_modules = screen::conversion_modules(ir);
+        for m in ir
+            .modules
+            .iter()
+            .chain(tc_modules.iter())
+            .chain(conv_modules.iter())
+        {
             let key = (m.phase, m.name.clone());
             if self.module_fns.contains_key(&key) {
                 return err(
@@ -1009,6 +1016,25 @@ impl<'ctx> Codegen<'ctx> {
                 );
             }
         }
+        // Anzeigepuffer der Variablen mit Klassenroutine (FR-005 Stufe 2): Dynpro-Felder zeigen darauf
+        for cv in &ir.class_variables {
+            let Ty::Char(len, _) = cv.ty else {
+                continue;
+            };
+            let name = screen::display_name(&cv.name);
+            let ty = Ty::Char(len, CharKind::C);
+            let slot = self.global_slot(&name, ty);
+            self.pending_init.push((slot, ty));
+            self.globals.insert(
+                name,
+                Var {
+                    slot,
+                    ty,
+                    fs: false,
+                    tag: None,
+                },
+            );
+        }
         self.hoist(&ir.stmts)?;
         // DATA in MODULE-Blöcken ist programmglobal: wie oben im Einstieg angelegt
         for m in &ir.modules {
@@ -1036,7 +1062,12 @@ impl<'ctx> Codegen<'ctx> {
             let result = self.emit_form(f);
             self.collect(result);
         }
-        for m in ir.modules.iter().chain(tc_modules.iter()) {
+        for m in ir
+            .modules
+            .iter()
+            .chain(tc_modules.iter())
+            .chain(conv_modules.iter())
+        {
             let func = self.module_fns[&(m.phase, m.name.clone())];
             let result = self.emit_module(func, &m.body);
             self.collect(result);

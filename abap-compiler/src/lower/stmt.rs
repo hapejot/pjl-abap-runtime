@@ -136,25 +136,36 @@ impl Lowerer {
                 // Konvertierungsroutine der Domäne des Datenelements (FR-005, Stufe 1). Eine unbekannte
                 // Routine ist ein Fehler, kein stiller Fallback.
                 self.variable_conversions.remove(&name);
+                self.class_variables.retain(|v| v.name != name);
+                // Klassenroutine (FR-005 Stufe 2): ist ein Name, der keine eingebaute Routine ist. Die Prüfung
+                // läuft nach dem Lowering, damit die Klasse auch weiter unten im Programm stehen darf.
+                let mut class_routine = false;
                 if toks.len() >= 4 && toks[2].is_word("TYPE") && toks[3].kind == Kind::Word {
                     let element = word(&toks[3]);
                     if let Some(routine) = self.ddic_conversions.get(&element).cloned() {
                         if !crate::ddic::SUPPORTED_CONVERSION_ROUTINES.contains(&routine.as_str()) {
-                            return err(
+                            class_routine = true;
+                            self.class_variables.push(ClassVariable {
+                                name: name.clone(),
+                                class: routine.to_lowercase(),
+                                ty,
+                            });
+                            self.pending_class_conversions.push(PendingClassConversion {
+                                element,
+                                routine: routine.clone(),
+                                ty,
                                 line,
-                                format!(
-                                    "Conversion routine '{routine}' of data element '{element}' is not supported"
-                                ),
-                            );
+                            });
                         }
                         self.variable_conversions.insert(name.clone(), routine);
                     }
                 }
-                // Der Dynpro-Typ (c, n, d, t, i, p) geht im IR verloren, daher wird er hier festgehalten
-                let field_type = if toks[2].is_word("TYPE") {
-                    self.dynpro_field_type(&toks[3..])
-                } else {
-                    crate::dynpro::FieldType::Other
+                // Der Dynpro-Typ (c, n, d, t, i, p) geht im IR verloren, daher wird er hier festgehalten.
+                // Eine Variable mit Klassenroutine zeigt im Dynpro den Anzeigetext (c, Feldlänge).
+                let field_type = match &ty {
+                    Ty::Char(len, _) if class_routine => crate::dynpro::FieldType::Char(*len),
+                    _ if toks[2].is_word("TYPE") => self.dynpro_field_type(&toks[3..]),
+                    _ => crate::dynpro::FieldType::Other,
                 };
                 self.field_types.insert(name.clone(), field_type);
                 out.push(Stmt::Data { name, ty, line });

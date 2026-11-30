@@ -143,6 +143,10 @@ struct Lowerer {
     /// Konvertierungsroutine je Variable (Name klein), für `WRITE` (FR-005). Nur Variablen mit
     /// `DATA ... TYPE <Datenelement>` und einer Domäne mit Routine.
     variable_conversions: HashMap<String, String>,
+    /// Variablen mit Konvertierungsklasse (FR-005 Stufe 2), siehe `Ir::class_variables`
+    class_variables: Vec<ClassVariable>,
+    /// Klassenroutinen aus DATA, geprüft nach dem Lowering (die Klasse darf später im Programm stehen)
+    pending_class_conversions: Vec<PendingClassConversion>,
     scope: Option<String>,
     /// Externe Oberklasse je Klasse; ein nicht auflösbarer LIKE-Name ist ein Attribut dieser Oberklasse
     external_parents: HashMap<String, String>,
@@ -164,6 +168,14 @@ struct Lowerer {
     sql_requests: Vec<abap_sql_ir::SqlRequest>,
     /// Tabellenkontrollen (`CONTROLS`, FR-017)
     controls: Vec<ControlDecl>,
+}
+
+/// DATA mit einem Datenelement, dessen Domäne eine Klasse als Konvertierungsroutine nennt (FR-005 Stufe 2).
+struct PendingClassConversion {
+    element: String,
+    routine: String,
+    ty: Ty,
+    line: usize,
 }
 
 /// Signatur einer Methode aus der Klassendefinition.
@@ -208,6 +220,8 @@ fn parse_l2_program(
         ddic_dynpro_types: HashMap::new(),
         ddic_unsupported: HashMap::new(),
         variable_conversions: HashMap::new(),
+        class_variables: Vec::new(),
+        pending_class_conversions: Vec::new(),
         scope: None,
         external_parents: HashMap::new(),
         dynamic_types: Vec::new(),
@@ -392,6 +406,7 @@ fn parse_l2_program(
         });
     }
 
+    lw.check_class_conversions();
     forms.extend(inactive_forms);
     if !lw.errors.is_empty() {
         return Err(lw.errors);
@@ -413,6 +428,7 @@ fn parse_l2_program(
         screens: None,
         sql_requests: lw.sql_requests,
         controls: lw.controls,
+        class_variables: lw.class_variables,
     })
 }
 
@@ -535,6 +551,82 @@ impl Lowerer {
                 self.errors.push(e);
             }
             i += 1;
+        }
+        Ok(())
+    }
+
+    /// Prüft nach dem Lowering die Klassenroutinen der Datenelemente (FR-005 Stufe 2): Klasse im Programm,
+    /// Methoden `output` und `input` statisch, Typen passend zum Datenelement. Abweichungen sind
+    /// Übersetzungsfehler mit Zeile und Name.
+    fn check_class_conversions(&mut self) {
+        for pending in std::mem::take(&mut self.pending_class_conversions) {
+            if let Err(e) = self.check_class_conversion(&pending) {
+                self.errors.push(e);
+            }
+        }
+    }
+
+    fn check_class_conversion(&self, p: &PendingClassConversion) -> Result<(), CompileError> {
+        let fail = |detail: String| CompileError {
+            line: p.line,
+            message: format!(
+                "Conversion routine '{}' of data element '{}' is not supported: {detail}",
+                p.routine, p.element
+            ),
+        };
+        let class = p.routine.to_lowercase();
+        let Some(Ty::Ref(idx)) = self.names.get(&class).copied() else {
+            return Err(fail(format!("no class {} in the program", p.routine)));
+        };
+        let Ty::Char(len, _) = p.ty else {
+            return Err(fail("only c and n data elements are supported".into()));
+        };
+        let methods = self.sigs.get(idx).cloned().unwrap_or_default();
+        let display = Ty::Char(len, CharKind::C);
+        let describe = |ty: Ty| match ty {
+            Ty::Char(n, kind) => format!(
+                "{} LENGTH {n}",
+                match kind {
+                    CharKind::C => "c",
+                    CharKind::N => "n",
+                    CharKind::T => "t",
+                }
+            ),
+            other => format!("{other:?}"),
+        };
+        let Some(out) = methods.get("output") else {
+            return Err(fail(format!("method 'output' is missing in class {class}")));
+        };
+        if !out.is_static {
+            return Err(fail(
+                "method 'output' must be static (CLASS-METHODS)".into(),
+            ));
+        }
+        let out_ok = matches!(
+            (out.params.as_slice(), &out.ret),
+            ([param], Some(ret)) if param.importing && param.ty == p.ty && ret.ty == display
+        );
+        if !out_ok {
+            return Err(fail(format!(
+                "method 'output' must have IMPORTING of the data element type and RETURNING of {}",
+                describe(display)
+            )));
+        }
+        let Some(inp) = methods.get("input") else {
+            return Err(fail(format!("method 'input' is missing in class {class}")));
+        };
+        if !inp.is_static {
+            return Err(fail("method 'input' must be static (CLASS-METHODS)".into()));
+        }
+        let in_ok = matches!(
+            (inp.params.as_slice(), &inp.ret),
+            ([param], Some(ret)) if param.importing && param.ty == display && ret.ty == p.ty
+        );
+        if !in_ok {
+            return Err(fail(format!(
+                "method 'input' must have IMPORTING of {} and RETURNING of the data element type",
+                describe(display)
+            )));
         }
         Ok(())
     }

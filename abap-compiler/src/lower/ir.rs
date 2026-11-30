@@ -539,4 +539,15 @@ pub struct Ir {
     pub sql_requests: Vec<SqlRequest>,
     /// Tabellenkontrollen des Programms (`CONTROLS ... TYPE TABLEVIEW`), in Quellreihenfolge (FR-017)
     pub controls: Vec<ControlDecl>,
+    /// Variablen, deren Datenelement eine Konvertierungsklasse nennt (FR-005 Stufe 2), in Deklarationsreihenfolge
+    pub class_variables: Vec<ClassVariable>,
+}
+
+/// Variable mit einer Konvertierungsklasse aus der Domäne (FR-005 Stufe 2). `name` und `class` in Kleinschreibung.
+/// `ty` ist der Typ der Variablen (= Typ des Datenelements); die Dynpro-Anzeige hat dieselbe Länge.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassVariable {
+    pub name: String,
+    pub class: String,
+    pub ty: Ty,
 }

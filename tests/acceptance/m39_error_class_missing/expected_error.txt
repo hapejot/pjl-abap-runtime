@@ -1,0 +1,1 @@
+Conversion routine 'LCL_FEHLT' of data element 'ze_gjahr' is not supported: no class LCL_FEHLT in the program
