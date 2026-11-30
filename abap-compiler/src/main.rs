@@ -300,14 +300,16 @@ fn lower_input(
     for skipped in &ddic.skipped {
         eprintln!("abapc: note: DDIC object skipped: {skipped}");
     }
-    // Nur Definitionen, nur die erreichten (FR-008 Stufe 1)
     if let Some(prog) = zip_program {
+        info!("loading from zip");
         let globals = project::referenced_definitions(objects, &prog).unwrap_or_else(|e| fail(e));
+
         match lower_program_with_globals(&prog, &ddic, &globals) {
             Ok(ir) => ir,
             Err(errors) => fail_all(errors),
         }
     } else {
+        info!("loading from dir");
         let text = std::fs::read_to_string(input)
             .unwrap_or_else(|e| fail(format!("{}: {e}", input.display())));
         let globals = if objects.is_empty() {
@@ -316,6 +318,8 @@ fn lower_input(
             let prog = inspect::abap::parse_l1(&text);
             project::referenced_definitions(objects, &prog).unwrap_or_else(|e| fail(e))
         };
+        info!("globals: {:#?}", globals);
+        info!("ddic: {:#?}", ddic);
         match parse_source_with_globals(&text, &ddic, &globals) {
             Ok(ir) => ir,
             Err(errors) => fail_all(errors),

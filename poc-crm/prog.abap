@@ -1327,16 +1327,15 @@ CLASS lcl_report IMPLEMENTATION.
     lv_sum = 0.
     lv_anz = 0.
     io_service->list_chancen_all( IMPORTING et_chancen = lt_chancen ).
+    WRITE: / 'Chance', 'Kunde', 'Titel', 'Betrag'.
     LOOP AT lt_chancen INTO ls_chance.
       IF ls_chance-phase = 'offen'.
         lv_sum = lv_sum + ls_chance-wert.
         lv_anz = lv_anz + 1.
-        lv_line = |  Chance { ls_chance-cnr }, Kunde { ls_chance-kunnr }: { ls_chance-titel } { ls_chance-wert } EUR|.
-        WRITE / lv_line.
+        WRITE: / ls_chance-cnr, ls_chance-kunnr, ls_chance-titel, ls_chance-wert, 'EUR'.
       ENDIF.
     ENDLOOP.
-    lv_line = |  Anzahl { lv_anz }, Summe { lv_sum } EUR|.
-    WRITE / lv_line.
+    WRITE: / lv_anz, lv_sum, 'EUR'.
 
     WRITE / 'Gewonnene Verkaufschancen'.
     lv_sum_won = 0.

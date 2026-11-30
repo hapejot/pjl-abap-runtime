@@ -79,11 +79,11 @@ fn begin_dynpro(no: u32, kind: u32, rows: u32, cols: u32, title: String) -> Resu
         1 => true,
         _ => return Err(format!("Dynpro {no:04}: unknown kind {kind}")),
     };
-    if !(1..=20).contains(&rows) || !(1..=80).contains(&cols) {
-        return Err(format!(
-            "Dynpro {no:04}: size {rows}x{cols} is outside 20x80"
-        ));
-    }
+    // if !(1..=20).contains(&rows) || !(1..=80).contains(&cols) {
+    // return Err(format!(
+    // "Dynpro {no:04}: size {rows}x{cols} is outside 20x80"
+    // ));
+    // }
     st.building_dynpro = Some(Dynpro::new(no, modal, rows, cols, title));
     Ok(())
 }

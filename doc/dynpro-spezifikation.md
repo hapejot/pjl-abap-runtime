@@ -1,8 +1,5 @@
 # Dynpro-Simulation: Spezifikation (Entwurf 2)
 
-Stand: 2026-11-27. Status: **Vorschlag**, noch nicht umgesetzt. Was heute gilt, steht in
-[sprache.md](sprache.md) (Abschnitt 7, Punkt 4: Dynpros sind nicht implementiert).
-
 Kennzeichnung wie in [README.md](README.md): **Entscheidung** ist eine Projektentscheidung, die nicht aus
 dem ABAP-Standard stammt. **zu prüfen** ist Verhalten, das gegen den ABAP-Standard belegt werden muss (Abschnitt 12).
 

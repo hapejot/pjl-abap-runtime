@@ -10,6 +10,8 @@
 
 use std::collections::BTreeMap;
 
+use tracing::info;
+
 use crate::inspect::model::{xml_blocks, xml_value};
 
 /// Typ eines DDIC-Felds, soweit der Compiler ihn abbildet.
@@ -218,7 +220,7 @@ pub fn from_files(files: &[(String, String)]) -> Ddic {
 
     // Strukturen: Rohkomponenten einsammeln, Includes danach auflösen (Reihenfolge der Datei bleibt erhalten)
     let mut raw_structs: BTreeMap<String, Vec<RawComp>> = BTreeMap::new();
-    for (_, xml) in files.iter().filter(|(p, _)| p.ends_with(".tabl.xml")) {
+    for (_fname, xml) in files.iter().filter(|(p, _)| p.ends_with(".tabl.xml")) {
         let Some(head) = xml_blocks(xml, "DD02V").first().copied() else {
             continue;
         };
@@ -229,6 +231,7 @@ pub fn from_files(files: &[(String, String)]) -> Ddic {
             .into_iter()
             .map(|block| raw_component(block, &elements))
             .collect();
+        info!("insert {name}");
         raw_structs.insert(name, comps);
     }
     let mut structs = Vec::new();

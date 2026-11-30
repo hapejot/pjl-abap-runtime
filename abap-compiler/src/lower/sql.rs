@@ -14,6 +14,7 @@
 use super::*;
 use crate::dynpro::FieldType;
 use abap_sql_ir as sqlir;
+use tracing::info;
 
 /// Art des Ziels nach `INTO` bzw. `APPENDING`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -161,6 +162,9 @@ impl Lowerer {
             );
         }
         let Some(Ty::Struct(sidx)) = self.names.get(&c.table).copied() else {
+            for x in self.names.keys() {
+                info!("available {}", x);
+            }
             return err(
                 line,
                 format!(
@@ -682,7 +686,7 @@ impl Lowerer {
             _ => err(
                 line,
                 format!(
-                    "unknown table {} (no DDIC information)",
+                    "unknown table {} (couldn't find in DDIC)",
                     name.to_uppercase()
                 ),
             ),
@@ -2080,10 +2084,7 @@ mod tests {
     #[test]
     fn unknown_table_is_reported_without_ddic_information() {
         let message = errors("SELECT SINGLE * FROM zunbekannt INTO ls_flug.");
-        assert!(
-            message.contains("unknown table ZUNBEKANNT (no DDIC information)"),
-            "{message}"
-        );
+        assert!(message.contains("unknown table ZUNBEKANNT"), "{message}");
     }
 
     #[test]
@@ -2401,10 +2402,7 @@ mod tests {
     #[test]
     fn insert_into_unknown_table_is_reported() {
         let message = errors("INSERT INTO zunbekannt VALUES ls_flug.");
-        assert!(
-            message.contains("unknown table ZUNBEKANNT (no DDIC information)"),
-            "{message}"
-        );
+        assert!(message.contains("unknown table ZUNBEKANNT"), "{message}");
     }
 
     #[test]

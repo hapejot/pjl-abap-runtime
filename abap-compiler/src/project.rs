@@ -14,6 +14,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
+use tracing::info;
 use zip::ZipArchive;
 
 use crate::ddic::{self, Ddic};
@@ -672,6 +673,7 @@ fn claim_key(
 /// gilt weiter die bisherige Regel. Schlüssel: bei DDIC der Dateiname (abapGit `<name>.<art>.xml`, also nur
 /// gleiche Art und gleicher Name), bei globalen Definitionen der Objektname (Klassen und Interfaces).
 pub fn merge_sources(parts: Vec<SourceParts>) -> Result<(Ddic, Vec<ClassDef>), String> {
+    info!("merge sources");
     let mut ddic_seen = BTreeMap::new();
     let mut global_seen = BTreeMap::new();
     for (index, part) in parts.iter().enumerate() {

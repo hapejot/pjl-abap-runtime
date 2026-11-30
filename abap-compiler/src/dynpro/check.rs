@@ -287,18 +287,18 @@ fn global_names(ir: &Ir) -> HashSet<String> {
 
 fn check_dynpro(d: &Dynpro, c: &Ctx, out: &mut Vec<DynproError>) {
     let num = format!("DYNPRO {:04}", d.number);
-    if d.rows == 0 || d.rows > 20 || d.cols == 0 || d.cols > 80 {
-        out.push(DynproError::error(
-            c.file,
-            d.line,
-            1,
-            format!(
-                "SIZE {} {} of {num} is outside 1 to 20 rows and 1 to 80 columns",
-                d.rows, d.cols
-            ),
-        ));
-        return;
-    }
+    // if d.rows == 0 || d.rows > 20 || d.cols == 0 || d.cols > 80 {
+    //     out.push(DynproError::error(
+    //         c.file,
+    //         d.line,
+    //         1,
+    //         format!(
+    //             "SIZE {} {} of {num} is outside 1 to 20 rows and 1 to 80 columns",
+    //             d.rows, d.cols
+    //         ),
+    //     ));
+    //     return;
+    // }
     // AT EXIT-COMMAND zählt nur bei MODULE ohne Feldbezug; Modul der Ketten zählt nicht mit (Spec 12a).
     let exit_entries: Vec<&FlowEntry> = d
         .flow
@@ -1037,14 +1037,16 @@ ENDGUISTATUS
             .any(|m| m.contains("button 'Sichern' at row 25") && m.contains("does not fit")));
     }
 
-    #[test]
-    fn size_above_20_by_80_is_rejected() {
-        let dynp = DYNP_OK.replace("SIZE 20 80", "SIZE 21 80");
-        let errs = run(ABAP, &dynp);
-        assert!(messages(&errs)
-            .iter()
-            .any(|m| m.contains("SIZE 21 80") && m.contains("outside")));
-    }
+    // #[test]
+    // Wir wollen keine Beschränkung der Dynpro Größe hier.
+    // Wenn es eine gibt, dann sollte wie vom System kommen, nicht aus einer beliebigen Auswahl hier
+    // fn size_above_20_by_80_is_rejected() {
+    //     let dynp = DYNP_OK.replace("SIZE 20 80", "SIZE 21 80");
+    //     let errs = run(ABAP, &dynp);
+    //     assert!(messages(&errs)
+    //         .iter()
+    //         .any(|m| m.contains("SIZE 21 80") && m.contains("outside")));
+    // }
 
     #[test]
     fn call_screen_without_dynpro_definition_is_an_error_in_the_program() {
