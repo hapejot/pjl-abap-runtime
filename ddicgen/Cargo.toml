@@ -1,0 +1,7 @@
+[package]
+name = "ddicgen"
+version = "0.1.0"
+edition = "2021"
+description = "Erzeugt aus einer einfachen Tabellenbeschreibung abapGit-XML (TABL, DTEL, DOMA) und ein SQL-Skript."
+
+[dependencies]

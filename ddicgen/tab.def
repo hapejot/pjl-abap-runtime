@@ -1,0 +1,15 @@
+
+    # Kunde und Buchung
+    TABLE ZKUNDE
+      KUNNR   INT4 KEY
+      NAME    CHAR 30
+      ORT     CHAR 30
+      UMSATZ  DEC 15 2
+
+    TABLE ZBUCHUNG
+      BELEGNR INT4 KEY
+      KUNNR   INT4                       # gleiches Element wie in ZKUNDE, wird nur einmal erzeugt
+      SOLL    CHAR 4 ELEMENT ZE_KONTO    # Soll und Haben teilen sich ein Datenelement
+      HABEN   CHAR 4 ELEMENT ZE_KONTO
+      BETRAG  DEC 15 2
+      BUCHDAT DATS
