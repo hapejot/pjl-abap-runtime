@@ -56,38 +56,18 @@ ENDCLASS.
 
 CLASS zcl_cbam_gjahr IMPLEMENTATION.
   METHOD output.
-    DATA lv_off TYPE i.
-    DATA lv_len TYPE i.
-    lv_off = 0.
-    WHILE lv_off < 3.
-      IF iv_intern+lv_off(1) = '0'.
-        lv_off = lv_off + 1.
-      ELSE.
-        EXIT.
-      ENDIF.
-    ENDWHILE.
-    lv_len = 4 - lv_off.
-    rv_anzeige = iv_intern+lv_off(lv_len).
+    if iv_intern = '0000'.
+      rv_anzeige = '    '.
+    else.
+      rv_anzeige = iv_intern.
+    endif.
   ENDMETHOD.
   METHOD input.
-    DATA lv_len TYPE i.
-    lv_len = 0.
-    WHILE lv_len < 4.
-      IF iv_anzeige+lv_len(1) = ' '.
-        EXIT.
-      ENDIF.
-      lv_len = lv_len + 1.
-    ENDWHILE.
-    rv_intern = '0000'.
-    IF lv_len = 1.
-      rv_intern+3(1) = iv_anzeige+0(1).
-    ELSEIF lv_len = 2.
-      rv_intern+2(2) = iv_anzeige+0(2).
-    ELSEIF lv_len = 3.
-      rv_intern+1(3) = iv_anzeige+0(3).
-    ELSEIF lv_len = 4.
+    if iv_anzeige = '    '.
+      rv_intern = '0000'.
+    else.
       rv_intern = iv_anzeige.
-    ENDIF.
+    endif.
   ENDMETHOD.
 ENDCLASS.
 
