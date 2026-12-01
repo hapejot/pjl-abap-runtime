@@ -1,0 +1,3 @@
+mittel: 0
+klein: 1
+nummer aus der liste: 4

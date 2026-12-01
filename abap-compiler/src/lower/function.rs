@@ -98,6 +98,64 @@ fn parse_call_exceptions(body: &[Token], line: usize) -> Result<Vec<FuncExceptio
     Ok(out)
 }
 
+/// Abschnitte `EXPORTING`, `IMPORTING`, `CHANGING` und `EXCEPTIONS` eines `CALL FUNCTION` (FR-021, FR-025). `name`
+/// ist der Name des Bausteins beim statischen Aufruf, `None` beim dynamischen (nur für Meldungen).
+fn lower_call_args(
+    toks: &[Token],
+    name: Option<&str>,
+    line: usize,
+) -> Result<(Vec<FuncActual>, Vec<FuncException>), CompileError> {
+    let mut params = Vec::new();
+    let mut exceptions = Vec::new();
+    for (keyword, body) in split_sections(toks) {
+        let kw = match keyword.as_str() {
+            "" if body.is_empty() => continue,
+            "" => {
+                return err(
+                    line,
+                    "CALL FUNCTION: parameters need EXPORTING, IMPORTING or CHANGING",
+                )
+            }
+            "EXPORTING" => FuncKw::Exporting,
+            "IMPORTING" => FuncKw::Importing,
+            "CHANGING" => FuncKw::Changing,
+            "EXCEPTIONS" => {
+                exceptions = parse_call_exceptions(body, line)?;
+                continue;
+            }
+            other => {
+                return err(
+                    line,
+                    format!("'{other}' is not supported in CALL FUNCTION yet"),
+                )
+            }
+        };
+        let (args, _) = parse_call_args(body, line)?;
+        for arg in args {
+            let Some(pname) = arg.name else {
+                return err(
+                    line,
+                    match name {
+                        Some(name) => format!(
+                            "Parameters of function module '{name}' must be named (name = value)"
+                        ),
+                        None => {
+                            "Parameters of a dynamic CALL FUNCTION must be named (name = value)"
+                                .to_string()
+                        }
+                    },
+                );
+            };
+            params.push(FuncActual {
+                name: pname,
+                kw,
+                expr: arg.expr,
+            });
+        }
+    }
+    Ok((params, exceptions))
+}
+
 /// Ein `FUNCTION`-Block (FR-021).
 pub(super) fn is_function_item(item: &TopItem) -> bool {
     matches!(item, TopItem::Routine { kind, .. } if kind == "FUNCTION")
@@ -386,50 +444,33 @@ impl Lowerer {
                 format!("Function module '{name}' is not defined in the sources"),
             );
         }
-        let mut params = Vec::new();
-        let mut exceptions = Vec::new();
-        for (keyword, body) in split_sections(toks) {
-            let kw = match keyword.as_str() {
-                "" if body.is_empty() => continue,
-                "" => {
-                    return err(
-                        line,
-                        "CALL FUNCTION: parameters need EXPORTING, IMPORTING or CHANGING",
-                    )
-                }
-                "EXPORTING" => FuncKw::Exporting,
-                "IMPORTING" => FuncKw::Importing,
-                "CHANGING" => FuncKw::Changing,
-                "EXCEPTIONS" => {
-                    exceptions = parse_call_exceptions(body, line)?;
-                    continue;
-                }
-                other => {
-                    return err(
-                        line,
-                        format!("'{other}' is not supported in CALL FUNCTION yet"),
-                    )
-                }
-            };
-            let (args, _) = parse_call_args(body, line)?;
-            for arg in args {
-                let Some(pname) = arg.name else {
-                    return err(
-                        line,
-                        format!(
-                            "Parameters of function module '{name}' must be named (name = value)"
-                        ),
-                    );
-                };
-                params.push(FuncActual {
-                    name: pname,
-                    kw,
-                    expr: arg.expr,
-                });
-            }
-        }
+        let (params, exceptions) = lower_call_args(toks, Some(name), line)?;
         Ok(Stmt::CallFunction {
             name: name.to_string(),
+            params,
+            exceptions,
+            line,
+        })
+    }
+
+    /// `CALL FUNCTION name ...` mit dem Namen in einem Ausdruck (FR-025, Stufe 1). `toks` beginnen beim Namen (ohne
+    /// `CALL FUNCTION`). Der Name wird nicht gegen die Bausteine geprüft: er ist erst zur Laufzeit bekannt.
+    pub(super) fn lower_call_function_dynamic(
+        &self,
+        toks: &[Token],
+        line: usize,
+    ) -> Result<Stmt, CompileError> {
+        let name_toks = split_sections(toks)
+            .into_iter()
+            .next()
+            .map_or(&[][..], |(_, body)| body);
+        if name_toks.is_empty() {
+            return err(line, "CALL FUNCTION expects a function module name");
+        }
+        let name = parse_expr(name_toks, line)?;
+        let (params, exceptions) = lower_call_args(&toks[name_toks.len()..], None, line)?;
+        Ok(Stmt::CallFunctionDynamic {
+            name,
             params,
             exceptions,
             line,
@@ -687,6 +728,56 @@ mod tests {
             errors
                 .iter()
                 .any(|e| e.message.contains("Only declarations are supported")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn dynamic_call_with_variable_name_is_not_checked_at_translation() {
+        // FR-025: der Name steht erst zur Laufzeit fest, also kein Fehler wie bei einem unbekannten Literal
+        let ir = parse_in_group(
+            "FUNCTION zf.\nENDFUNCTION.\nDATA lv_name TYPE c.\nCALL FUNCTION lv_name EXPORTING a = 1.\n",
+        )
+        .expect("a dynamic name is not checked against the functions");
+        assert!(
+            ir.stmts.iter().any(|s| matches!(
+                s,
+                Stmt::CallFunctionDynamic { params, exceptions, .. }
+                    if params.len() == 1 && params[0].name == "a" && exceptions.is_empty()
+            )),
+            "{:?}",
+            ir.stmts
+        );
+    }
+
+    #[test]
+    fn dynamic_call_keeps_the_exception_list_of_the_caller() {
+        let ir = parse_in_group(
+            "FUNCTION zf.\nENDFUNCTION.\nCALL FUNCTION lv_name EXCEPTIONS klein = 1 OTHERS = 9.\n",
+        )
+        .expect("EXCEPTIONS of a dynamic call");
+        assert!(
+            ir.stmts.iter().any(|s| matches!(
+                s,
+                Stmt::CallFunctionDynamic { exceptions, .. }
+                    if exceptions.iter().any(|e| e.name == "klein" && e.number == 1)
+                        && exceptions.iter().any(|e| e.name == "others" && e.number == 9)
+            )),
+            "{:?}",
+            ir.stmts
+        );
+    }
+
+    #[test]
+    fn dynamic_call_parameters_must_be_named() {
+        let errors = parse_in_group(
+            "FUNCTION zf.\nENDFUNCTION.\nDATA lv_name TYPE c.\nCALL FUNCTION lv_name EXPORTING 1.\n",
+        )
+        .expect_err("positional parameters are not allowed");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("dynamic CALL FUNCTION must be named")),
             "{errors:?}"
         );
     }

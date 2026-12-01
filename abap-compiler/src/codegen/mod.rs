@@ -155,6 +155,14 @@ struct FunctionSig<'ctx> {
     exceptions: Vec<String>,
 }
 
+/// Laufzeitteile eines Bausteins für `CALL FUNCTION lv_name` (FR-025): Wrapper, Formaltabelle, Ausnahmeliste.
+#[derive(Clone, Copy)]
+struct DynEntry<'ctx> {
+    wrapper: FunctionValue<'ctx>,
+    formals: GlobalValue<'ctx>,
+    exceptions: GlobalValue<'ctx>,
+}
+
 #[derive(Clone)]
 struct Var<'ctx> {
     /// Speicherplatz der Variablen; bei Feldsymbolen der Zeiger auf das Ziel
@@ -232,6 +240,9 @@ struct Rt<'ctx> {
     exception_unhandled: FunctionValue<'ctx>,
     external_call: FunctionValue<'ctx>,
     function_exception_unhandled: FunctionValue<'ctx>,
+    /// Dynamischer Funktionsaufruf (FR-025): Argumentprüfung im Wrapper, Suche und Aufruf
+    dyn_bind: FunctionValue<'ctx>,
+    dyn_call: FunctionValue<'ctx>,
     pattern_match: FunctionValue<'ctx>,
     str_contains: FunctionValue<'ctx>,
     str_contains_any: FunctionValue<'ctx>,
@@ -327,6 +338,10 @@ pub struct Codegen<'ctx> {
     forms: HashMap<String, FormSig<'ctx>>,
     /// Funktionsbausteine (Kleinschreibung), FR-021
     functions: HashMap<String, FunctionSig<'ctx>>,
+    /// Laufzeitteile der Bausteine (FR-025), Schlüssel: Name in Kleinschreibung
+    dyn_entries: HashMap<String, DynEntry<'ctx>>,
+    /// Tabelle aller Bausteine für `abap_rt_dyn_call` und ihre Anzahl (FR-025)
+    dyn_table: Option<(GlobalValue<'ctx>, u64)>,
     layouts: Vec<Layout<'ctx>>,
     classes: Vec<ClassInfo<'ctx>>,
     /// Interfaces des Programms (Index wie in `Ty::Iface`)
@@ -513,6 +528,37 @@ impl<'ctx> Codegen<'ctx> {
             function_exception_unhandled: f(
                 "abap_rt_function_exception_unhandled",
                 void.fn_type(&[ptrt.into(), i64t.into(), ptrt.into(), i64t.into()], false),
+            ),
+            dyn_bind: f(
+                "abap_rt_dyn_bind",
+                void.fn_type(
+                    &[
+                        ptrt.into(),
+                        i64t.into(),
+                        ptrt.into(),
+                        i64t.into(),
+                        ptrt.into(),
+                        i64t.into(),
+                        ptrt.into(),
+                    ],
+                    false,
+                ),
+            ),
+            dyn_call: f(
+                "abap_rt_dyn_call",
+                i32t.fn_type(
+                    &[
+                        ptrt.into(),
+                        i64t.into(),
+                        ptrt.into(),
+                        i64t.into(),
+                        ptrt.into(),
+                        i64t.into(),
+                        ptrt.into(),
+                        i64t.into(),
+                    ],
+                    false,
+                ),
             ),
             pattern_match: f(
                 "abap_rt_pattern_match",
@@ -832,6 +878,8 @@ impl<'ctx> Codegen<'ctx> {
             pending_values: Vec::new(),
             forms: HashMap::new(),
             functions: HashMap::new(),
+            dyn_entries: HashMap::new(),
+            dyn_table: None,
             layouts: Vec::new(),
             classes: Vec::new(),
             ifaces: Vec::new(),
@@ -991,6 +1039,9 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
 
+        // Laufzeitteile für `CALL FUNCTION lv_name` (FR-025): Wrapper und Tabellen je Baustein, Tabelle aller Bausteine
+        let result = self.declare_dyn_functions(ir);
+        self.collect(result);
         // MODULE-Funktionen (Spec 8.2), Signatur extern "C" fn(). Deklariert vor dem Prolog, der sie referenziert.
         // Tabellenschleifen (FR-017) sind synthetische Module, je eines pro LOOP in der Ablauflogik.
         let tc_modules = screen::table_loop_modules(ir.screens.as_ref());
@@ -1163,6 +1214,13 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
+        // Wrapper und Tabelle der Bausteine (FR-025), nach allen Rümpfen: sie brauchen die fertigen Typdeskriptoren
+        for f in &ir.functions {
+            let result = self.emit_function_wrapper(f);
+            self.collect(result);
+        }
+        let result = self.finish_dyn_functions(ir);
+        self.collect(result);
         // Mit gemeldeten Fehlern ist der Kontrollfluss unvollständig; der Prüfer würde nur Folgefehler melden.
         if self.errors.is_empty() {
             llvm(self.module.verify().map_err(|e| e.to_string()))

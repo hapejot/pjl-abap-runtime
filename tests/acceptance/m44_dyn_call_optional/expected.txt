@@ -1,0 +1,2 @@
+default ok
+given ok

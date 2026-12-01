@@ -5,9 +5,50 @@
 //! Aufrufer setzt daraus `SY-SUBRC` anhand seiner EXCEPTIONS-Liste um. Ist die Ausnahme dort nicht genannt und
 //! auch kein `OTHERS` vorhanden, endet das Programm mit einem Laufzeitfehler.
 
+use inkwell::types::StructType;
+use inkwell::values::StructValue;
+
 use crate::lower::{FuncActual, FuncException, FuncKw, FunctionDef};
 
 use super::*;
+
+/// Richtung eines Parameters für die Laufzeit (`DIR_*` in `abap-rt/src/function.rs`): 0 IMPORTING, 1 EXPORTING,
+/// 2 CHANGING.
+fn dyn_dir(kw: FuncKw) -> u64 {
+    match kw {
+        FuncKw::Importing => 0,
+        FuncKw::Exporting => 1,
+        FuncKw::Changing => 2,
+    }
+}
+
+/// Strukturtypen des dynamischen Aufrufs (FR-025). Die Feldfolge entspricht den `repr(C)`-Structs in
+/// `abap-rt/src/function.rs`.
+#[derive(Clone, Copy)]
+struct DynTypes<'ctx> {
+    /// Name eines Bausteins oder einer Ausnahme in der Liste des Bausteins: Zeiger, Länge
+    name: StructType<'ctx>,
+    /// Formalparameter: Name, Richtung, Optional-Kennzeichen, Typdeskriptor
+    formal: StructType<'ctx>,
+    /// Aktualparameter des Aufrufers: Name, Richtung, Zeiger auf die Daten, Typdeskriptor
+    arg: StructType<'ctx>,
+    /// Ausnahme in der EXCEPTIONS-Liste des Aufrufers: Name, Nummer
+    exception: StructType<'ctx>,
+    /// Baustein in der Tabelle: Name, Wrapper, Formaltabelle, Ausnahmeliste
+    function: StructType<'ctx>,
+}
+
+/// Konstantes Array aus Strukturwerten; ohne Einträge ein Array der Länge 0.
+fn const_array_of<'ctx>(
+    ty: StructType<'ctx>,
+    values: &[StructValue<'ctx>],
+) -> inkwell::values::ArrayValue<'ctx> {
+    if values.is_empty() {
+        ty.array_type(0).const_zero()
+    } else {
+        ty.const_array(values)
+    }
+}
 
 /// Name der lokalen Variablen, die den Ausnahmecode hält. Er kann nicht als ABAP-Name vorkommen.
 const EXCEPTION_CODE_VAR: &str = "__fm_exc_code";
@@ -232,5 +273,404 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.builder.position_at_end(end);
         Ok(())
+    }
+
+    /// Strukturtypen des dynamischen Aufrufs.
+    fn dyn_types(&self) -> DynTypes<'ctx> {
+        DynTypes {
+            name: self
+                .ctx
+                .struct_type(&[self.ptrt.into(), self.i64t.into()], false),
+            formal: self.ctx.struct_type(
+                &[
+                    self.ptrt.into(),
+                    self.i64t.into(),
+                    self.i32t.into(),
+                    self.i32t.into(),
+                    self.ptrt.into(),
+                ],
+                false,
+            ),
+            arg: self.ctx.struct_type(
+                &[
+                    self.ptrt.into(),
+                    self.i64t.into(),
+                    self.i32t.into(),
+                    self.ptrt.into(),
+                    self.ptrt.into(),
+                ],
+                false,
+            ),
+            exception: self.ctx.struct_type(
+                &[self.ptrt.into(), self.i64t.into(), self.i32t.into()],
+                false,
+            ),
+            function: self.ctx.struct_type(
+                &[
+                    self.ptrt.into(),
+                    self.i64t.into(),
+                    self.ptrt.into(),
+                    self.ptrt.into(),
+                    self.i64t.into(),
+                    self.ptrt.into(),
+                    self.i64t.into(),
+                ],
+                false,
+            ),
+        }
+    }
+
+    /// Schlüssel eines Typs für die Prüfung zur Laufzeit: Art, Länge, Struktur-Id. Entspricht
+    /// `same_ty_ignoring_char_kind`: Zeichen gleicher Länge passen unabhängig von `c`, `n` oder `t`. Andere Typen
+    /// haben keinen Schlüssel (`None`), sie passen zu nichts.
+    fn dyn_key(&self, ty: Ty) -> Option<(u64, u64, u64)> {
+        match ty {
+            Ty::Int => Some((1, 4, 0)),
+            Ty::Char(n, _) => Some((2, n as u64, 0)),
+            Ty::Str => Some((3, 0, 0)),
+            Ty::Struct(index) => Some((4, self.size_of(ty), index as u64)),
+            Ty::Date => Some((5, DATE_LEN as u64, 0)),
+            _ => None,
+        }
+    }
+
+    /// Konstanter Typdeskriptor (drei `i32`) eines Typs; `None` für einen nicht unterstützten Typ (Nullzeiger).
+    fn dyn_descriptor(&self, ty: Ty) -> Option<PointerValue<'ctx>> {
+        let (kind, len, id) = self.dyn_key(ty)?;
+        let name = format!("abap_dtd_{kind}_{len}_{id}");
+        if let Some(global) = self.module.get_global(&name) {
+            return Some(global.as_pointer_value());
+        }
+        let global = self.module.add_global(self.i32t.array_type(3), None, &name);
+        global.set_constant(true);
+        global.set_initializer(&self.i32t.const_array(&[
+            self.i32t.const_int(kind, false),
+            self.i32t.const_int(len, false),
+            self.i32t.const_int(id, false),
+        ]));
+        Some(global.as_pointer_value())
+    }
+
+    /// Laufzeitteile je Baustein (Wrapper, Formal- und Ausnahmeliste) und die Tabelle aller Bausteine anlegen
+    /// (FR-025). Der Inhalt folgt in `finish_dyn_functions`, nach den Rümpfen.
+    pub(super) fn declare_dyn_functions(&mut self, ir: &Ir) -> CResult<()> {
+        let t = self.dyn_types();
+        for f in &ir.functions {
+            let Some(sig) = self.functions.get(&f.name) else {
+                return err(f.line, "Function module not declared");
+            };
+            let formal_count = sig.params.len() as u32;
+            let exception_count = sig.exceptions.len() as u32;
+            let wrapper = self.module.add_function(
+                &format!("abap_dyn_{}", f.name),
+                self.i32t
+                    .fn_type(&[self.ptrt.into(), self.i64t.into()], false),
+                None,
+            );
+            let formals = self.module.add_global(
+                t.formal.array_type(formal_count),
+                None,
+                &format!("abap_dyn_formals_{}", f.name),
+            );
+            let exceptions = self.module.add_global(
+                t.name.array_type(exception_count),
+                None,
+                &format!("abap_dyn_exceptions_{}", f.name),
+            );
+            self.dyn_entries.insert(
+                f.name.clone(),
+                DynEntry {
+                    wrapper,
+                    formals,
+                    exceptions,
+                },
+            );
+        }
+        let table = self.module.add_global(
+            t.function.array_type(ir.functions.len() as u32),
+            None,
+            "abap_dyn_table",
+        );
+        self.dyn_table = Some((table, ir.functions.len() as u64));
+        Ok(())
+    }
+
+    /// Wrapper eines Bausteins (FR-025): `abap_rt_dyn_bind` prüft Namen, Richtung, Typ, Länge, Doppelungen und
+    /// Pflichtparameter gegen die Formaltabelle und legt die Zeiger ab. Fehlende optionale Parameter bekommen ihren
+    /// Initialwert. Danach ruft der Wrapper den Baustein auf und liefert den Ausnahmecode.
+    pub(super) fn emit_function_wrapper(&mut self, f: &FunctionDef) -> CResult<()> {
+        let Some(sig) = self.functions.get(&f.name).cloned() else {
+            return err(f.line, "Function module not declared");
+        };
+        let Some(entry) = self.dyn_entries.get(&f.name).copied() else {
+            return err(f.line, "Function module wrapper not declared");
+        };
+        let (Some(args), Some(nargs)) = (
+            entry.wrapper.get_nth_param(0),
+            entry.wrapper.get_nth_param(1),
+        ) else {
+            return err(f.line, "Function module wrapper has no arguments");
+        };
+        let block = self.ctx.append_basic_block(entry.wrapper, "entry");
+        self.builder.position_at_end(block);
+        let count = sig.params.len() as u64;
+        let slots = llvm(self.builder.build_array_alloca(
+            self.ptrt,
+            self.i32t.const_int(count, false),
+            "dyn_slots",
+        ))?;
+        let name = self.lit(&f.name);
+        let name_len = self.len(f.name.encode_utf16().count());
+        self.call_void(
+            self.rt.dyn_bind,
+            &[
+                name.into(),
+                name_len.into(),
+                entry.formals.as_pointer_value().into(),
+                self.i64t.const_int(count, false).into(),
+                args.into_pointer_value().into(),
+                nargs.into_int_value().into(),
+                slots.into(),
+            ],
+        )?;
+        let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
+        for (i, p) in sig.params.iter().enumerate() {
+            let index = self.i64t.const_int(i as u64, false);
+            // SAFETY: `slots` ist ein Array aus `count` Zeigern, `i` liegt darin.
+            let slot = unsafe {
+                llvm(
+                    self.builder
+                        .build_gep(self.ptrt, slots, &[index], "dyn_slot"),
+                )?
+            };
+            let passed =
+                llvm(self.builder.build_load(self.ptrt, slot, "dyn_passed"))?.into_pointer_value();
+            let default = llvm(
+                self.builder
+                    .build_alloca(self.temp_type(p.ty), "dyn_default"),
+            )?;
+            self.init_value(&self.builder, default, p.ty)?;
+            let missing = llvm(self.builder.build_is_null(passed, "dyn_missing"))?;
+            let chosen = llvm(
+                self.builder
+                    .build_select(missing, default, passed, "dyn_arg"),
+            )?;
+            call_args.push(chosen.into());
+        }
+        let code = llvm(self.builder.build_alloca(self.i32t, "dyn_code"))?;
+        llvm(self.builder.build_store(code, self.i32t.const_zero()))?;
+        call_args.push(code.into());
+        self.call_void(sig.f, &call_args)?;
+        let rc = llvm(self.builder.build_load(self.i32t, code, "dyn_rc"))?;
+        llvm(self.builder.build_return(Some(&rc)))?;
+        Ok(())
+    }
+
+    /// Inhalt der Laufzeittabellen (FR-025): Formal- und Ausnahmeliste je Baustein, dann die Tabelle aller Bausteine,
+    /// sortiert nach Name. Die Suche in der Laufzeit setzt diese Sortierung voraus.
+    pub(super) fn finish_dyn_functions(&mut self, ir: &Ir) -> CResult<()> {
+        let Some((table, _)) = self.dyn_table else {
+            return err(0, "Function module table missing");
+        };
+        let t = self.dyn_types();
+        let mut order: Vec<&FunctionDef> = ir.functions.iter().collect();
+        order.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut functions = Vec::new();
+        for f in order {
+            let Some(sig) = self.functions.get(&f.name).cloned() else {
+                return err(f.line, "Function module not declared");
+            };
+            let Some(entry) = self.dyn_entries.get(&f.name).copied() else {
+                return err(f.line, "Function module wrapper not declared");
+            };
+            let mut formals = Vec::new();
+            for p in &sig.params {
+                let desc = self
+                    .dyn_descriptor(p.ty)
+                    .unwrap_or_else(|| self.ptrt.const_null());
+                // EXPORTING ist immer optional (FR-027), wie beim statischen Aufruf
+                let optional = p.optional || p.kw == FuncKw::Exporting;
+                formals.push(t.formal.const_named_struct(&[
+                    self.lit(&p.name).into(),
+                    self.len(p.name.encode_utf16().count()).into(),
+                    self.i32t.const_int(dyn_dir(p.kw), false).into(),
+                    self.i32t.const_int(optional as u64, false).into(),
+                    desc.into(),
+                ]));
+            }
+            entry
+                .formals
+                .set_initializer(&const_array_of(t.formal, &formals));
+            let mut exceptions = Vec::new();
+            for e in &sig.exceptions {
+                exceptions.push(t.name.const_named_struct(&[
+                    self.lit(e).into(),
+                    self.len(e.encode_utf16().count()).into(),
+                ]));
+            }
+            entry
+                .exceptions
+                .set_initializer(&const_array_of(t.name, &exceptions));
+            functions.push(t.function.const_named_struct(&[
+                self.lit(&f.name).into(),
+                self.len(f.name.encode_utf16().count()).into(),
+                entry.wrapper.as_global_value().as_pointer_value().into(),
+                entry.formals.as_pointer_value().into(),
+                self.len(sig.params.len()).into(),
+                entry.exceptions.as_pointer_value().into(),
+                self.len(sig.exceptions.len()).into(),
+            ]));
+        }
+        table.set_initializer(&const_array_of(t.function, &functions));
+        Ok(())
+    }
+
+    /// Schreibt die Felder eines Elements einer Laufzeitstruktur in Feldfolge.
+    fn dyn_fill(
+        &self,
+        ty: StructType<'ctx>,
+        element: PointerValue<'ctx>,
+        values: &[BasicValueEnum<'ctx>],
+    ) -> CResult<()> {
+        for (k, value) in values.iter().enumerate() {
+            let field = llvm(
+                self.builder
+                    .build_struct_gep(ty, element, k as u32, "dyn_field"),
+            )?;
+            llvm(self.builder.build_store(field, *value))?;
+        }
+        Ok(())
+    }
+
+    /// Aktualparameter eines dynamischen Aufrufs: Variablen per Zeiger, andere Ausdrücke in ein Temporär ihres
+    /// Typs. Der Typ wird nicht gegen den Baustein geprüft; das geschieht zur Laufzeit.
+    fn dyn_actual(&mut self, expr: &Expr, line: usize) -> CResult<(PointerValue<'ctx>, Ty)> {
+        if let Expr::Var(name) = expr {
+            if let Ok(found) = self.data(name, line) {
+                return Ok(found);
+            }
+        }
+        let value = self.eval(expr, line)?;
+        let ty = match value {
+            Val::Int(_) => Ty::Int,
+            Val::Chars(_, n) => Ty::Char(n, CharKind::C),
+            Val::Str(_) => Ty::Str,
+            Val::Mem(_, index) => Ty::Struct(index),
+            _ => {
+                return err(
+                    line,
+                    "Argument of a dynamic CALL FUNCTION must be a variable or a character, integer, string or structure value (not supported yet)",
+                )
+            }
+        };
+        let tmp = llvm(self.builder.build_alloca(self.temp_type(ty), "dyn_arg_tmp"))?;
+        let dst = self.dest_of(ty, tmp, line)?;
+        self.store(dst, value, line)?;
+        Ok((tmp, ty))
+    }
+
+    /// `CALL FUNCTION lv_name ...` (FR-025): Argumentarray und EXCEPTIONS-Liste des Aufrufers aufbauen, den Namen zur
+    /// Laufzeit suchen und den Wrapper aufrufen. Danach setzt der Aufruf SY-SUBRC und reicht eine anstehende
+    /// Klassenausnahme weiter, wie beim statischen Aufruf.
+    pub(super) fn emit_call_function_dynamic(
+        &mut self,
+        name: &Expr,
+        actuals: &[FuncActual],
+        exceptions: &[FuncException],
+        line: usize,
+    ) -> CResult<()> {
+        let (name_ptr, name_len) = match self.eval(name, line)? {
+            Val::Chars(p, n) => (p, n),
+            _ => {
+                return err(
+                    line,
+                    "CALL FUNCTION with a dynamic name needs a character field (strings are not supported yet)",
+                )
+            }
+        };
+        let Some((table, count)) = self.dyn_table else {
+            return err(line, "Function module table missing");
+        };
+        let t = self.dyn_types();
+        let args = llvm(self.builder.build_array_alloca(
+            t.arg,
+            self.i32t.const_int(actuals.len() as u64, false),
+            "dyn_args",
+        ))?;
+        for (i, actual) in actuals.iter().enumerate() {
+            if actual.kw == FuncKw::Changing && !matches!(actual.expr, Expr::Var(_)) {
+                return err(
+                    line,
+                    format!(
+                        "CHANGING parameter '{}' of a dynamic CALL FUNCTION expects a variable",
+                        actual.name
+                    ),
+                );
+            }
+            let (data, ty) = self.dyn_actual(&actual.expr, line)?;
+            let desc = self
+                .dyn_descriptor(ty)
+                .unwrap_or_else(|| self.ptrt.const_null());
+            // SAFETY: `args` ist ein Array aus `actuals.len()` Einträgen, `i` liegt darin.
+            let element = unsafe {
+                llvm(self.builder.build_gep(
+                    t.arg,
+                    args,
+                    &[self.i64t.const_int(i as u64, false)],
+                    "dyn_arg_elem",
+                ))?
+            };
+            self.dyn_fill(
+                t.arg,
+                element,
+                &[
+                    self.lit(&actual.name).into(),
+                    self.len(actual.name.encode_utf16().count()).into(),
+                    self.i32t.const_int(dyn_dir(actual.kw), false).into(),
+                    data.into(),
+                    desc.into(),
+                ],
+            )?;
+        }
+        let excs = llvm(self.builder.build_array_alloca(
+            t.exception,
+            self.i32t.const_int(exceptions.len() as u64, false),
+            "dyn_excs",
+        ))?;
+        for (i, exc) in exceptions.iter().enumerate() {
+            // SAFETY: `excs` ist ein Array aus `exceptions.len()` Einträgen, `i` liegt darin.
+            let element = unsafe {
+                llvm(self.builder.build_gep(
+                    t.exception,
+                    excs,
+                    &[self.i64t.const_int(i as u64, false)],
+                    "dyn_exc_elem",
+                ))?
+            };
+            self.dyn_fill(
+                t.exception,
+                element,
+                &[
+                    self.lit(&exc.name).into(),
+                    self.len(exc.name.encode_utf16().count()).into(),
+                    self.i32t.const_int(exc.number as u64, false).into(),
+                ],
+            )?;
+        }
+        let rc = self.call_int(
+            self.rt.dyn_call,
+            &[
+                table.as_pointer_value().into(),
+                self.i64t.const_int(count, false).into(),
+                name_ptr.into(),
+                self.len(name_len).into(),
+                args.into(),
+                self.len(actuals.len()).into(),
+                excs.into(),
+                self.len(exceptions.len()).into(),
+            ],
+        )?;
+        self.set_sy_subrc(rc)?;
+        self.check_pending_after_call()
     }
 }

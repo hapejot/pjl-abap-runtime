@@ -604,10 +604,8 @@ impl Lowerer {
                 if toks.get(1).is_some_and(|token| token.is_word("FUNCTION")) {
                     let Some(name) = toks.get(2).and_then(|token| literal_content(&token.text))
                     else {
-                        out.push(Stmt::ExternalOperation {
-                            name: "call_function_dynamic".into(),
-                            line,
-                        });
+                        // Name in einem Ausdruck (FR-025): Suche zur Laufzeit
+                        out.push(self.lower_call_function_dynamic(&toks[2..], line)?);
                         return Ok(());
                     };
                     let call = self.lower_call_function(&name.to_lowercase(), &toks[3..], line)?;

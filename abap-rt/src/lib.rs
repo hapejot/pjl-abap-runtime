@@ -9,6 +9,7 @@
 pub mod convexit;
 pub mod date;
 pub mod decimal;
+pub mod function;
 pub mod packed;
 pub mod screen;
 pub mod sql;
@@ -128,11 +129,7 @@ pub unsafe extern "C" fn abap_rt_function_exception_unhandled(
 ) -> ! {
     let function = String::from_utf16_lossy(units(function, function_len));
     let exception = String::from_utf16_lossy(units(exception, exception_len));
-    let _ = io::stdout().flush();
-    eprintln!(
-        "Runtime error: exception '{exception}' raised by function module '{function}' is not handled (CALL FUNCTION without matching EXCEPTIONS entry)"
-    );
-    std::process::exit(1)
+    function::exit_unhandled_function_exception(&function, &exception)
 }
 
 /// Einfaches ABAP-CP-Matching mit `*` als Wildcard.

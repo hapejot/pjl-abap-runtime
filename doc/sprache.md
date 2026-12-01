@@ -149,10 +149,10 @@ Ob ein Schlüsselwort ausführbar ist, hängt vom Fall ab. Unbekannte Anweisunge
 
 **Erkannt, Verhalten nur teilweise belegt oder als Platzhalter:**
 
-- `CALL FUNCTION` mit dynamischem Namen (`CALL FUNCTION lv_name`) endet mit Exit-Code 78 und der Meldung
-  `externen Funktionsbaustein ... nicht implementiert` (`abap-rt/src/lib.rs`, `abap_rt_external_call`). Bausteine
-  mit literalem Namen sind umgesetzt (Abschnitt 5m). `DESTINATION` (FR-023) und `TABLES` (FR-021, Stufe 2) sind
-  nicht umgesetzt und ergeben einen Übersetzungsfehler.
+- `CALL FUNCTION` mit dynamischem Namen (`CALL FUNCTION lv_name`) ist seit FR-025 umgesetzt (Abschnitt 5q). Die
+  Laufzeitfunktion `abap_rt_external_call` ist für andere Operationen weiterhin ein Platzhalter (Exit 78).
+  Bausteine mit literalem Namen sind umgesetzt (Abschnitt 5m). `DESTINATION` (FR-023) und `TABLES` (FR-021,
+  Stufe 2) sind nicht umgesetzt und ergeben einen Übersetzungsfehler.
 - `SUBMIT`, `EXPORT`/`IMPORT`, `RECEIVE`, `WAIT`,
   `AUTHORITY-CHECK`, `MESSAGE`, `CONVERT`, `FIND`/`SEARCH`/`SHIFT`/`SPLIT`/`CONDENSE`/`TRANSLATE`/`OVERLAY`,
   `REPLACE`, `COLLECT`, `DESCRIBE` (weitere Formen), `GET`: im Code erkannt, aber ohne
@@ -841,7 +841,9 @@ gebauten Export geprüft (Programm, `zfg.fugr.saplzfg`, `zfg.fugr.lzfgtop`, `zfg
 weil die Akzeptanzläufe einzelne Dateien übersetzen.
 
 Nicht umgesetzt: Zugriff auf Attribute fremder Gruppen (Stufe 2), `DATA BEGIN OF` im TOP-Include,
-`TABLES`-Parameter (FR-021 Stufe 2), Dynamischer Aufruf (FR-025). (`VALUE` im TOP-Include ist seit FR-027 umgesetzt.)
+`TABLES`-Parameter (FR-021 Stufe 2), Dynamischer Aufruf von Bausteinen aus dem SAP-System (FR-023). (`VALUE` im
+TOP-Include ist seit FR-027 umgesetzt. Der dynamische Aufruf von Bausteinen des Programms ist seit FR-025 umgesetzt,
+Abschnitt 5q.)
 
 ---
 
@@ -982,6 +984,45 @@ Die Ausgabe ganzer Zahlen ist 10 Stellen breit, rechtsbündig (Abschnitt 6, Proj
 Nicht umgesetzt: Stufe 2 `VALUE(x)` mit Kopie-Semantik (offen, FR-027). `DATA BEGIN OF` und `TABLES` bleiben
 Übersetzungsfehler. Zugriff auf Attribute fremder Gruppen (FR-024, Stufe 2). `READ TABLE` fehlt in der Laufzeit (B-13).
 `IF ... IS SUPPLIED` ergibt einen LLVM-Fehler (B-14).
+
+## 5q. Dynamischer Aufruf `CALL FUNCTION lv_name` (FR-025, Stufe 1)
+
+Der Name steht in einem Zeichenfeld. Gesucht werden nur Bausteine des übersetzten Programms (geschlossene Welt,
+FR-023 für SAP-Bausteine). Die Liste steht zur Übersetzungszeit fest; der Name wird erst zur Laufzeit geprüft.
+
+| Thema | Verhalten |
+|---|---|
+| Name | Groß-/Kleinschreibung ohne Bedeutung. Nachgestellte Leerzeichen ohne Bedeutung (Zeichenfeld mit Länge 30). Führende Leerzeichen werden ebenfalls entfernt (Annahme aus FR-025, nicht gegen die SAP-Doku belegt). |
+| Unbekannter Name | Laufzeitfehler, Exit-Code 1: `Runtime error: function module 'ZF_NICHT_DA' is not defined in the program (CALL_FUNCTION_NOT_FOUND)`. Der Name wird so ausgegeben, wie er im Feld steht. Projektfestlegung, Dump-Bezeichnung und Wortlaut sind nicht aus der SAP-Doku belegt. |
+| Parameter | Name, Richtung, Typ und Länge werden zur Laufzeit gegen den Baustein geprüft. `EXPORTING` des Aufrufers gibt an `IMPORTING` des Bausteins weiter, wie beim statischen Aufruf. |
+| Unbekannter Parameter | Laufzeitfehler: `parameter 'x' is unknown for function module 'zf' (CALL_FUNCTION_PARAM_NOT_FOUND)`. |
+| Pflichtparameter fehlt | Laufzeitfehler: `mandatory parameter 'b' of function module 'zf' is not passed (CALL_FUNCTION_PARAM_MISSING)`. |
+| Richtung falsch | Laufzeitfehler: `parameter 'a' ... is declared IMPORTING and cannot be passed with CHANGING (CALL_FUNCTION_PARAM_KIND)`. |
+| Typ oder Länge | Laufzeitfehler: `type or length of parameter 'a' does not match function module 'zf' (CALL_FUNCTION_PARAM_TYPE)`. Zeichenfelder passen bei gleicher Länge unabhängig von `c`, `n` oder `t`; ein Datum `d` passt nicht zu `c` mit 8 Zeichen (wie zur Übersetzungszeit). |
+| Doppelt übergeben | Laufzeitfehler: `(CALL_FUNCTION_PARAM_DOUBLE)`. |
+| Typen zur Laufzeit | Ganzzahl, Zeichen, Datum und Struktur (Größe und Strukturtyp). Gepackte Zahlen, Referenzen und Tabellen haben keinen Typdeskriptor und passen zu nichts: ein solcher Parameter ergibt beim Aufruf den Typfehler. Ein Ausdruck dieser Typen als Aktualparameter ist ein Übersetzungsfehler. |
+| `OPTIONAL` und `EXPORTING` | Ein fehlender optionaler Parameter erhält den Initialwert, wie beim statischen Aufruf. `EXPORTING` ist immer optional (FR-027). |
+| `CHANGING` | Nur mit einer Variablen (Übersetzungsfehler sonst). Der Baustein schreibt in die Variable des Aufrufers zurück. |
+| `EXCEPTIONS` | Nummern wie beim statischen Aufruf. `OTHERS` fängt die übrigen Ausnahmen. Die Laufzeit bildet den Ausnahmecode des Bausteins über den Namen auf die Nummer des Aufrufers ab. Ohne Eintrag und ohne `OTHERS` ist die Ausnahme ein Laufzeitfehler: `exception 'klein' raised by function module 'zf_check' is not handled ...` (wie bei FR-021). |
+| Namen in der Liste, die der Baustein nicht kennt | Ohne Wirkung. Beim statischen Aufruf ist das ein Übersetzungsfehler. Projektfestlegung für Stufe 1, nicht gegen die SAP-Doku belegt. |
+| Name als Zeichenkette (`string`) | Übersetzungsfehler (Stufe 1). |
+| `SY-SUBRC` | Wie beim statischen Aufruf: 0 bei Erfolg, sonst die Nummer aus der EXCEPTIONS-Liste des Aufrufers. |
+| `TABLES` | Bausteine mit `TABLES` werden schon beim Übersetzen abgewiesen (FR-021 Stufe 2 offen), daher ist kein dynamischer Aufruf möglich. |
+
+Umsetzung: Je Baustein erzeugt der Compiler einen Wrapper (`abap_dyn_<name>`). Er ruft die Prüfung
+`abap_rt_dyn_bind` (`abap-rt/src/function.rs`) auf, setzt fehlende optionale Parameter auf den Initialwert und ruft den
+Baustein auf. Die Tabelle `abap_dyn_table` enthält alle Bausteine, sortiert nach Kleinschreibung. Die Laufzeit
+(`abap_rt_dyn_call`) sucht den Namen binär und liefert SY-SUBRC.
+
+Akzeptanzfälle: `m44_dyn_call_basic` (Name aus Variable, Import und Export), `m44_dyn_call_case_insensitive`
+(Großbuchstaben und nachgestellte Leerzeichen), `m44_dyn_call_exceptions` (Nummern aus der Liste),
+`m44_dyn_call_others` (`OTHERS` und unbekannte Ausnahmen), `m44_dyn_call_changing` (Struktur und Skalar als
+`CHANGING`), `m44_dyn_call_no_parameters`, `m44_dyn_call_optional` (fehlender `OPTIONAL`-Parameter),
+`m44_error_dyn_unknown_name`, `m44_error_dyn_type_mismatch`, `m44_error_dyn_param_missing`,
+`m44_error_dyn_unhandled_exception` (Laufzeitfehler, `expected_runtime_error.txt`).
+
+Erwartungswerte: Die Ausgaben folgen aus der ABAP-Semantik des Aufrufs (Ausnahmen, `SY-SUBRC`, `OPTIONAL`). Die
+Laufzeitmeldungen sind Projektfestlegungen (siehe oben).
 
 ## 6. Ausgabe
 
