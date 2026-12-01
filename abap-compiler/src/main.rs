@@ -218,6 +218,25 @@ fn msvc_linker() -> Command {
         .unwrap_or_else(|| Command::new("link.exe"))
 }
 
+/// Zusätzliche Bibliotheken für `CALL FUNCTION ... DESTINATION` (FR-023, Feature `rfc`): `sapnwrfc.lib` aus dem
+/// SDK-Verzeichnis, das beim Bau von `abapc` in `SAPNWRFCSDK` stand. Die Laufzeit `sapnwrfc.dll` muss zur Laufzeit
+/// im Suchpfad liegen.
+#[cfg(all(feature = "rfc", target_env = "msvc"))]
+fn rfc_link_args() -> Vec<String> {
+    match option_env!("SAPNWRFCSDK") {
+        Some(dir) => vec![
+            format!("/LIBPATH:{}", Path::new(dir).join("lib").display()),
+            "sapnwrfc.lib".to_string(),
+        ],
+        None => vec!["sapnwrfc.lib".to_string()],
+    }
+}
+
+#[cfg(all(not(feature = "rfc"), target_env = "msvc"))]
+fn rfc_link_args() -> Vec<String> {
+    Vec::new()
+}
+
 fn link(obj: &Path, runtime: &Path, exe: &Path) -> Result<(), String> {
     #[cfg(target_env = "msvc")]
     let output = msvc_linker()
@@ -235,6 +254,7 @@ fn link(obj: &Path, runtime: &Path, exe: &Path) -> Result<(), String> {
             "user32.lib",
             "/DEFAULTLIB:msvcrt",
         ])
+        .args(rfc_link_args())
         .output()
         .map_err(|e| format!("Cannot start linker 'link.exe': {e}"))?;
 

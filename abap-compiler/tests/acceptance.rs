@@ -13,9 +13,53 @@
 //! - `sources/`: Mehrquellen-Fall (FR-009). Jedes Unterverzeichnis ist eine Quelle für DDIC und Klassen, geht an `abapc --source`
 //! - `zu-pruefen.txt`: Erwartung, die gegen den ABAP-Standard noch nicht belegt ist (nur Hinweis im Bericht)
 
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Platzhalter im Quelltext für den Namen der RFC-Destination (FR-023). Der Name kommt aus der Umgebungsvariable,
+/// damit er nicht im Repo steht.
+const RFC_DESTINATION_PLACEHOLDER: &str = "@ABAPC_RFC_DESTINATION@";
+const RFC_DESTINATION_ENV: &str = "ABAPC_RFC_DESTINATION";
+
+/// Quelltext des Falls. Enthält er den Platzhalter der Destination, liegt im Arbeitsverzeichnis eine Kopie mit dem
+/// Namen aus der Umgebungsvariable; sonst wird `prog.abap` direkt benutzt.
+fn prepare_program(dir: &Path, name: &str, work: &Path) -> Result<PathBuf, String> {
+    let source = dir.join("prog.abap");
+    let text = fs::read_to_string(&source).map_err(|e| format!("prog.abap: {e}"))?;
+    if !text.contains(RFC_DESTINATION_PLACEHOLDER) {
+        return Ok(source);
+    }
+    let destination =
+        env::var(RFC_DESTINATION_ENV).map_err(|_| format!("{RFC_DESTINATION_ENV} is not set"))?;
+    let copy = work.join(format!("{name}.abap"));
+    fs::write(
+        &copy,
+        text.replace(RFC_DESTINATION_PLACEHOLDER, &destination),
+    )
+    .map_err(|e| format!("cannot write {}: {e}", copy.display()))?;
+    Ok(copy)
+}
+
+/// Liest `requires.txt` im Fallverzeichnis: Zeilen `feature <name>` und `env <NAME>`. Fehlt etwas, wird der Fall
+/// übersprungen (mit Grund). Ohne SAP-System laufen die RFC-Fälle deshalb nicht.
+fn skip_reason(dir: &Path) -> Option<String> {
+    let text = fs::read_to_string(dir.join("requires.txt")).ok()?;
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let mut parts = line.split_whitespace();
+        match (parts.next(), parts.next()) {
+            (Some("feature"), Some("rfc")) if !cfg!(feature = "rfc") => {
+                return Some("needs the feature rfc".to_string())
+            }
+            (Some("env"), Some(var)) if env::var(var).is_err() => {
+                return Some(format!("environment variable {var} is not set"))
+            }
+            _ => {}
+        }
+    }
+    None
+}
 
 fn cases_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/acceptance")
@@ -114,7 +158,7 @@ fn run_case(dir: &Path, work: &Path) -> Result<(), String> {
     };
     let mut compile_command = Command::new(env!("CARGO_BIN_EXE_abapc"));
     compile_command
-        .arg(dir.join("prog.abap"))
+        .arg(prepare_program(dir, &name, work)?)
         .arg("-o")
         .arg(&exe)
         .arg("--emit-ir")
@@ -262,7 +306,16 @@ fn acceptance() {
     }
 
     let mut failures = Vec::new();
+    let mut skipped = Vec::new();
     for dir in &dirs {
+        if let Some(reason) = skip_reason(dir) {
+            println!(
+                "SKIPPED {}: {reason}",
+                dir.file_name().unwrap().to_string_lossy()
+            );
+            skipped.push(dir.clone());
+            continue;
+        }
         if let Err(msg) = run_case(dir, &work) {
             failures.push(format!(
                 "{}: {msg}",
@@ -270,7 +323,11 @@ fn acceptance() {
             ));
         }
     }
-    let passed = dirs.len() - failures.len();
-    println!("{passed}/{} acceptance tests passed", dirs.len());
+    let ran = dirs.len() - skipped.len();
+    let passed = ran - failures.len();
+    println!(
+        "{passed}/{ran} acceptance tests passed, {} skipped",
+        skipped.len()
+    );
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }

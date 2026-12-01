@@ -243,6 +243,8 @@ struct Rt<'ctx> {
     /// Dynamischer Funktionsaufruf (FR-025): Argumentprüfung im Wrapper, Suche und Aufruf
     dyn_bind: FunctionValue<'ctx>,
     dyn_call: FunctionValue<'ctx>,
+    /// Entfernter Aufruf (FR-023): `abap_rt_rfc_call(dest, dest_len, name, name_len, args, nargs, excs, nexcs) -> SY-SUBRC`
+    rfc_call: FunctionValue<'ctx>,
     pattern_match: FunctionValue<'ctx>,
     str_contains: FunctionValue<'ctx>,
     str_contains_any: FunctionValue<'ctx>,
@@ -549,6 +551,22 @@ impl<'ctx> Codegen<'ctx> {
             ),
             dyn_call: f(
                 "abap_rt_dyn_call",
+                i32t.fn_type(
+                    &[
+                        ptrt.into(),
+                        i64t.into(),
+                        ptrt.into(),
+                        i64t.into(),
+                        ptrt.into(),
+                        i64t.into(),
+                        ptrt.into(),
+                        i64t.into(),
+                    ],
+                    false,
+                ),
+            ),
+            rfc_call: f(
+                "abap_rt_rfc_call",
                 i32t.fn_type(
                     &[
                         ptrt.into(),

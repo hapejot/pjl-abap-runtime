@@ -267,6 +267,16 @@ pub enum Stmt {
         exceptions: Vec<FuncException>,
         line: usize,
     },
+    /// `CALL FUNCTION 'NAME' DESTINATION 'DEST' ...` (FR-023, Stufe 1). Der Baustein liegt in einem SAP-System
+    /// (Destination aus `sapnwrfc.ini`), nicht in den Quellen. `name` ist in Großbuchstaben, wie SAP ihn führt.
+    /// Die Schnittstelle wird zur Übersetzungszeit dort gelesen (siehe `rfc`).
+    CallFunctionRemote {
+        name: String,
+        destination: String,
+        params: Vec<FuncActual>,
+        exceptions: Vec<FuncException>,
+        line: usize,
+    },
     /// `RAISE name` im Rumpf eines Bausteins (FR-021). `code` ist die Position der Ausnahme in der
     /// EXCEPTIONS-Liste des Bausteins, 1-basiert. Der Baustein endet danach wie mit RETURN.
     RaiseFunction {

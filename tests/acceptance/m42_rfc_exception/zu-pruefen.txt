@@ -1,0 +1,1 @@
+Interface DATE_CHECK_PLAUSIBILITY (Parameter DATE, Ausnahme PLAUSIBILITY_CHECK_FAILED) und das Verhalten sind nicht gegen das SAP-System belegt: keine Destination verfuegbar, Lauf nicht erfolgt.

@@ -98,6 +98,30 @@ fn parse_call_exceptions(body: &[Token], line: usize) -> Result<Vec<FuncExceptio
     Ok(out)
 }
 
+/// `CALL FUNCTION 'name' DESTINATION 'dest' ...` (FR-023, Stufe 1). `toks` beginnen beim Schlüsselwort `DESTINATION`.
+/// Der Baustein ist nicht in den Quellen definiert, daher gibt es hier keine Prüfung gegen lokale Bausteine. Die
+/// Destination muss ein Zeichenliteral sein; Variablen sind offen (siehe FR-023).
+fn lower_call_function_remote(
+    name: &str,
+    toks: &[Token],
+    line: usize,
+) -> Result<Stmt, CompileError> {
+    let Some(destination) = toks.get(1).and_then(|token| literal_content(&token.text)) else {
+        return err(
+            line,
+            "DESTINATION needs a character literal with the destination name (variables are not supported yet)",
+        );
+    };
+    let (params, exceptions) = lower_call_args(&toks[2..], Some(name), line)?;
+    Ok(Stmt::CallFunctionRemote {
+        name: name.to_uppercase(),
+        destination: destination.to_string(),
+        params,
+        exceptions,
+        line,
+    })
+}
+
 /// Abschnitte `EXPORTING`, `IMPORTING`, `CHANGING`, `TABLES` und `EXCEPTIONS` eines `CALL FUNCTION` (FR-021, FR-025). `name`
 /// ist der Name des Bausteins beim statischen Aufruf, `None` beim dynamischen (nur für Meldungen).
 fn lower_call_args(
@@ -656,6 +680,12 @@ impl Lowerer {
         toks: &[Token],
         line: usize,
     ) -> Result<Stmt, CompileError> {
+        if toks
+            .first()
+            .is_some_and(|token| token.is_word("DESTINATION"))
+        {
+            return lower_call_function_remote(name, toks, line);
+        }
         if !self.function_names.contains(name) {
             return err(
                 line,
@@ -788,6 +818,41 @@ mod tests {
                 .any(|e| e.message.contains("Function module 'nope' is not defined")),
             "{errors:?}"
         );
+    }
+
+    #[test]
+    fn call_function_destination_is_lowered_as_remote_call_without_local_definition() {
+        let ir = crate::lower::parse_source("CALL FUNCTION 'rfc_ping' DESTINATION 'H20_TEST'.\n")
+            .expect("a remote call needs no local definition");
+        assert!(matches!(
+            ir.stmts.last(),
+            Some(Stmt::CallFunctionRemote { name, destination, .. })
+                if name == "RFC_PING" && destination == "H20_TEST"
+        ));
+    }
+
+    #[test]
+    fn call_function_destination_needs_a_character_literal() {
+        let errors = crate::lower::parse_source("CALL FUNCTION 'RFC_PING' DESTINATION lv_dest.\n")
+            .expect_err("a variable destination must fail");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("DESTINATION needs a character literal")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn call_function_destination_keeps_the_exporting_parameters() {
+        let ir = crate::lower::parse_source(
+            "CALL FUNCTION 'RFC_PING' DESTINATION 'H20_TEST' EXPORTING a = 1.\n",
+        )
+        .expect("parameters after DESTINATION are syntax-checked");
+        assert!(matches!(
+            ir.stmts.last(),
+            Some(Stmt::CallFunctionRemote { params, .. }) if params.len() == 1
+        ));
     }
 
     #[test]

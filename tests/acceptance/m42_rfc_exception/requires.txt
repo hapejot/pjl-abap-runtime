@@ -1,0 +1,2 @@
+feature rfc
+env ABAPC_RFC_DESTINATION

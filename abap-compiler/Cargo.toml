@@ -19,6 +19,12 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 abap-sql-ir = { path = "../abap-sql-ir" }
 abap-rt = { path = "../abap-rt" }
+# RFC-Anbindung (FR-023). Nur mit Feature `rfc`; ohne Feature baut der Compiler ohne SAP NW RFC SDK.
+librfc-rust = { path = "../../sapnwrfcsdk-rust", optional = true }
+
+[features]
+# Übersetzung gegen ein SAP-System (CALL FUNCTION ... DESTINATION). Braucht SAPNWRFCSDK und LIBCLANG_PATH.
+rfc = ["dep:librfc-rust", "abap-rt/rfc"]
 
 [dev-dependencies]
 rusqlite = { version = "0.32", features = ["bundled"] }

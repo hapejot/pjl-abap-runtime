@@ -588,6 +588,257 @@ impl<'ctx> Codegen<'ctx> {
         Ok((tmp, ty))
     }
 
+    /// Art eines ABAP-Typs für den entfernten Aufruf (FR-023): Art, Länge in Zeichen und bei Strukturen die
+    /// Komponenten (Name, Art, Länge, Versatz in Bytes). Andere Typen sind `AbapKind::Other`.
+    fn remote_scalar_kind(ty: Ty) -> (crate::rfc::AbapKind, usize) {
+        use crate::rfc::AbapKind;
+        match ty {
+            Ty::Char(n, CharKind::C) => (AbapKind::Char, n),
+            Ty::Char(n, CharKind::N) => (AbapKind::Num, n),
+            Ty::Char(n, CharKind::T) => (AbapKind::Time, n),
+            Ty::Date => (AbapKind::Date, DATE_LEN),
+            Ty::Int => (AbapKind::Int, 0),
+            Ty::Struct(_) => (AbapKind::Struct, 0),
+            Ty::Str => (AbapKind::Other("string".to_string()), 0),
+            Ty::Packed { .. } => (AbapKind::Other("p".to_string()), 0),
+            Ty::Table(_) => (AbapKind::Other("table".to_string()), 0),
+            _ => (AbapKind::Other("this type".to_string()), 0),
+        }
+    }
+
+    /// Kennzahl der Art für die Laufzeit (`abap-rt/src/rfc.rs`, `KIND_*`).
+    fn remote_kind_code(kind: &crate::rfc::AbapKind) -> u64 {
+        use crate::rfc::AbapKind;
+        match kind {
+            AbapKind::Char => 1,
+            AbapKind::Num => 2,
+            AbapKind::Date => 3,
+            AbapKind::Time => 4,
+            AbapKind::Int => 5,
+            AbapKind::Struct => 6,
+            AbapKind::Other(_) => 0,
+        }
+    }
+
+    /// Typen der Übergabestrukturen des entfernten Aufrufs. Die Feldfolge entspricht `RemoteField` und
+    /// `RemoteArg` in `abap-rt/src/rfc.rs` (alle Felder 8 Byte).
+    fn remote_types(&self) -> (StructType<'ctx>, StructType<'ctx>) {
+        let field = self.ctx.struct_type(
+            &[
+                self.ptrt.into(),
+                self.i64t.into(),
+                self.i64t.into(),
+                self.i64t.into(),
+                self.i64t.into(),
+            ],
+            false,
+        );
+        let arg = self.ctx.struct_type(
+            &[
+                self.ptrt.into(),
+                self.i64t.into(),
+                self.i64t.into(),
+                self.i64t.into(),
+                self.i64t.into(),
+                self.ptrt.into(),
+                self.ptrt.into(),
+                self.i64t.into(),
+            ],
+            false,
+        );
+        (field, arg)
+    }
+
+    /// `CALL FUNCTION 'name' DESTINATION 'dest' ...` (FR-023, Stufe 1). Der Baustein wird zur Übersetzungszeit im
+    /// Zielsystem gelesen; jeder Aktualparameter wird gegen seine Beschreibung geprüft (Name, Richtung, Typ, Länge).
+    /// Die Laufzeitfunktion `abap_rt_rfc_call` setzt SY-SUBRC bzw. meldet einen Laufzeitfehler.
+    pub(super) fn emit_call_function_remote(
+        &mut self,
+        name: &str,
+        destination: &str,
+        actuals: &[FuncActual],
+        exceptions: &[FuncException],
+        line: usize,
+    ) -> CResult<()> {
+        let interface = match crate::rfc::remote_interface(destination, name) {
+            Ok(list) => list,
+            Err(message) => return err(line, message),
+        };
+        // Schritt 1: alle Aktualparameter prüfen, bevor Code für den Aufruf entsteht.
+        // Je Aktualparameter: Art des Aufrufers, Name, Datenzeiger, Art, Länge, Komponenten (Name, Art, Länge, Versatz).
+        type RemoteComponent = (String, crate::rfc::AbapKind, usize, usize);
+        let mut plans: Vec<(
+            FuncKw,
+            String,
+            PointerValue<'ctx>,
+            crate::rfc::AbapKind,
+            usize,
+            Vec<RemoteComponent>,
+        )> = Vec::new();
+        for actual in actuals {
+            let upper = actual.name.to_uppercase();
+            let Some(param) = interface.iter().find(|p| p.name == upper) else {
+                return err(
+                    line,
+                    crate::rfc::unknown_parameter_message(destination, name, &actual.name),
+                );
+            };
+            if matches!(actual.kw, FuncKw::Importing | FuncKw::Changing)
+                && !matches!(actual.expr, Expr::Var(_))
+            {
+                return err(
+                    line,
+                    format!(
+                        "{} parameter '{}' of CALL FUNCTION ... DESTINATION expects a variable",
+                        actual.kw.keyword(),
+                        actual.name
+                    ),
+                );
+            }
+            let (data, ty) = self.dyn_actual(&actual.expr, line)?;
+            let (kind, len) = Self::remote_scalar_kind(ty);
+            let mut components = Vec::new();
+            if let Ty::Struct(index) = ty {
+                let mut offset = 0usize;
+                for (field_name, field_ty) in self.layouts[index].fields.clone() {
+                    let (field_kind, field_len) = Self::remote_scalar_kind(field_ty);
+                    let size = self.size_of(field_ty) as usize;
+                    components.push((field_name.to_uppercase(), field_kind, field_len, offset));
+                    offset += size;
+                }
+                let checked: Vec<(String, crate::rfc::AbapKind, usize)> = components
+                    .iter()
+                    .map(|(n, k, l, _)| (n.clone(), k.clone(), *l))
+                    .collect();
+                if let Err(message) = crate::rfc::check_struct_components(&upper, &checked) {
+                    return err(line, message);
+                }
+            }
+            if let Err(message) =
+                crate::rfc::check_argument(destination, name, param, actual.kw, &kind, len)
+            {
+                return err(line, message);
+            }
+            plans.push((actual.kw, upper, data, kind, len, components));
+        }
+
+        // Schritt 2: Argumentarray, Komponenten je Struktur und EXCEPTIONS-Liste aufbauen.
+        let (field_ty, arg_ty) = self.remote_types();
+        let excs_ty = self.dyn_types().exception;
+        let args = llvm(self.builder.build_array_alloca(
+            arg_ty,
+            self.i32t.const_int(plans.len() as u64, false),
+            "rfc_args",
+        ))?;
+        for (i, (kw, upper, data, kind, len, components)) in plans.iter().enumerate() {
+            let fields = if components.is_empty() {
+                self.ptrt.const_null()
+            } else {
+                let arr = llvm(self.builder.build_array_alloca(
+                    field_ty,
+                    self.i32t.const_int(components.len() as u64, false),
+                    "rfc_fields",
+                ))?;
+                for (k, (fname, fkind, flen, offset)) in components.iter().enumerate() {
+                    // SAFETY: `arr` hat `components.len()` Einträge, `k` liegt darin.
+                    let element = unsafe {
+                        llvm(self.builder.build_gep(
+                            field_ty,
+                            arr,
+                            &[self.i64t.const_int(k as u64, false)],
+                            "rfc_field_elem",
+                        ))?
+                    };
+                    self.dyn_fill(
+                        field_ty,
+                        element,
+                        &[
+                            self.lit(fname).into(),
+                            self.len(fname.encode_utf16().count()).into(),
+                            self.i64t
+                                .const_int(Self::remote_kind_code(fkind), false)
+                                .into(),
+                            self.len(*flen).into(),
+                            self.len(*offset).into(),
+                        ],
+                    )?;
+                }
+                arr
+            };
+            // SAFETY: `args` hat `plans.len()` Einträge, `i` liegt darin.
+            let element = unsafe {
+                llvm(self.builder.build_gep(
+                    arg_ty,
+                    args,
+                    &[self.i64t.const_int(i as u64, false)],
+                    "rfc_arg_elem",
+                ))?
+            };
+            let dir = match kw {
+                FuncKw::Exporting => 0,
+                FuncKw::Importing => 1,
+                FuncKw::Changing | FuncKw::Tables => 2,
+            };
+            self.dyn_fill(
+                arg_ty,
+                element,
+                &[
+                    self.lit(upper).into(),
+                    self.len(upper.encode_utf16().count()).into(),
+                    self.i64t.const_int(dir, false).into(),
+                    self.i64t
+                        .const_int(Self::remote_kind_code(kind), false)
+                        .into(),
+                    self.len(*len).into(),
+                    (*data).into(),
+                    fields.into(),
+                    self.len(components.len()).into(),
+                ],
+            )?;
+        }
+        let excs = llvm(self.builder.build_array_alloca(
+            excs_ty,
+            self.i32t.const_int(exceptions.len() as u64, false),
+            "rfc_excs",
+        ))?;
+        for (i, exc) in exceptions.iter().enumerate() {
+            // SAFETY: `excs` hat `exceptions.len()` Einträge, `i` liegt darin.
+            let element = unsafe {
+                llvm(self.builder.build_gep(
+                    excs_ty,
+                    excs,
+                    &[self.i64t.const_int(i as u64, false)],
+                    "rfc_exc_elem",
+                ))?
+            };
+            self.dyn_fill(
+                excs_ty,
+                element,
+                &[
+                    self.lit(&exc.name).into(),
+                    self.len(exc.name.encode_utf16().count()).into(),
+                    self.i32t.const_int(exc.number as u64, false).into(),
+                ],
+            )?;
+        }
+        // Schritt 3: Aufruf. Die Laufzeit liefert SY-SUBRC.
+        let rc = self.call_int(
+            self.rt.rfc_call,
+            &[
+                self.lit(destination).into(),
+                self.len(destination.encode_utf16().count()).into(),
+                self.lit(name).into(),
+                self.len(name.encode_utf16().count()).into(),
+                args.into(),
+                self.len(plans.len()).into(),
+                excs.into(),
+                self.len(exceptions.len()).into(),
+            ],
+        )?;
+        self.set_sy_subrc(rc)?;
+        self.check_pending_after_call()
+    }
+
     /// `CALL FUNCTION lv_name ...` (FR-025): Argumentarray und EXCEPTIONS-Liste des Aufrufers aufbauen, den Namen zur
     /// Laufzeit suchen und den Wrapper aufrufen. Danach setzt der Aufruf SY-SUBRC und reicht eine anstehende
     /// Klassenausnahme weiter, wie beim statischen Aufruf.

@@ -213,6 +213,13 @@ impl<'ctx> Codegen<'ctx> {
                 exceptions,
                 line,
             } => self.emit_call_function_dynamic(name, params, exceptions, *line),
+            Stmt::CallFunctionRemote {
+                name,
+                destination,
+                params,
+                exceptions,
+                line,
+            } => self.emit_call_function_remote(name, destination, params, exceptions, *line),
             Stmt::RaiseFunction { code, line } => self.emit_raise_function(*code, *line),
             Stmt::ExternalOperation { name, .. } => {
                 let operation = self.lit(name);

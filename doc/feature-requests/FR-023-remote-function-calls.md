@@ -1,6 +1,6 @@
 # FR-023: Remote Function Calls (`CALL FUNCTION … DESTINATION`) über den RFC-SDK-Wrapper
 
-Status: offen (Plan, 2026-12-01)
+Status: Stufe 1 umgesetzt, ungeprüft gegen ein SAP-System (2026-12-01): Parsen, Prüfung der Schnittstelle zur Übersetzungszeit, Codegen und Laufzeitaufruf mit Ausnahmen (Feature `rfc`). Offen: Stufe 2 und 3, Pflichtparameter und Ausnahmenliste im Wrapper. Stand: „Stand der Umsetzung (Stufe 1)“ unten und `doc/sprache.md`, Abschnitt 5v.
 Beispiel: keines direkt. Ziel: Aufrufe von Bausteinen in einem angebundenen SAP-System.
 Stelle im Beispiel: keine.
 Voraussetzung: FR-021 (Schnittstellenmodell, `EXCEPTIONS`, `SY-SUBRC`).
@@ -83,3 +83,47 @@ bei Zeichensätzen (UTF-16 gegenüber der Laufzeit), Umgang mit RFC-Ausnahmen de
 - Ob der SDK-Laufzeitteil (DLL) zusammen mit dem Programm ausgeliefert wird. Das ist eine Lizenzfrage und muss vor der
   Auslieferung geklärt sein.
 - Verhalten des Wrappers bei Zeichen außerhalb der Basisebene (Surrogatpaare). Siehe SQL-Spezifikation, Abschnitt 18.3.
+
+## Stand der Umsetzung (Stufe 1, 2026-12-01)
+
+Der Blocker ist behoben: Der Nutzer hat im Wrapper `Function::parameters()` und den Export von `ParameterDescription`
+und `ParameterDirection` freigegeben. Der Wrapper wurde sonst nicht geändert.
+
+Umgesetzt (uncommittet):
+- Parsen: `CALL FUNCTION 'NAME' DESTINATION 'DEST' …` mit Zeichenliteral (`lower/function.rs`, `Stmt::CallFunctionRemote`).
+- Übersetzungszeit (`abap-compiler/src/rfc.rs`): Schnittstelle über `Connection::function(name)` und `parameters()`.
+  Je Aktualparameter geprüft: Name, Richtung, Typ und Länge (`check_argument`). Strukturkomponenten: nur CHAR
+  (`check_struct_components`). Meldungen englisch, mit Parametername.
+- Codegen (`codegen/function.rs`, `emit_call_function_remote`): Argumentarray und EXCEPTIONS-Liste, Aufruf
+  `abap_rt_rfc_call` (in `codegen/mod.rs` deklariert), SY-SUBRC über `set_sy_subrc`.
+- Laufzeit (`abap-rt/src/rfc.rs`, rein; `abap-rt/src/rfc_sap.rs`, Feature `rfc`): Verbindung je Destination einmal und
+  je Thread gecacht, Parameter setzen (`set` für Zeichenarten und Datum, `set_parameters` für Strukturen), Aufruf,
+  Rückgabe lesen. Fehler: `COMMUNICATION_FAILURE`, `SYSTEM_FAILURE`, Ausnahme des Bausteins über den Namen; `OTHERS`
+  fängt den Rest; sonst Laufzeitfehler, Exit-Code 1.
+- Linken (`abapc/src/main.rs`): mit Feature `rfc` wird `sapnwrfc.lib` aus `SAPNWRFCSDK` (zur Bauzeit) eingebunden.
+- Akzeptanzlauf: `requires.txt` (Zeilen `feature rfc`, `env NAME`) überspringt Fälle mit Meldung. Der Platzhalter
+  `@ABAPC_RFC_DESTINATION@` im Quelltext wird aus der Umgebungsvariable ersetzt.
+
+Typabdeckung (Stufe 1, nach dem Wrapper):
+- CHAR, DATS: Eingabe und Ausgabe.
+- NUM, TIMS: nur Eingabe. Ausgabe ist ein Übersetzungsfehler, der Wrapper liest diese Typen nicht.
+- INT4: nur Ausgabe. Eingabe ist ein Übersetzungsfehler, der Wrapper setzt nur Zeichenketten.
+- Struktur: nur CHAR-Komponenten (der Wrapper setzt Strukturen mit NUM, DATS, TIMS nicht).
+- DEC (BCD), STRING, XSTRING, Tabellen (`TABLES`): Übersetzungsfehler mit dem SAP-Typnamen; TABLES ist Stufe 2.
+
+Nicht geprüft oder offen:
+- Pflichtangabe (`optional`) und Ausnahmenliste des Bausteins sind im Wrapper nicht öffentlich. Fehlende Pflichtparameter
+  und unbekannte Ausnahmenamen werden nicht zur Übersetzungszeit geprüft.
+- Strukturkomponenten werden gegen das Zielsystem nicht geprüft; nur die ABAP-Seite.
+- Zeichenlänge: die Länge aus dem Wrapper (`ucLength`) wird als Zeichenzahl angenommen, nicht belegt.
+- Laufzeit: Die Zuordnung der RFC-Codes zu COMMUNICATION_FAILURE und SYSTEM_FAILURE ist eine Projektfestlegung (Details
+  in `doc/sprache.md`, 5v). Die SY-SUBRC-Zahlen der Systemausnahmen sind nicht belegt; die Akzeptanzfälle legen sie
+  im Programm fest.
+- Kein Lauf gegen ein SAP-System: keine Destination verfügbar (`ABAPC_RFC_DESTINATION` nicht gesetzt).
+- Stufe 2: `TABLES`, DEC, DATS/TIMS/INT4 in beide Richtungen, Strukturen mit Nicht-CHAR-Komponenten.
+- Stufe 3: mehrere Destinationen im Lauf (der Cache deckt das bereits ab, ungetestet), Verbindung über den Lauf.
+
+Akzeptanzfälle:
+- `m42_error_rfc_unreachable` (ohne System, Übersetzungsfehler).
+- `m42_rfc_scalar`, `m42_rfc_exception` (mit Feature `rfc` und `ABAPC_RFC_DESTINATION`; sonst übersprungen). Der Baustein
+  `DATE_CHECK_PLAUSIBILITY` und seine Ausnahme sind nicht gegen das System belegt (`zu-pruefen.txt`).

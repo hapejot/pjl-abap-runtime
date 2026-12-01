@@ -1303,6 +1303,43 @@ prüfen und vom Nutzer entscheiden lassen; Umwandlung eines nicht passenden Lite
 `fugrgen` schreibt kein `DEFAULT` (eigenes Eingabeformat, nicht geändert). `parse_params` überspringt `DEFAULT` bei FORM
 still (`abap-compiler/src/lower/decl.rs`), nicht geändert.
 
+## 5v. Remote Function Calls `CALL FUNCTION … DESTINATION` (FR-023, Stufe 1)
+
+Umfang: Parsen, Prüfung der Schnittstelle zur Übersetzungszeit, Codegen und Laufzeitaufruf über den Wrapper
+`librfc-rust` (Feature `rfc` von `abap-compiler`, standardmäßig aus). Der Aufruf ist nicht gegen ein SAP-System
+gelaufen (keine Destination verfügbar).
+
+| Thema | Festlegung | Beleg |
+|---|---|---|
+| Syntax: `DESTINATION` direkt nach dem Namen (R1) | `CALL FUNCTION 'NAME' DESTINATION 'DEST' [EXPORTING …] [IMPORTING …] [CHANGING …] [EXCEPTIONS …]`. | **Belegt** durch die ABAP-Doku (`abapcall_function_destination_para`, 7.50 und 7.51). |
+| Destination nur als Zeichenliteral (R2) | Variable nach `DESTINATION` ist ein Übersetzungsfehler. | Projektannahme, nicht belegt. Offen. |
+| Name case-insensitive (R3) | `'rfc_ping'` und `'RFC_PING'` sind gleich. Der Name geht groß an das Zielsystem. | FR-023, Festlegung. |
+| Verbindung über `sapnwrfc.ini` (R4) | Destinationen stehen in der `sapnwrfc.ini`, der Pfad kommt über `RFC_INI`. | Wrapper-Quelle (`src/connection.rs`) belegt. |
+| Schnittstelle zur Übersetzungszeit (R5) | Name, Richtung, Typ und Länge jedes Aktualparameters gegen `Function::parameters()` (`abap-compiler/src/rfc.rs`, `check_argument`). Fehlender Parameter, falsche Richtung, nicht unterstützter Typ und Längenabweichung sind Übersetzungsfehler mit dem Parameternamen. | Projektfestlegung nach FR-023. |
+| Nicht prüfbar zur Übersetzungszeit (R5a) | Pflichtangabe (`optional`) und die Ausnahmenliste des Bausteins sind im Wrapper nicht öffentlich. Strukturkomponenten werden nur ABAP-seitig geprüft (nur CHAR). | Wrapper-Quelle: `ParameterDescription` ohne `optional`, keine Ausnahmen. |
+| Richtungen (R5b) | ABAP `EXPORTING` = Baustein-IMPORTING (`Import`), ABAP `IMPORTING` = Baustein-EXPORTING (`Export`), `CHANGING` = `Changing`, `TABLES` = `Table` (Stufe 2). | Belegt: Kommentare zu `RFC_IMPORT` und `RFC_EXPORT` in `sapnwrfc.h` (Richtungen aus Sicht des Bausteins). |
+| Typen Stufe 1 (R5c) | CHAR und DATS in beide Richtungen; NUM und TIMS nur als Eingabe; INT4 nur als Ausgabe; Struktur mit CHAR-Komponenten. DEC, STRING, XSTRING und Tabellen: Übersetzungsfehler mit dem SAP-Typnamen. | Wrapper-Abdeckung: `Function::set` (Zeichenketten), `Function::get` (CHAR, DATE, INT, STRING, XSTRING, STRUCTURE, TABLE, BYTE), `set_parameters` (Strukturfelder CHAR, STRING, XSTRING). RFCTYPE-Codes aus den generierten Bindings des Wrappers. |
+| Destination nicht erreichbar (R6) | Übersetzungsfehler `Destination '<name>' is not reachable: <Grund>`. Ohne Feature `rfc` lautet der Grund „this abapc build has no RFC support“. | Festlegung FR-023. Fall `m42_error_rfc_unreachable`. |
+| Baustein nicht lesbar (R7) | Übersetzungsfehler `Function module '<name>' cannot be read in destination '<dest>': <Grund>`. | FR-023. Unterscheidung „unbekannt“ gegen anderen Fehler nicht getestet. |
+| Verbindung je Destination (R9) | Übersetzungslauf und Laufzeit: je Destination einmal aufgebaut, im Thread gecacht. Nach Verbindungsfehler wird die Verbindung beim nächsten Aufruf neu aufgebaut. | Projektfestlegung. Nicht mit System getestet. |
+| Fehler auf Laufzeit (R10) | `RFC_COMMUNICATION_FAILURE`, `RFC_LOGON_FAILURE`, `RFC_CLOSED`, `RFC_TIMEOUT` → Ausnahme `COMMUNICATION_FAILURE`. `RFC_ABAP_RUNTIME_FAILURE`, `RFC_EXTERNAL_FAILURE` → `SYSTEM_FAILURE`. `RFC_ABAP_EXCEPTION` → Name der Ausnahme aus dem Schlüssel. Passende Ausnahme aus EXCEPTIONS setzt SY-SUBRC auf ihre Nummer, sonst `OTHERS`, sonst Laufzeitfehler (Exit-Code 1). Andere RFC-Codes: Laufzeitfehler mit dem Code. | Codes belegt (`_RFC_RC_*` in den Bindings). **Zuordnung Code → Ausnahme ist Projektfestlegung.** |
+| SY-SUBRC bei Systemausnahmen (R11) | Die Nummern kommen aus der EXCEPTIONS-Liste des Programms, nicht aus einer festen Zahl. | **Nicht belegt**, siehe sap-specialist: keine festen SY-SUBRC-Werte in der Doku gefunden. Ohne Nennung in EXCEPTIONS vermutet die Doku `CALL_FUNCTION_REMOTE_ERROR` (nur Sekundärquelle). Die Akzeptanzfälle prüfen keine Systemausnahme. |
+| Ausnahme des Bausteins (R12) | Die Ausnahme wird über den Namen gefunden, SY-SUBRC bekommt die Nummer aus EXCEPTIONS. | Vermutet, nicht im Volltext belegt. |
+| Linken (R13) | Mit Feature `rfc` bindet `abapc` `sapnwrfc.lib` aus dem Verzeichnis, das beim Bau in `SAPNWRFCSDK` steht. Zur Laufzeit muss `sapnwrfc.dll` im Suchpfad liegen. | Projektfestlegung. Nicht gelinkt gegen ein System getestet. |
+
+Akzeptanzfälle (Präfix `m42_`): `m42_error_rfc_unreachable` (ohne System, Übersetzungsfehler). `m42_rfc_scalar` und
+`m42_rfc_exception` laufen nur mit Feature `rfc` und gesetzter Umgebungsvariable `ABAPC_RFC_DESTINATION`; die
+Destination wird über den Platzhalter `@ABAPC_RFC_DESTINATION@` eingesetzt. Ohne beides werden sie übersprungen
+(`requires.txt`). Der Baustein `DATE_CHECK_PLAUSIBILITY` mit Parameter `DATE` und Ausnahme
+`PLAUSIBILITY_CHECK_FAILED` ist nicht gegen das System belegt (`zu-pruefen.txt`).
+
+Unit-Tests: `abap-compiler/src/rfc.rs` (Prüfregeln, Meldungen), `abap-compiler/src/lower/function.rs`
+(`call_function_destination_*`), `abap-rt/src/rfc.rs` (Fehlerzuordnung, Textfelder UTF-16).
+
+Offene Punkte: Pflichtparameter und Ausnahmenliste zur Übersetzungszeit (Wrapper); Lauf gegen ein SAP-System; Stufe 2
+(`TABLES`, DEC, DATS/TIMS/INT4 in beide Richtungen, Strukturen mit Nicht-CHAR-Komponenten); R2 gegen die Doku belegen;
+R11 und R12 im Volltext belegen.
+
 ## 6. Ausgabe
 
 - `WRITE` schreibt Felder hintereinander auf dieselbe Zeile. `/` beginnt eine neue Zeile
