@@ -1,0 +1,85 @@
+# FR-023: Remote Function Calls (`CALL FUNCTION … DESTINATION`) über den RFC-SDK-Wrapper
+
+Status: offen (Plan, 2026-12-01)
+Beispiel: keines direkt. Ziel: Aufrufe von Bausteinen in einem angebundenen SAP-System.
+Stelle im Beispiel: keine.
+Voraussetzung: FR-021 (Schnittstellenmodell, `EXCEPTIONS`, `SY-SUBRC`).
+Lizenz: vorhanden (Nutzer, 2026-12-01). Ein SAP-System ist anschließbar.
+
+## Problem
+
+`CALL FUNCTION 'NAME' DESTINATION 'DEST'` soll einen Baustein in einem SAP-System ausführen. Heute gibt es keine
+Anbindung. Der Rust-Wrapper `sapnwrfcsdk-rust` (Verzeichnis `C:\Users\inwid3vl\w\sapnwrfcsdk-rust`) bindet den
+SAP NW RFC SDK an und ist vorgegeben. Er muss verwendet werden und wird nicht durch eine eigene Anbindung ersetzt.
+
+## Was der Wrapper bietet (geprüft, `src/`)
+
+- `Connection::new().destination(...).connect()`: Verbindung über `sapnwrfc.ini`.
+- `Connection::function(name)`: Funktionsobjekt mit Parameterbeschreibung (`ParameterDescription`). Damit lassen sich
+  die Schnittstellen eines Bausteins direkt aus dem Zielsystem lesen.
+- `Function::set`, `get`, `execute`, `set_parameters` (JSON), `get_xstring`, `set_xstring`.
+- `SapStructure` und `SapTable` für Strukturen und Tabellen (`add_row`, Iterator).
+- `SdkError` und `AbapMessage` für Fehler.
+
+Nicht geprüft in diesem Schritt: Vollständigkeit der Typabbildung (z. B. `DEC`, `DATS`, `NUMC`, `INT8`), Verhalten
+bei Zeichensätzen (UTF-16 gegenüber der Laufzeit), Umgang mit RFC-Ausnahmen des Bausteins. Das gehört zu Stufe 1.
+
+## Festlegungen (Vorschlag, vom Nutzer zu bestätigen)
+
+1. **Schnittstelle zur Übersetzungszeit:** Der Compiler liest die Parameter des Bausteins über den Wrapper
+   (`Connection::function`) und prüft `CALL FUNCTION` dagegen. Unbekannter Baustein, falsche Parameter und
+   falsche Typen sind Übersetzungsfehler. Das Zielsystem muss dafür erreichbar sein, wenn die Übersetzung läuft.
+   Ist es nicht erreichbar, ist das ein Übersetzungsfehler mit Hinweis auf die Destination, kein stiller Lauf.
+2. **Verbindung:** Destinationen stehen in `sapnwrfc.ini`, nicht im Quelltext. Der Pfad zur Datei kommt über
+   Umgebungsvariable oder Konfiguration des Laufs. Zugangsdaten werden nicht in Code, Tests, Doku oder Akzeptanzfälle
+   übernommen. Die vorhandene `sapnwrfc.ini` im Benutzerverzeichnis wird nicht gelesen und nicht in das Repo kopiert.
+3. **Laufzeit:** Der Aufruf läuft über den Wrapper im Laufzeit-Crate (`abap-rt`). Die Verbindung wird je
+   Destination einmal aufgebaut und wiederverwendet.
+4. **Fehler:** Ein Verbindungs- oder Systemfehler ist die Ausnahme `COMMUNICATION_FAILURE` bzw. `SYSTEM_FAILURE`
+   (`SY-SUBRC` wie in ABAP, wenn der Aufruf sie in `EXCEPTIONS` führt). Ohne Zuordnung ist es ein Laufzeitfehler.
+   Die Ausnahmen des entfernten Bausteins werden über ihre Nummer aus `EXCEPTIONS` auf `SY-SUBRC` abgebildet
+   (wie FR-021).
+5. **Parameterabbildung:** Skalare Werte, Strukturen und Tabellen (`TABLES`). Zeichen werden über UTF-16 übergeben
+   (Wrapper), Ausgaben mit Leerzeichen-Auffüllung wie in ABAP.
+6. **Keine Transaktionen über die Grenze:** Ein RFC-Aufruf ist für abapc keine Teil-LUW. `COMMIT WORK AND WAIT`
+   und `BAPI`-Commits sind nicht im Umfang.
+
+## Abgrenzung
+
+- `STARTING NEW TASK`, asynchrone Aufrufe (`RECEIVE`), `CALL FUNCTION … DESTINATION` mit Callbacks.
+- `IN BACKGROUND TASK` und `IN UPDATE TASK` (wie FR-021).
+- Eigene RFC-Server (der Compiler stellt keine Bausteine bereit).
+- Tabellen mit `DEC`/`FLTP`, solange die Typabbildung nicht getestet ist (Übersetzungsfehler, bis Stufe 2).
+
+## Stufen
+
+- **Stufe 1:** Verbindung über `sapnwrfc.ini`, Baustein mit skalaren Parametern und Strukturen, `EXCEPTIONS` für
+  Verbindungsfehler und Ausnahmen des Bausteins. Metadaten zur Übersetzungszeit.
+- **Stufe 2:** `TABLES`-Parameter über `SapTable`, Typabbildung für `DEC`, `DATS`, `TIMS`, `INT4`.
+- **Stufe 3:** Mehrere Destinationen in einem Programm, Wiederverwendung der Verbindung über den Lauf.
+
+## Auswirkung
+
+- `abap-rt/src/rfc/` (neu): Laufzeitschicht über dem Wrapper, C-ABI-Funktion für den Aufruf (`abap_rt_rfc_call`).
+- `abap-compiler/src/lower/` (Metadaten, Prüfung), `codegen/` (Aufruf wie FR-021 mit Destination).
+- Abhängigkeit: `sapnwrfcsdk-rust` als Pfad- oder Git-Abhängigkeit im Cargo-Workspace (zu entscheiden). Der
+  Wrapper braucht LLVM (`LIBCLANG_PATH`) und die SDK-Bibliotheken zur Laufzeit.
+- `doc/sprache.md`, Abschnitt 5 (Abgrenzung zu Exit 78) und neuer Abschnitt.
+- `doc/sql-spezifikation.md` ist nicht betroffen.
+
+## Tests
+
+- Akzeptanzfälle brauchen ein erreichbares Zielsystem. Sie laufen nur, wenn eine Umgebungsvariable mit dem
+  Destination-Namen gesetzt ist, und sonst als übersprungen gemeldet. Die Standardläufe bleiben ohne SAP-System.
+- Ohne System: Unit-Tests für die Parameterabbildung mit einem Testdouble, und Akzeptanzfall für den
+  Übersetzungsfehler „Destination nicht erreichbar“ (kein System nötig, weil die Verbindung scheitert).
+- Akzeptanzfälle (Präfix `m42_`, Zahl vorläufig): `m42_rfc_scalar` (mit System), `m42_rfc_exception` (mit System),
+  `m42_error_rfc_unreachable` (ohne System).
+
+## Offene Punkte
+
+- Ob die Metadaten zur Übersetzungszeit oder zur Laufzeit gelesen werden. Vorschlag: Übersetzungszeit (siehe 1).
+- Pfad und Name der Destination im Lauf (Umgebungsvariable oder Konfiguration).
+- Ob der SDK-Laufzeitteil (DLL) zusammen mit dem Programm ausgeliefert wird. Das ist eine Lizenzfrage und muss vor der
+  Auslieferung geklärt sein.
+- Verhalten des Wrappers bei Zeichen außerhalb der Basisebene (Surrogatpaare). Siehe SQL-Spezifikation, Abschnitt 18.3.
