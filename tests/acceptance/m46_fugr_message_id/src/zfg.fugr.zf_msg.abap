@@ -1,0 +1,3 @@
+FUNCTION ZF_MSG.
+  WRITE / gv_count.
+ENDFUNCTION.

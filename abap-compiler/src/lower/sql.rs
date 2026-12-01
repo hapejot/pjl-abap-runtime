@@ -380,6 +380,7 @@ impl Lowerer {
                     name: v.clone(),
                     ty: table_ty,
                     line,
+                    value: None,
                 });
                 self.data_types.insert(v.clone(), table_ty);
                 if !matches!(row, Ty::Struct(_)) {
@@ -394,6 +395,7 @@ impl Lowerer {
                     name: v.clone(),
                     ty: row,
                     line,
+                    value: None,
                 });
                 self.data_types.insert(v.clone(), row);
                 if !matches!(row, Ty::Struct(_)) {

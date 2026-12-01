@@ -182,6 +182,8 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(body);
         // Marke des Rumpfs: RETURN springt in den Austrittsblock, dort werden alle Zwischenwerte freigegeben
         let routine_mark = self.call_int(self.rt.dec_mark, &[])?;
+        // Startwerte (VALUE) der lokalen Deklarationen: bei jedem Aufruf neu (FR-027)
+        self.emit_pending_values()?;
         self.emit_block(body_stmts)?;
         self.br_if_open(exit)?;
 

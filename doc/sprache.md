@@ -780,8 +780,8 @@ Projektfestlegungen und Abweichungen:
 | Ausnahmenummer | Die Nummer aus dem Aufruf (`exc = n`) steht in `SY-SUBRC`. Abweichung von FR-021, Festlegung 4 (Listenposition): der Standard hat Vorrang, die Listenposition trifft nur zu, wenn sie gleich der Nummer ist. |
 | Ausnahme nicht in der Liste | Laufzeitfehler `Runtime error: exception '...' raised by function module '...' is not handled`, Exit-Code 1. Ohne `OTHERS` gilt das auch dann, wenn die Liste fehlt. |
 | Unbekannte Ausnahme im Baustein | Übersetzungsfehler (`Exception '...' is not declared in the EXCEPTIONS of function module '...'`). |
-| Pflichtparameter | Ein nicht übergebener Parameter ohne `OPTIONAL` ist ein Übersetzungsfehler. Die Doku verlangt die Übergabe, eine Prüfung zur Übersetzungszeit ist eine Projektwahl. |
-| `OPTIONAL` | Ein nicht übergebener optionaler Parameter erhält den Initialwert, wie bei Methoden. |
+| Pflichtparameter | Ein nicht übergebener Parameter ohne `OPTIONAL` ist ein Übersetzungsfehler. Ausnahme: EXPORTING-Parameter sind immer optional (FR-027, Festlegung 1, Abschnitt 5p). |
+| `OPTIONAL` | Ein nicht übergebener optionaler Parameter erhält den Initialwert, wie bei Methoden. Gilt für IMPORTING und CHANGING (FR-027, Abschnitt 5p). Ein nicht übergebener CHANGING-Parameter wird nicht zurückgeschrieben. |
 | `DEFAULT` | Nicht umgesetzt, Übersetzungsfehler. |
 | Schreibschutz | Eine Zuweisung an einen `IMPORTING`-Parameter ist ein Übersetzungsfehler, wie bei Methoden (Abschnitt 7, Punkt 9). |
 | Aktualparameter | `IMPORTING`- und `CHANGING`-Aktualparameter müssen Variablen sein. Typprüfung wie bei Methoden. |
@@ -819,8 +819,8 @@ Projektfestlegungen und Abweichungen:
 | Zugehörigkeit | Die Gruppe ist das abapGit-Objekt der Datei `<gruppe>.fugr.<include>.abap` (ZIP und `--src`). Eine `FUNCTION-POOL <gruppe>.`-Anweisung in einer Datei der Gruppe muss denselben Namen nennen, sonst Fehler beim Laden. |
 | TOP-Include | Datei `<gruppe>.fugr.l<gruppe>top.abap`. Ein zweites TOP-Include derselben Gruppe ist ein Fehler. Die übrigen Includes liefern nur ihre `FUNCTION`-Blöcke. Andere Anweisungen dort (z. B. `FORM`, `DATA` außerhalb des TOP-Includes) werden nicht übernommen. |
 | Reihenfolge | Das TOP-Include wird vor den Bausteinköpfen übersetzt, unabhängig von der Reihenfolge der Dateien im Export. |
-| Zulässige Anweisungen im TOP-Include | `DATA`, `TYPES`, `CONSTANTS` und die Zeile `FUNCTION-POOL <gruppe>.` (FR-026). Andere Anweisungen sind Übersetzungsfehler, ebenso `DATA BEGIN OF` (nicht umgesetzt). |
-| `VALUE` in `DATA` | Übersetzungsfehler im TOP-Include. Der Startwert ist der Initialwert des Typs (FR-020). Im Hauptprogramm wird `VALUE` bei `DATA` heute ohne Meldung ignoriert; das ist bestehendes Verhalten und nicht Teil von FR-024. |
+| Zulässige Anweisungen im TOP-Include | `DATA`, `TYPES`, `CONSTANTS` und die Zeile `FUNCTION-POOL <gruppe>.` (FR-026), auch mit `MESSAGE-ID <x>` (FR-027, Abschnitt 5p: die Angabe wird ignoriert). Andere Anweisungen sind Übersetzungsfehler, ebenso `DATA BEGIN OF` (nicht umgesetzt). |
+| `VALUE` in `DATA` | Zulässig (FR-027, Abschnitt 5p). Der Startwert wird beim Start des Programms gesetzt. Ohne `VALUE` ist der Startwert der Initialwert des Typs (FR-020). Die frühere Abweichung (Übersetzungsfehler im TOP-Include, stille Auslassung im Hauptprogramm) ist behoben. |
 | Attribute | Statisch, wie `klasse=>attr`, unter dem internen Namen `fugr:<gruppe>`. Der Name ist im Quelltext nicht ansprechbar; `zfg=>attr` ist ein Fehler. Startwert: Initialwert des Typs. |
 | Sichtbarkeit im Baustein | Unqualifizierter Zugriff auf alle Attribute der eigenen Gruppe. Parameter und lokale Daten verdecken sie. |
 | Sichtbarkeit im Hauptprogramm | Keine. Ein Zugriff ist ein Übersetzungsfehler (`Field 'x' is not declared`, Akzeptanzfall `m43_error_top_not_visible_in_program`). Zugriff auf fremde Gruppen: Stufe 2, nicht umgesetzt. |
@@ -840,8 +840,8 @@ gebauten Export geprüft (Programm, `zfg.fugr.saplzfg`, `zfg.fugr.lzfgtop`, `zfg
 `zip zwei ok`, der Wert des TOP-Attributs bleibt über zwei Aufrufe erhalten. Kein Akzeptanzfall für den ZIP-Pfad,
 weil die Akzeptanzläufe einzelne Dateien übersetzen.
 
-Nicht umgesetzt: Zugriff auf Attribute fremder Gruppen (Stufe 2), `DATA BEGIN OF` und `VALUE` im TOP-Include,
-`TABLES`-Parameter (FR-021 Stufe 2), Dynamischer Aufruf (FR-025).
+Nicht umgesetzt: Zugriff auf Attribute fremder Gruppen (Stufe 2), `DATA BEGIN OF` im TOP-Include,
+`TABLES`-Parameter (FR-021 Stufe 2), Dynamischer Aufruf (FR-025). (`VALUE` im TOP-Include ist seit FR-027 umgesetzt.)
 
 ---
 
@@ -885,10 +885,10 @@ Projektfestlegungen und Abweichungen:
 | Fehler im XML | Ladefehler mit Datei und Zeile, z. B. `zfg.fugr.xml:3: Invalid type name 'I TYPE'`. Der Leser versteht Elemente, Text, Entities (`&amp; &lt; &gt; &quot; &apos;`, Zeichenreferenzen), Kommentare, Processing Instructions und ein BOM. `DOCTYPE` und `CDATA` sind nicht unterstützt. |
 | Zeile der Kopfzeile | Die Meldungen der Übersetzung zeigen auf die FUNCTION-Zeile im Quelltext des Bausteins. |
 | Namen | Buchstaben, Ziffern, `_` und `/`. Andere Zeichen sind ein Fehler im XML. |
-| Unbekannte Elemente | Kurztexte und andere Elemente der Bausteine werden übergangen. `DEFAULT` mit Inhalt ist ein Fehler (wie in der FUNCTION-Zeile). `OPTIONAL` mit einem anderen Wert als `X` oder bei einem anderen Parameter als IMPORTING ist ein Fehler. |
+| Unbekannte Elemente | Kurztexte und andere Elemente der Bausteine werden übergangen. `DEFAULT` mit Inhalt ist ein Fehler (wie in der FUNCTION-Zeile). `OPTIONAL` mit einem anderen Wert als `X` ist ein Fehler. `OPTIONAL` gilt für IMPORTING und CHANGING; bei EXPORTING ohne Wirkung (FR-027, Festlegung 1, Abschnitt 5p). |
 | `REFERENCE` | Ohne Wirkung (Parameter werden ohnehin per Referenz übergeben). |
 | Nur `EXCEPTIONS` in der FUNCTION-Zeile | Gilt als Altform (keine Parameter), wie in FR-026, Annahme A1. |
-| `FUNCTION-POOL` im TOP-Include | Jetzt zulässig. abapGit und `fugrgen` schreiben die Zeile `FUNCTION-POOL <gruppe>.` in das TOP-Include. Bisher war sie ein Übersetzungsfehler (Abschnitt 5n). Der Name ist beim Laden geprüft wie bisher; die Zeile ist keine Deklaration. |
+| `FUNCTION-POOL` im TOP-Include | Jetzt zulässig. abapGit und `fugrgen` schreiben die Zeile `FUNCTION-POOL <gruppe>.` in das TOP-Include. Bisher war sie ein Übersetzungsfehler (Abschnitt 5n). Der Name ist beim Laden geprüft wie bisher; die Zeile ist keine Deklaration. Mit `MESSAGE-ID <x>` (FR-027) ist sie ebenfalls zulässig; die Angabe wird ignoriert. Die `MESSAGE`-Anweisung bleibt unverändert: Sie wird übersetzt und bricht zur Laufzeit ab (Exit 78), kein Übersetzungsfehler. Befund B-15 in `doc/feature-requests/README.md`, Abschnitt 5p. |
 | Reihenfolge der Parameter | Wie in der XML. Die Kopfzeile wiederholt das Schlüsselwort je Parameter. |
 
 Akzeptanzfälle: `m45_fugr_xml_interface` (Import, Export, Changing, Ausnahme mit `RAISE` und `EXCEPTIONS`, Aufruf mit
@@ -907,6 +907,81 @@ arbeiten.
 
 Nicht umgesetzt: `TABLES` (FR-021 Stufe 2), `DEFAULT` und `LIKE` in der XML, Kurztexte und Dokumentation der Bausteine,
 Zugriff auf Attribute fremder Gruppen (FR-024 Stufe 2).
+
+---
+
+## 5p. Festlegungen zu Funktionsgruppen, MESSAGE-ID, Deklarationen und Ladefehlern (FR-027, Stufe 1)
+
+Grundlage: FR-027, Festlegungen 1 bis 5 (vom Nutzer festgelegt). Die ABAP-Belege stammen aus Suchtreffern der
+Keyword-Doku (nicht vollständig gelesen, kein SAP-System abgefragt). Was dort nicht belegt ist, steht als Vermutung.
+
+**OPTIONAL und EXPORTING (Festlegung 1).** Belegt: IMPORTING und CHANGING können als optional markiert werden, EXPORTING
+ist immer optional (Doku zu Funktionsparametern, Version 7.31). Projektfestlegung: Die frühere Annahme aus FR-026
+(OPTIONAL nur bei IMPORTING) ist falsch. Ein nicht übergebener optionaler CHANGING-Parameter wird beim Aufruf nicht
+zurückgeschrieben; der Wortlaut dazu ist nicht belegt (indirekt aus der Doku). OPTIONAL bei EXPORTING wird übernommen und
+hat keine Wirkung.
+
+**FUNCTION-POOL mit MESSAGE-ID (Festlegung 2).** `FUNCTION-POOL <gruppe> MESSAGE-ID <x>.` im TOP-Include ist zulässig. Die
+Angabe wird gespeichert oder ignoriert; hier ignoriert. Der Name wird wie bisher beim Laden geprüft. Projektfestlegung.
+Die `MESSAGE`-Anweisung selbst: Sie wird übersetzt und bricht zur Laufzeit mit Exit 78 ab
+(`external function module 'message' not implemented`), kein Übersetzungsfehler. Das ist Befund B-15 in
+`doc/feature-requests/README.md`, Entscheidung des Nutzers offen.
+
+**VALUE und LIKE (Festlegung 3).** Belegt (Doku zu `DATA`-Optionen und zu lokalen Daten in Unterprogrammen, siehe unten):
+
+| Ort | Wann der Startwert gesetzt wird |
+|---|---|
+| Hauptprogramm | Beim Laden, vor dem ersten Statement. Die Doku sagt: `VALUE` wirkt, wenn das Datenobjekt vor `LOAD-OF-PROGRAM` angelegt wird. Die Lage innerhalb des Programms ist nicht im Detail belegt (Vermutung: unabhängig von der Position). |
+| FORM, Funktionsbaustein, Methode | Bei jedem Aufruf neu (belegt: lokale Daten werden bei jedem Aufruf neu angelegt). |
+| TOP-Include einer Funktionsgruppe | Beim Start des Programms. Vermutung, nicht in der Doku belegt. |
+| `CLASS-DATA` | Beim Start des Programms. Belegt durch das Doku-Beispiel `CLASS-DATA text TYPE string VALUE 'Static data'`. |
+| `DATA` im Klassenabschnitt (Instanz-Attribute) | Übersetzungsfehler `VALUE of instance attribute of class '...' is not supported yet; use CLASS-DATA`. Nicht belegt, ob ABAP das zulässt (Vermutung: nein). |
+
+Der Wert wird wie eine Zuweisung übertragen (mit Konvertierung auf den Typ der Variablen). `LIKE` für Variablen war schon
+umgesetzt; neu ist `LIKE` zusammen mit `VALUE`. `CONSTANTS ... VALUE` war schon umgesetzt.
+
+Der Befund B-12 (`DATA lv TYPE i VALUE 5.` ergab `0`) ist behoben. Die frühere stille Auslassung für Instanz-Attribute ist
+jetzt ein Übersetzungsfehler.
+
+Offener Punkt zum Releasestand: Ein Auszug einer Quelle nennt Startwerte nur für `string` und `xstring`. Die Doku zu 7.54
+beschreibt literale Werte für elementare Typen. Der Compiler folgt der 7.54-Lesart (Vermutung). Der Nutzer muss den
+Releasestand festlegen.
+
+**OCCURS (Festlegung 4).** `DATA itab TYPE typ OCCURS n` (ohne `WITH HEADER LINE`) ist eine interne Tabelle mit dem
+Zeilentyp `typ`. `n` ist nur eine Initialgröße und wirkt nicht. Bei `TYPE TABLE OF typ OCCURS n` hat `OCCURS` keine
+Wirkung. Übersetzungsfehler: `WITH HEADER LINE is not supported; use TYPE ... OCCURS n for an internal table without header
+line`, `OCCURS` mit `LIKE`, `OCCURS` ohne Zahl, `OCCURS` vor `VALUE`. **Abweichung vom Standard (Projektfestlegung):** Der
+Standard legt eine Kopfzeile an und setzt die Initialgröße. Die Kopfzeile fehlt hier. Akzeptanzfall `m46_occurs_tolerated`.
+
+**Fehlendes UXX-Include (Festlegung 5).** SAP exportiert `L<gruppe>UXX` nicht. Ein fehlendes Include ist kein Fehler: Der
+Loader prüft es nicht, weder für ZIP noch für `--src`. Abgedeckt durch Unit-Tests (`project::missing_uxx_tests`). Die
+Anweisung `INCLUDE LZFGUXX.` in der `SAPL`-Datei wird nur von `fugrgen` geschrieben und hier nicht ausgewertet.
+
+**EXCEPTIONS others = 0 (Zusatz).** `CALL FUNCTION 'X' EXCEPTIONS others = 0.` wird übersetzt. Die Zahl 0 wird wie jede
+Rückgabenummer übernommen. Ist die Ausnahme aufgetreten, setzt der Compiler `SY-SUBRC` auf 0. Belegt ist nur, dass 0 bei
+Erfolg gesetzt wird; ob 0 als Rückgabenummer einer Ausnahme zulässig ist, ist nicht belegt (Projektfestlegung, Vermutung).
+Unit-Test: `lower::function::tests::others_with_return_code_zero_is_accepted_in_call_function`.
+
+**EXPORTING-Parameter (Festlegung 1, Aufruf).** Ein nicht übergebener EXPORTING-Parameter ist kein Übersetzungsfehler mehr.
+Vorher meldete der Compiler `Mandatory parameter '...' is not passed`. Pflicht bleibt bei IMPORTING und CHANGING ohne
+`OPTIONAL`.
+
+Akzeptanzfälle (Präfix `m46_`; Erwartungswerte aus dem Standard oder als Projektfestlegung, wie oben markiert):
+
+| Fall | Prüft |
+|---|---|
+| `m46_fugr_optional_changing` | OPTIONAL bei CHANGING und fehlender Parameter (kein Rückschreiben), EXPORTING nicht übergeben, ohne UXX-Include. Projektfestlegung für die Ausgabe. |
+| `m46_fugr_message_id` | TOP-Include mit `FUNCTION-POOL zfg MESSAGE-ID zz.`, Startwert 2 |
+| `m46_top_value_like` | `VALUE` und `LIKE` im TOP-Include (5, `xy`, 9) |
+| `m46_main_value` | `VALUE` im Hauptprogramm (5 und `ab`) |
+| `m46_occurs_tolerated` | `OCCURS 0` als interne Tabelle, Anfügen und Lesen mit `LOOP AT` (4 und 7). Projektfestlegung (Kopfzeile fehlt). |
+| `m46_error_with_header_line` | Übersetzungsfehler `WITH HEADER LINE is not supported` |
+
+Die Ausgabe ganzer Zahlen ist 10 Stellen breit, rechtsbündig (Abschnitt 6, Projektfestlegung).
+
+Nicht umgesetzt: Stufe 2 `VALUE(x)` mit Kopie-Semantik (offen, FR-027). `DATA BEGIN OF` und `TABLES` bleiben
+Übersetzungsfehler. Zugriff auf Attribute fremder Gruppen (FR-024, Stufe 2). `READ TABLE` fehlt in der Laufzeit (B-13).
+`IF ... IS SUPPLIED` ergibt einen LLVM-Fehler (B-14).
 
 ## 6. Ausgabe
 

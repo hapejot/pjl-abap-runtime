@@ -179,12 +179,6 @@ impl Lowerer {
                     ),
                 );
             }
-            if matches!(kind, MemberKind::Data) && s.tokens.iter().any(|t| t.is_word("VALUE")) {
-                return err(
-                    s.line,
-                    "VALUE in DATA is not supported yet; the attribute starts with the initial value of its type",
-                );
-            }
             members.push(Member {
                 visibility: Visibility::Public,
                 kind,
@@ -211,8 +205,8 @@ impl Lowerer {
         self.names.insert(cname.clone(), Ty::Ref(idx));
 
         // Typen und Konstanten der Gruppe wie die eines Klassenkopfs: Namen qualifiziert mit der Gruppe
-        self.scope = Some(cname);
-        let statics = self.define_function_group_members(&members);
+        self.scope = Some(cname.clone());
+        let statics = self.define_function_group_members(&members, &cname);
         self.scope = None;
         self.classes[idx].static_fields = statics?;
         Ok(idx)
@@ -222,6 +216,7 @@ impl Lowerer {
     fn define_function_group_members(
         &mut self,
         members: &[Member],
+        class: &str,
     ) -> Result<Vec<(String, Ty)>, CompileError> {
         self.define_local_type_aliases(members)?;
         self.define_local_data_types(members)?;
@@ -232,12 +227,22 @@ impl Lowerer {
             if !matches!(member.kind, MemberKind::Data) {
                 continue;
             }
-            let (name, ty) = self.field(&member.statement)?;
+            let line = member.statement.line;
+            // VALUE (Startwert, FR-027) wird nicht als Typteil gelesen; es setzt den Wert beim Start des Programms
+            let split = super::decl::split_data_decl(&member.statement.tokens, line)?;
+            let mut statement = member.statement.clone();
+            statement.tokens = split.decl;
+            let (name, ty) = self.field(&statement)?;
             if statics.iter().any(|(n, _)| *n == name) {
                 return err(
-                    member.statement.line,
+                    line,
                     format!("Attribute '{name}' is defined twice in the function group"),
                 );
+            }
+            if let Some(value) = split.value {
+                let value = super::stmt::parse_constant_expr(&value, line)?;
+                self.static_values
+                    .push((format!("{class}=>{name}"), value, line));
             }
             statics.push((name, ty));
         }
@@ -531,6 +536,24 @@ mod tests {
     }
 
     #[test]
+    fn others_with_return_code_zero_is_accepted_in_call_function() {
+        // FR-027 (Zusatz): `EXCEPTIONS others = 0` ist zulässig; die Zahl 0 wird wie jede andere Zahl übernommen
+        let ir = parse_in_group(
+            "FUNCTION zf.\nENDFUNCTION.\nCALL FUNCTION 'ZF' EXCEPTIONS others = 0.\n",
+        )
+        .expect("others = 0 is accepted");
+        assert!(
+            ir.stmts.iter().any(|s| matches!(
+                s,
+                Stmt::CallFunction { exceptions, .. }
+                    if exceptions.iter().any(|e| e.name == "others" && e.number == 0)
+            )),
+            "{:?}",
+            ir.stmts
+        );
+    }
+
+    #[test]
     fn raise_in_function_uses_the_position_in_the_exception_list() {
         let ir = parse("FUNCTION zf EXCEPTIONS nicht_da leer.\n  RAISE leer.\nENDFUNCTION.\n");
         let body = &ir.functions[0].body;
@@ -638,17 +661,21 @@ mod tests {
     }
 
     #[test]
-    fn value_in_top_declaration_is_a_translation_error() {
-        let errors = parse_with_top(
+    fn value_in_top_declaration_is_assigned_before_the_program_body() {
+        // FR-027: VALUE im TOP-Include setzt den Startwert des Attributs vor dem Programmrumpf
+        let ir = parse_with_top(
             "DATA gv_count TYPE i VALUE 5.\n",
             "FUNCTION zf.\nENDFUNCTION.\n",
         )
-        .expect_err("VALUE in a TOP declaration must fail");
+        .expect("VALUE in a TOP declaration is allowed");
         assert!(
-            errors
-                .iter()
-                .any(|e| e.message.contains("VALUE in DATA is not supported yet")),
-            "{errors:?}"
+            matches!(
+                ir.stmts.first(),
+                Some(Stmt::Assign { target: crate::lower::Target::Var(name), .. })
+                    if name == "fugr:zfg=>gv_count"
+            ),
+            "{:?}",
+            ir.stmts
         );
     }
 

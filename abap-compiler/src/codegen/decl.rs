@@ -11,13 +11,38 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// Setzt die Startwerte (`VALUE`, FR-027) der Deklarationen, die `hoist` gesammelt hat. Aufruf am Eintritt in den
+    /// Rumpf, nach den Deklarationen und vor der ersten Anweisung. Der Wert wird wie eine Zuweisung übertragen
+    /// (mit Konvertierung auf den Typ der Variablen).
+    pub(super) fn emit_pending_values(&mut self) -> CResult<()> {
+        for (name, value, line) in std::mem::take(&mut self.pending_values) {
+            self.emit_stmt(&Stmt::Assign {
+                target: Target::Var(name),
+                value,
+                line,
+            })?;
+        }
+        Ok(())
+    }
+
     // --- Deklarationen -----------------------------------------------------
 
     /// Legt alle Deklarationen (rekursiv) im Einstieg an.
     pub(super) fn hoist(&mut self, stmts: &[Stmt]) -> CResult<()> {
         for s in stmts {
             match s {
-                Stmt::Data { name, ty, line } => self.declare(name, *ty, *line)?,
+                Stmt::Data {
+                    name,
+                    ty,
+                    line,
+                    value,
+                } => {
+                    self.declare(name, *ty, *line)?;
+                    if let Some(value) = value {
+                        self.pending_values
+                            .push((name.clone(), value.clone(), *line));
+                    }
+                }
                 Stmt::FieldSymbol { name, ty, line } => self.declare_fs(name, *ty, *line)?,
                 Stmt::If {
                     branches,

@@ -18,8 +18,9 @@ und den Rumpf.
 - Die Schnittstelle eines Bausteins ist Teil der Funktionsgruppe. Im Repository (SE37 bzw. abapGit-Export) steht sie
   in der Gruppe, nicht in der Quelle des Bausteins. Das Format `<gruppe>.fugr.xml` ist das abapGit-Format
   (`LCL_OBJECT_FUGR`).
-- Die Parameterarten sind IMPORTING, EXPORTING, CHANGING, TABLES und die Ausnahmen (EXCEPTIONS). `OPTIONAL` gilt nur für
-  IMPORTING. `REFERENCE` ist im Quelltext ohne Wirkung, weil Parameter ohnehin per Referenz übergeben werden (Projekt-
+- Die Parameterarten sind IMPORTING, EXPORTING, CHANGING, TABLES und die Ausnahmen (EXCEPTIONS). `OPTIONAL` gilt für
+  IMPORTING und CHANGING; EXPORTING ist immer optional (Korrektur der früheren Annahme, siehe A2 und FR-027, Festlegung 1).
+  `REFERENCE` ist im Quelltext ohne Wirkung, weil Parameter ohnehin per Referenz übergeben werden (Projekt-
   festlegung, die Doku zu `FUNCTION` ist nicht am System geprüft).
 - Die Typen sind DDIC-Namen. Sie werden wie der Typ in der FUNCTION-Zeile aufgelöst.
 
@@ -60,7 +61,9 @@ Annahmen (vom Compiler getroffen, nicht vom Nutzer bestätigt):
   Baustein enthält).
 - A2: Elemente der Schnittstelle, die der Compiler nicht kennt (z. B. Kurztexte in einem echten Export), werden
   übergangen. Ausnahmen: `DEFAULT` mit Inhalt ist ein Übersetzungsfehler (wie in der FUNCTION-Zeile), `OPTIONAL` mit
-  einem Wert außer `X` oder leer sowie `OPTIONAL` bei einem anderen Parameter als IMPORTING sind Übersetzungsfehler.
+  einem Wert außer `X` oder leer ist ein Übersetzungsfehler.
+  **Korrigiert (FR-027, Festlegung 1):** Die frühere Fassung „`OPTIONAL` bei einem anderen Parameter als IMPORTING ist
+  ein Übersetzungsfehler“ war falsch. `OPTIONAL` ist bei IMPORTING und CHANGING erlaubt, bei EXPORTING ohne Wirkung.
 - A3: Namen (Baustein, Parameter, Typ, Ausnahme) bestehen aus Buchstaben, Ziffern, `_` und `/`. Andere Zeichen sind
   Übersetzungsfehler, weil die erzeugte Kopfzeile sonst anders zerlegt würde.
 - A4: Die Datei heißt `<gruppe>.fugr.xml` (Namensraum wie bei den `.abap`-Dateien: `#ns#` wird zu `/ns/`). Eine Gruppe
@@ -121,3 +124,7 @@ Akzeptanzfälle: `m45_fugr_xml_interface`, `m45_error_fugr_xml_and_header`, `m45
 fehlerhafte XML), `lower::function::tests::function_pool_line_in_top_include_is_accepted_and_is_not_an_attribute`.
 
 Offen: Stufe 2 (`TABLES`, sobald FR-021 Stufe 2 umgesetzt ist).
+
+Nachtrag 2026-12-01: Annahme A2 (OPTIONAL nur bei IMPORTING) ist korrigiert, siehe FR-027, Festlegung 1. Die XML-Regel
+ist entfernt; `OPTIONAL` bei CHANGING wird übernommen, bei EXPORTING ist es ohne Wirkung. Test: `optional_on_changing_parameter_is_kept`
+(`fugr_xml::tests`), Akzeptanzfall `m46_fugr_optional_changing`.

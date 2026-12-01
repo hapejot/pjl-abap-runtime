@@ -122,6 +122,9 @@ pub enum Stmt {
         name: String,
         ty: Ty,
         line: usize,
+        /// Startwert aus `VALUE` (FR-027). Er wird beim Eintritt in den Rumpf gesetzt, in dem die Deklaration
+        /// steht (Programm, FORM, Baustein, Methode), nicht an der Stelle der Anweisung.
+        value: Option<Expr>,
     },
     Assign {
         target: Target,

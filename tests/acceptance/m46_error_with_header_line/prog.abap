@@ -1,0 +1,3 @@
+REPORT ztest.
+DATA itab TYPE i OCCURS 10 WITH HEADER LINE.
+WRITE / 'x'.

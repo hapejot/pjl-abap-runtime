@@ -321,6 +321,9 @@ pub struct Codegen<'ctx> {
     in_form: bool,
     /// Initialisierung von Globals (Strings, Tabellen), vor `body` ausgeführt
     pending_init: Vec<(PointerValue<'ctx>, Ty)>,
+    /// Startwerte (`VALUE`, FR-027) der Deklarationen des Rumpfs, der gerade übersetzt wird: Name, Ausdruck, Zeile.
+    /// `hoist` füllt die Liste, `emit_pending_values` setzt die Werte am Eintritt in den Rumpf.
+    pending_values: Vec<(String, Expr, usize)>,
     forms: HashMap<String, FormSig<'ctx>>,
     /// Funktionsbausteine (Kleinschreibung), FR-021
     functions: HashMap<String, FunctionSig<'ctx>>,
@@ -826,6 +829,7 @@ impl<'ctx> Codegen<'ctx> {
             vars: HashMap::new(),
             in_form: false,
             pending_init: Vec::new(),
+            pending_values: Vec::new(),
             forms: HashMap::new(),
             functions: HashMap::new(),
             layouts: Vec::new(),
@@ -1093,6 +1097,7 @@ impl<'ctx> Codegen<'ctx> {
         self.flush_inits()?;
 
         self.builder.position_at_end(body);
+        self.emit_pending_values()?;
         if let Some(file) = &ir.screens {
             self.emit_screen_prolog(file, ir)?;
         }

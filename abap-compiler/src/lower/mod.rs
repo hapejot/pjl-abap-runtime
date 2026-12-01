@@ -163,6 +163,9 @@ struct Lowerer {
     class_variables: Vec<ClassVariable>,
     /// Klassenroutinen aus DATA, geprüft nach dem Lowering (die Klasse darf später im Programm stehen)
     pending_class_conversions: Vec<PendingClassConversion>,
+    /// Startwerte statischer Attribute aus `VALUE` (CLASS-DATA und TOP-Include, FR-027): qualifizierter Name,
+    /// Ausdruck, Zeile. Sie werden in `Ir::stmts` vor den Programmrumpf gestellt.
+    static_values: Vec<(String, Expr, usize)>,
     scope: Option<String>,
     /// Externe Oberklasse je Klasse; ein nicht auflösbarer LIKE-Name ist ein Attribut dieser Oberklasse
     external_parents: HashMap<String, String>,
@@ -252,6 +255,7 @@ fn parse_l2_program(
         variable_conversions: HashMap::new(),
         class_variables: Vec::new(),
         pending_class_conversions: Vec::new(),
+        static_values: Vec::new(),
         scope: None,
         external_parents: HashMap::new(),
         dynamic_types: Vec::new(),
@@ -574,6 +578,15 @@ fn parse_l2_program(
     if !lw.errors.is_empty() {
         return Err(lw.errors);
     }
+    // Startwerte der statischen Attribute (CLASS-DATA und TOP-Include, FR-027) werden vor dem Programmrumpf gesetzt
+    let initial = std::mem::take(&mut lw.static_values)
+        .into_iter()
+        .map(|(name, value, line)| Stmt::Assign {
+            target: Target::Var(name),
+            value,
+            line,
+        });
+    let stmts: Vec<Stmt> = initial.chain(stmts).collect();
     Ok(Ir {
         inactive_events,
         stmts,
@@ -687,6 +700,7 @@ impl Lowerer {
                             name: name.to_lowercase(),
                             ty: Ty::Struct(idx),
                             line,
+                            value: None,
                         });
                     }
                     i = j + 1;

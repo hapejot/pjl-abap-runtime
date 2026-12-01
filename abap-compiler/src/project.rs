@@ -1378,3 +1378,46 @@ mod function_group_tests {
         assert!(err.starts_with("zfg.fugr.xml:2: "), "{err}");
     }
 }
+
+/// Fehlender UXX-Include (FR-027, Festlegung 5): SAP exportiert `L<gruppe>UXX` nicht. Die Gruppe lädt trotzdem.
+#[cfg(test)]
+mod missing_uxx_tests {
+    use super::*;
+
+    const SAPL: &str = "INCLUDE LZFGTOP.\nINCLUDE LZFGUXX.\n";
+
+    #[test]
+    fn missing_uxx_include_is_not_an_error_for_the_zip_path() {
+        let files = vec![
+            ("zfg.fugr.saplzfg.abap".to_string(), SAPL.to_string()),
+            (
+                "zfg.fugr.lzfgtop.abap".to_string(),
+                "DATA gv TYPE i.\n".to_string(),
+            ),
+            (
+                "zfg.fugr.zf_a.abap".to_string(),
+                "FUNCTION zf_a.\nENDFUNCTION.\n".to_string(),
+            ),
+        ];
+        let groups = collect_function_groups(files).expect("a missing UXX include is not an error");
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].functions.len(), 1);
+    }
+
+    #[test]
+    fn missing_uxx_include_is_not_an_error_for_the_directory_path() {
+        let dir = std::env::temp_dir().join(format!("abapc-no-uxx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("zfg.fugr.saplzfg.abap"), SAPL).unwrap();
+        std::fs::write(dir.join("zfg.fugr.lzfgtop.abap"), "DATA gv TYPE i.\n").unwrap();
+        std::fs::write(
+            dir.join("zfg.fugr.zf_a.abap"),
+            "FUNCTION zf_a.\nENDFUNCTION.\n",
+        )
+        .unwrap();
+        let groups = load_function_groups_dir(&dir).expect("a missing UXX include is not an error");
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].functions.len(), 1);
+    }
+}

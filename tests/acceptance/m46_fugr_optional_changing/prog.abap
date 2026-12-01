@@ -1,0 +1,9 @@
+REPORT ztest.
+DATA lv TYPE i.
+lv = 1.
+CALL FUNCTION 'ZF_OPT' EXPORTING iv = 2.
+WRITE / lv.
+CALL FUNCTION 'ZF_OPT' EXPORTING iv = 3 CHANGING cv = lv.
+WRITE / lv.
+CALL FUNCTION 'ZF_EX'.
+WRITE / 'ex ok'.

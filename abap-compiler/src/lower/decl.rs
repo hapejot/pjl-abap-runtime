@@ -169,12 +169,32 @@ impl Lowerer {
             }
             match &m.kind {
                 MemberKind::Data if st.keyword() == "DATA" => {
-                    let (field_name, ty) = self.field(st)?;
+                    // Instanzattribute mit VALUE sind nicht belegt (FR-027): Übersetzungsfehler statt stiller Auslassung
+                    let split = split_data_decl(&st.tokens, st.line)?;
+                    if split.value.is_some() {
+                        return err(
+                            st.line,
+                            format!("VALUE of instance attribute of class '{name}' is not supported yet; use CLASS-DATA"),
+                        );
+                    }
+                    let mut statement = st.clone();
+                    statement.tokens = split.decl;
+                    let (field_name, ty) = self.field(&statement)?;
                     attr_visibility.push((field_name.clone(), m.visibility));
                     fields.push((field_name, ty));
                 }
                 MemberKind::Data if st.keyword() == "CLASS-DATA" => {
-                    static_fields.push(self.field(st)?)
+                    // Statisches Attribut mit VALUE: Startwert beim Start des Programms (CLASS-DATA-Beispiel der Doku)
+                    let split = split_data_decl(&st.tokens, st.line)?;
+                    let mut statement = st.clone();
+                    statement.tokens = split.decl;
+                    let (field_name, ty) = self.field(&statement)?;
+                    if let Some(value) = split.value {
+                        let value = super::stmt::parse_constant_expr(&value, st.line)?;
+                        self.static_values
+                            .push((format!("{name}=>{field_name}"), value, st.line));
+                    }
+                    static_fields.push((field_name, ty));
                 }
                 MemberKind::Method(sig) => {
                     let (params, ret) =
@@ -1740,6 +1760,78 @@ fn is_system_type_owner(name: &str) -> bool {
         .any(|prefix| name.starts_with(prefix))
 }
 
+/// Zerlegung einer `DATA`-Anweisung (FR-027): der Deklarationsteil ohne `VALUE` und `OCCURS`, und der Startwert
+/// als Tokens hinter `VALUE`.
+#[derive(Debug)]
+pub(super) struct DataDecl {
+    pub(super) decl: Vec<Token>,
+    pub(super) value: Option<Vec<Token>>,
+}
+
+/// Zerlegt die Tokens einer `DATA`-Anweisung (FR-027). `VALUE x` setzt den Startwert (ABAP-Standard). `OCCURS n`
+/// nach `TYPE typ` macht eine interne Tabelle mit dem Zeilentyp `typ` (Projektfestlegung, Abweichung vom
+/// Standard: keine Kopfzeile, `n` ist nur eine Initialgröße und wirkt nicht). `WITH HEADER LINE` und `OCCURS`
+/// mit `LIKE` oder ohne Zahl sind Übersetzungsfehler.
+pub(super) fn split_data_decl(toks: &[Token], line: usize) -> Result<DataDecl, CompileError> {
+    // Ab Position 2 suchen: Position 1 ist der Name, der auch `value` heißen kann (`DATA value TYPE i.`)
+    let tail = toks.get(2..).unwrap_or(&[]);
+    if tail
+        .windows(2)
+        .any(|pair| pair[0].is_word("WITH") && pair[1].is_word("HEADER"))
+    {
+        return err(
+            line,
+            "WITH HEADER LINE is not supported; use TYPE ... OCCURS n for an internal table without header line",
+        );
+    }
+    let value_at = tail.iter().position(|t| t.is_word("VALUE")).map(|p| p + 2);
+    let occurs_at = tail.iter().position(|t| t.is_word("OCCURS")).map(|p| p + 2);
+    if let (Some(v), Some(o)) = (value_at, occurs_at) {
+        if v < o {
+            return err(line, "OCCURS must come before VALUE in DATA");
+        }
+    }
+    let end = value_at
+        .unwrap_or(toks.len())
+        .min(occurs_at.unwrap_or(toks.len()));
+    let mut decl: Vec<Token> = toks[..end].to_vec();
+    if let Some(o) = occurs_at {
+        let count = toks.get(o + 1);
+        if !count.is_some_and(|t| {
+            t.kind == Kind::Word && t.text.chars().all(|c| c.is_ascii_digit()) && !t.text.is_empty()
+        }) {
+            return err(line, "OCCURS expects a number of lines");
+        }
+        if value_at.is_some_and(|v| v != o + 2) {
+            return err(line, "OCCURS n can only be followed by VALUE in DATA");
+        }
+        let typed = decl.get(2).is_some_and(|t| t.is_word("TYPE"));
+        if !typed || decl.len() < 4 {
+            return err(line, "OCCURS in DATA is only supported with TYPE yet");
+        }
+        // Schon eine Tabelle (`TYPE TABLE OF typ`): OCCURS hat keine Wirkung. Sonst wird der Zeilentyp zur Tabelle.
+        if !decl[3..].iter().any(|t| t.is_word("OF")) {
+            let mut table = vec![decl[2].clone()];
+            for word in ["TABLE", "OF"] {
+                table.push(Token {
+                    kind: Kind::Word,
+                    text: word.into(),
+                    line: decl[2].line,
+                    col: decl[2].col,
+                });
+            }
+            table.extend(decl[3..].iter().cloned());
+            decl.truncate(2);
+            decl.extend(table);
+        }
+    }
+    let value = value_at.map(|v| toks[v + 1..].to_vec());
+    if value.as_ref().is_some_and(|v| v.is_empty()) {
+        return err(line, "VALUE in DATA expects a value");
+    }
+    Ok(DataDecl { decl, value })
+}
+
 fn fields_push_unique(fields: &mut Vec<(String, Ty)>, name: String, ty: Ty) {
     if !fields.iter().any(|(field, _)| field == &name) {
         fields.push((name, ty));
@@ -1881,5 +1973,134 @@ fn method_params_start(statement: &Statement) -> usize {
         4
     } else {
         2
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_data_decl;
+    use crate::inspect::abap::{parse_l1, TopItem};
+
+    /// Tokens der ersten Anweisung von `src`, ohne den Punkt am Ende.
+    fn data_tokens(src: &str) -> Vec<crate::inspect::abap::Token> {
+        match parse_l1(src).items.into_iter().next() {
+            Some(TopItem::Statement(s)) => s.tokens,
+            other => panic!("no statement: {other:?}"),
+        }
+    }
+
+    fn words(tokens: &[crate::inspect::abap::Token]) -> Vec<String> {
+        tokens.iter().map(|t| t.text.clone()).collect()
+    }
+
+    #[test]
+    fn value_is_split_off_the_declaration() {
+        let split = split_data_decl(&data_tokens("DATA lv TYPE i VALUE 5.\n"), 1).expect("split");
+        assert_eq!(words(&split.decl), ["DATA", "lv", "TYPE", "i"]);
+        assert_eq!(words(&split.value.expect("value")), ["5"]);
+    }
+
+    #[test]
+    fn declaration_without_value_or_occurs_is_unchanged() {
+        let split = split_data_decl(&data_tokens("DATA lv TYPE i.\n"), 1).expect("split");
+        assert_eq!(words(&split.decl), ["DATA", "lv", "TYPE", "i"]);
+        assert!(split.value.is_none());
+    }
+
+    #[test]
+    fn occurs_makes_the_line_type_an_internal_table_and_drops_the_count() {
+        let split =
+            split_data_decl(&data_tokens("DATA itab TYPE i OCCURS 10.\n"), 1).expect("split");
+        assert_eq!(
+            words(&split.decl),
+            ["DATA", "itab", "TYPE", "TABLE", "OF", "i"]
+        );
+    }
+
+    #[test]
+    fn occurs_on_a_table_type_has_no_effect() {
+        let split = split_data_decl(&data_tokens("DATA itab TYPE TABLE OF i OCCURS 0.\n"), 1)
+            .expect("split");
+        assert_eq!(
+            words(&split.decl),
+            ["DATA", "itab", "TYPE", "TABLE", "OF", "i"]
+        );
+    }
+
+    #[test]
+    fn occurs_followed_by_value_keeps_the_value() {
+        let split = split_data_decl(&data_tokens("DATA itab TYPE i OCCURS 0 VALUE 3.\n"), 1)
+            .expect("split");
+        assert_eq!(
+            words(&split.decl),
+            ["DATA", "itab", "TYPE", "TABLE", "OF", "i"]
+        );
+        assert_eq!(words(&split.value.expect("value")), ["3"]);
+    }
+
+    #[test]
+    fn with_header_line_is_a_translation_error() {
+        let err = split_data_decl(
+            &data_tokens("DATA itab TYPE i OCCURS 10 WITH HEADER LINE.\n"),
+            4,
+        )
+        .expect_err("WITH HEADER LINE must fail");
+        assert_eq!(err.line, 4);
+        assert!(
+            err.message.contains("WITH HEADER LINE is not supported"),
+            "{}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn occurs_without_number_is_a_translation_error() {
+        let err =
+            split_data_decl(&data_tokens("DATA itab TYPE i OCCURS.\n"), 1).expect_err("must fail");
+        assert!(
+            err.message.contains("OCCURS expects a number"),
+            "{}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn occurs_with_like_is_a_translation_error() {
+        let err = split_data_decl(&data_tokens("DATA itab LIKE x OCCURS 5.\n"), 1)
+            .expect_err("must fail");
+        assert!(
+            err.message.contains("only supported with TYPE"),
+            "{}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn value_before_occurs_is_a_translation_error() {
+        let err = split_data_decl(&data_tokens("DATA itab TYPE i VALUE 3 OCCURS 5.\n"), 1)
+            .expect_err("must fail");
+        assert!(
+            err.message.contains("OCCURS must come before VALUE"),
+            "{}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn variable_named_value_is_a_name_and_not_the_keyword() {
+        let split = split_data_decl(&data_tokens("DATA value TYPE i.\n"), 1).expect("split");
+        assert_eq!(words(&split.decl), ["DATA", "value", "TYPE", "i"]);
+        assert!(split.value.is_none());
+    }
+
+    #[test]
+    fn value_without_value_is_a_translation_error() {
+        let err =
+            split_data_decl(&data_tokens("DATA lv TYPE i VALUE.\n"), 1).expect_err("must fail");
+        assert!(
+            err.message.contains("VALUE in DATA expects a value"),
+            "{}",
+            err.message
+        );
     }
 }

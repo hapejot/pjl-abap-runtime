@@ -1,6 +1,6 @@
 # Feature-Requests an den Compiler
 
-Stand: 2026-11-29. Hier stehen Funktionen, die echtes ABAP hat und `abapc` noch fehlen. Ein Request
+Stand: 2026-12-01. Hier stehen Funktionen, die echtes ABAP hat und `abapc` noch fehlen. Ein Request
 entsteht, wenn ein Beispiel (poc-crm, poc-finance) an einer Lücke hängt. Die Umsetzung entscheidet der
 Nutzer. Der Compiler wird nicht still erweitert.
 
@@ -34,7 +34,8 @@ Nutzer. Der Compiler wird nicht still erweitert.
 | [FR-023](FR-023-remote-function-calls.md) | Remote Function Calls (`CALL FUNCTION … DESTINATION`) über den Wrapper `sapnwrfcsdk-rust` | keines direkt | offen (Plan; Lizenz vorhanden, Zielsystem anschließbar) |
 | [FR-024](FR-024-funktionsgruppe-als-klasse.md) | Funktionsgruppe wie eine Klasse mit statischen Methoden; TOP-Daten für alle Bausteine der Gruppe | keines direkt | umgesetzt (Stufe 1; schließt Abweichung 7 aus FR-021; Stufe 2 offen) |
 | [FR-025](FR-025-dynamischer-funktionsaufruf.md) | Dynamischer Funktionsaufruf `CALL FUNCTION lv_name` (geschlossene Welt, Laufzeitfehler bei unbekanntem Namen) | keines direkt | offen (Plan; baut auf FR-021 und FR-024 auf) |
-| [FR-026](FR-026-fugr-xml-schnittstelle.md) | Schnittstelle der Funktionsbausteine aus der FUGR-XML (`<gruppe>.fugr.xml`, Ausgabe von `fugrgen`) | keines direkt | umgesetzt (Stufe 1; `TABLES` wartet auf FR-021 Stufe 2) |
+| [FR-026](FR-026-fugr-xml-schnittstelle.md) | Schnittstelle der Funktionsbausteine aus der FUGR-XML (`<gruppe>.fugr.xml`, Ausgabe von `fugrgen`) | keines direkt | umgesetzt (Stufe 1; `TABLES` wartet auf FR-021 Stufe 2; A2 korrigiert durch FR-027) |
+| [FR-027](FR-027-fugr-schnittstelle-und-deklarationen.md) | Festlegungen: OPTIONAL bei CHANGING, `MESSAGE-ID` im TOP-Include, `VALUE`/`LIKE`/`OCCURS` in Deklarationen, fehlendes UXX-Include, `others = 0` | keines direkt | umgesetzt (Stufe 1; Stufe 2 `VALUE(x)` mit Kopie-Semantik offen) |
 
 Reihenfolge der Umsetzung (festgelegt vom Nutzer, 2026-11-28): FR-002, FR-003, FR-001, FR-004, FR-005.
 FR-006 ist noch nicht eingeordnet; die Reihenfolge entscheidet der Nutzer.
@@ -126,6 +127,24 @@ hier festgehalten, bis sie behoben sind.
 - **B-11 (Laufzeitabbruch bei übersetzter Anweisung)**: `WRITE lv_p TO lv_c.` wird übersetzt. Zur Laufzeit bricht das
   Programm mit `abapc runtime: external function module 'write_to' not implemented` ab, Exit 78. Gleiche Art wie B-4.
   Reproduziert am 2026-11-29 mit einem `DEC`-Feld. Status: offen. Gehört zur Lücke in FR-016.
+- **B-12 (stiller Fehler, Startwert)**: `VALUE` bei `DATA` im Hauptprogramm wird ohne Meldung ignoriert.
+  `DATA lv TYPE i VALUE 5.` und `WRITE / lv.` ergeben `0`, erwartet ist `5`. Gleiches galt für `VALUE` in einer FORM.
+  Reproduziert am 2026-12-01. Stelle: `abap-compiler/src/lower/stmt.rs` (Zweig `DATA`). Status: umgesetzt (FR-027,
+  Festlegung 3). Fix-Art: `Stmt::Data` trägt den Startwert, die Codegen-Stelle setzt ihn am Eintritt in den Rumpf.
+  Testfälle: `m46_main_value` (Ausgabe 5), `m46_top_value_like`, `m46_occurs_tolerated`. Unit-Tests in
+  `lower::decl::tests` (`value_is_split_off_the_declaration`, `variable_named_value_is_a_name_and_not_the_keyword`).
+  Zusatz: Instanz-Attribute mit `VALUE` sind jetzt ein Übersetzungsfehler (Annahme A2 in FR-027); vorher still ignoriert.
+- **B-13 (Laufzeitabbruch bei übersetzter Anweisung)**: `READ TABLE itab INDEX 2 INTO lv.` wird übersetzt. Zur Laufzeit
+  bricht das Programm mit `abapc runtime: external function module 'read_table' not implemented` ab, Exit 78. Gleiche Art
+  wie B-4 und B-11. Reproduziert am 2026-12-01 mit einer lokalen Tabelle `DATA itab TYPE i OCCURS 0.`. Status: offen.
+  Der Akzeptanzfall `m46_occurs_tolerated` verwendet `LOOP AT`, weil `READ TABLE` fehlt.
+- **B-14 (LLVM-Fehler)**: `IF x IS SUPPLIED.` in einem Programm ergibt `LLVM error: Branch condition is not 'i1' type!` und
+  bricht die Übersetzung ab. Reproduziert am 2026-12-01 mit `DATA x TYPE i.` und `IF x IS SUPPLIED.`. Die Ausgabe ist
+  eine Compilerfehlermeldung, kein Laufzeitfehler. Status: offen. Ähnlich wie B-2 (LLVM-Fehler bei Bedingungen), andere Ursache nicht geprüft.
+- **B-15 (Laufzeitabbruch statt Übersetzungsfehler, MESSAGE)**: `MESSAGE e001(zz).` wird übersetzt. Zur Laufzeit bricht das
+  Programm mit `abapc runtime: external function module 'message' not implemented` ab, Exit 78. Der Auftrag zu FR-027 nahm
+  einen Übersetzungsfehler an (Festlegung 2: „wie bisher“); das ist nicht der Stand. Reproduziert am 2026-12-01. Status: offen.
+  Entscheidung des Nutzers: Übersetzungsfehler oder Umsetzung. Gehört zu FR-027, Annahme A7.
 
 ## Vorlage
 

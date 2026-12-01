@@ -1,0 +1,5 @@
+REPORT ztest.
+DATA lv TYPE i VALUE 5.
+DATA lc TYPE c LENGTH 3 VALUE 'ab'.
+WRITE / lv.
+WRITE / lc.

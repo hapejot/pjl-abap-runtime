@@ -1,0 +1,3 @@
+FUNCTION ZF_EX.
+  ev = 9.
+ENDFUNCTION.

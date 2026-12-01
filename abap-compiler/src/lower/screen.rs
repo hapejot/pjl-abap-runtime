@@ -121,6 +121,7 @@ impl Lowerer {
             name: name.clone(),
             ty: Ty::Struct(idx),
             line,
+            value: None,
         });
         self.controls.push(ControlDecl { name, screen, line });
         Ok(())

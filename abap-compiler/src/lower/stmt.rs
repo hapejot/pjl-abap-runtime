@@ -116,6 +116,14 @@ impl Lowerer {
 
             "CLASS" | "INTERFACE" if toks.last().is_some_and(|t| t.is_word("DEFERRED")) => Ok(()),
             "DATA" => {
+                // VALUE (Startwert, FR-027) und OCCURS abtrennen; der Rest ist eine Deklaration wie bisher
+                let split = super::decl::split_data_decl(toks, line)?;
+                let value = split
+                    .value
+                    .as_ref()
+                    .map(|v| parse_constant_expr(v, line))
+                    .transpose()?;
+                let toks = split.decl.as_slice();
                 // DATA name TYPE typ
                 let name = match toks.get(1) {
                     Some(t) if t.kind == Kind::Word => word(t),
@@ -168,7 +176,12 @@ impl Lowerer {
                     _ => crate::dynpro::FieldType::Other,
                 };
                 self.field_types.insert(name.clone(), field_type);
-                out.push(Stmt::Data { name, ty, line });
+                out.push(Stmt::Data {
+                    name,
+                    ty,
+                    line,
+                    value,
+                });
                 Ok(())
             }
             "FIELD-SYMBOLS" => {

@@ -120,8 +120,9 @@ impl<'ctx> Codegen<'ctx> {
             }
             slots[i] = Some(&actual.expr);
         }
+        // EXPORTING-Parameter sind immer optional (Festlegung FR-027): ein fehlender Ausgabeparameter ist kein Fehler.
         for (i, p) in sig.params.iter().enumerate() {
-            if slots[i].is_none() && !p.optional {
+            if slots[i].is_none() && !p.optional && p.kw != FuncKw::Exporting {
                 return err(
                     line,
                     format!(

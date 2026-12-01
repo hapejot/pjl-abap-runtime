@@ -448,13 +448,8 @@ fn read_param(file: &str, el: &Element, kind: ParamKind) -> Result<XmlParam, Str
             ))
         }
     };
-    if optional && kind != ParamKind::Importing {
-        return Err(at(
-            file,
-            el.line,
-            format!("OPTIONAL is only allowed for IMPORTING parameters ('{name}')"),
-        ));
-    }
+    // OPTIONAL gilt für IMPORTING, EXPORTING und CHANGING (FR-027, Festlegung 1). Bei EXPORTING ist es ohne
+    // Wirkung, weil Ausgabeparameter immer optional sind.
     let typ = match el.child("TYP") {
         Some(t) => checked_name(file, t, "type name")?,
         None if kind == ParamKind::Tables => String::new(),
@@ -881,13 +876,30 @@ mod tests {
     }
 
     #[test]
-    fn optional_on_exporting_parameter_is_an_error() {
+    fn optional_on_changing_parameter_is_kept() {
+        let src = xml_with_item(
+            "ZF",
+            "<CHANGING><RSCHA><PARAMETER>C</PARAMETER><OPTIONAL>X</OPTIONAL><TYP>I</TYP></RSCHA></CHANGING>",
+        );
+        let functions =
+            read_functions("zf.fugr.xml", &src).expect("OPTIONAL on CHANGING is allowed");
+        let param = &functions[0].params[0];
+        assert_eq!(param.kind, ParamKind::Changing);
+        assert!(
+            param.optional,
+            "OPTIONAL of a CHANGING parameter is kept (FR-027)"
+        );
+    }
+
+    #[test]
+    fn optional_on_exporting_parameter_is_accepted_without_effect() {
         let src = xml_with_item(
             "ZF",
             "<EXPORT><RSEXP><PARAMETER>A</PARAMETER><OPTIONAL>X</OPTIONAL><TYP>I</TYP></RSEXP></EXPORT>",
         );
-        let err = read_functions("zf.fugr.xml", &src).expect_err("must fail");
-        assert!(err.contains("only allowed for IMPORTING"), "{err}");
+        let functions =
+            read_functions("zf.fugr.xml", &src).expect("OPTIONAL on EXPORTING is allowed");
+        assert_eq!(functions[0].params[0].kind, ParamKind::Exporting);
     }
 
     #[test]
