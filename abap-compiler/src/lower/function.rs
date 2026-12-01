@@ -172,16 +172,24 @@ fn top_item_line(item: &TopItem) -> usize {
 }
 
 /// Wendet die Angaben `VALUE(x)` und `REFERENCE(x)` aus dem Kommentarblock auf die Parameter des Kopfs an (FR-028,
-/// Stufe 2). Der Block ist die Quelle der Übergabe: `VALUE(x)` setzt die Kopie, `REFERENCE(x)` lässt den Parameter
-/// bei Referenz. Ein Parameter ohne Angabe bleibt bei Referenz (Festlegung P1). Gleiche `VALUE`-Angabe in der
-/// Altform (FUNCTION-Zeile) und im Block ist erlaubt. Ein Widerspruch (Altform `VALUE`, Block `REFERENCE`) ist ein
-/// Übersetzungsfehler. Eine Angabe für einen Namen, den die Schnittstelle nicht hat, ist ebenfalls ein Fehler.
+/// Stufe 2). Ist ein Block vorhanden (`block` ist `Some`), ist er die Quelle der Übergabe: `VALUE(x)` setzt die Kopie,
+/// `REFERENCE(x)` lässt den Parameter bei Referenz. Ein Parameter ohne Angabe im Block ist Referenz, auch wenn die
+/// Altform (FUNCTION-Zeile) `VALUE(x)` trägt (Festlegung des Nutzers, Q3). Ohne Block (`None`) bleibt die Altform
+/// maßgeblich. Gleiche `VALUE`-Angabe in der Altform und im Block ist erlaubt. Ein Widerspruch (Altform `VALUE`, Block
+/// `REFERENCE`) ist ein Übersetzungsfehler. Eine Angabe für einen Namen, den die Schnittstelle nicht hat, ist ebenfalls
+/// ein Fehler.
 fn apply_interface_marks(
     name: &str,
     params: &mut [FuncParam],
-    marks: &[InterfaceMark],
+    block: Option<&[InterfaceMark]>,
 ) -> Result<(), CompileError> {
+    // Ohne Kommentarblock gilt die Altform (wie vor Stufe 2)
+    let Some(marks) = block else {
+        return Ok(());
+    };
     let mut named: Vec<&str> = Vec::new();
+    // Positionen der Parameter, die der Block mit `VALUE(x)` als Kopie angibt
+    let mut by_value: Vec<usize> = Vec::new();
     for mark in marks {
         if named.contains(&mark.name.as_str()) {
             return err(
@@ -193,7 +201,7 @@ fn apply_interface_marks(
             );
         }
         named.push(&mark.name);
-        let Some(param) = params.iter_mut().find(|p| p.name == mark.name) else {
+        let Some(index) = params.iter().position(|p| p.name == mark.name) else {
             return err(
                 mark.line,
                 format!(
@@ -202,6 +210,7 @@ fn apply_interface_marks(
                 ),
             );
         };
+        let param = &params[index];
         if mark.value {
             // VALUE bei TABLES ist ein Übersetzungsfehler (FR-028, R5, P5)
             if param.kw == FuncKw::Tables {
@@ -213,7 +222,7 @@ fn apply_interface_marks(
                     ),
                 );
             }
-            param.value = true;
+            by_value.push(index);
         } else if param.value {
             return err(
                 mark.line,
@@ -223,6 +232,11 @@ fn apply_interface_marks(
                 ),
             );
         }
+    }
+    // Der Block ist die Quelle: nur Parameter mit `VALUE(x)` im Block sind Kopien. Ein Parameter ohne Angabe ist
+    // Referenz, auch bei `VALUE` in der Altform (FR-028, Q3, P1)
+    for (index, param) in params.iter_mut().enumerate() {
+        param.value = by_value.contains(&index);
     }
     Ok(())
 }
@@ -409,13 +423,14 @@ impl Lowerer {
 
     /// Kopf `FUNCTION name IMPORTING ... EXPORTING ... CHANGING ... EXCEPTIONS ...` (FR-021 Stufe 1). Der Rumpf
     /// wird hier nicht übersetzt; die Liste der Ausnahmen gilt für `RAISE` im Rumpf. `group` ist die Funktionsgruppe
-    /// (Index in `classes`, FR-024). Der Aufrufer setzt den Gruppenkontext für die Typen des Kopfs. `marks` sind die
-    /// Angaben `VALUE(x)`/`REFERENCE(x)` aus dem Kommentarblock des Bausteins (FR-028, Stufe 2).
+    /// (Index in `classes`, FR-024). Der Aufrufer setzt den Gruppenkontext für die Typen des Kopfs. `block` sind die
+    /// Angaben `VALUE(x)`/`REFERENCE(x)` aus dem Kommentarblock des Bausteins; `None`, wenn der Baustein keinen Block
+    /// hat (FR-028, Stufe 2).
     pub(super) fn parse_function_header(
         &mut self,
         head: &Statement,
         group: Option<usize>,
-        marks: &[InterfaceMark],
+        block: Option<&[InterfaceMark]>,
     ) -> Result<FunctionDef, CompileError> {
         let line = head.line;
         let name = match head.tokens.get(1) {
@@ -503,7 +518,7 @@ impl Lowerer {
                 }
             }
         }
-        apply_interface_marks(&name, &mut params, marks)?;
+        apply_interface_marks(&name, &mut params, block)?;
         Ok(FunctionDef {
             name,
             params,
@@ -968,6 +983,57 @@ mod tests {
         block: &str,
     ) -> Result<crate::lower::Ir, Vec<crate::lower::CompileError>> {
         parse_in_group(&format!("{head}\n{block}\nENDFUNCTION.\n"))
+    }
+
+    #[test]
+    fn block_without_mark_for_value_parameter_of_function_line_is_reference() {
+        // Altform VALUE(ev_x), der Block nennt ev_x nicht: der Block ist die Quelle, also Referenz (Q3)
+        let ir = parse_with_block(
+            "FUNCTION zf EXPORTING VALUE(ev_x) TYPE i ev_y TYPE i.",
+            "*\"  EXPORTING\n*\"     REFERENCE(EV_Y) TYPE  I",
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        let by_name = |n: &str| {
+            ir.functions[0]
+                .params
+                .iter()
+                .find(|p| p.name == n)
+                .expect(n)
+                .value
+        };
+        assert!(
+            !by_name("ev_x"),
+            "VALUE in the FUNCTION line is overridden by the block"
+        );
+        assert!(!by_name("ev_y"));
+        // Ein Block ohne jede Angabe (nur die Zeile `*"  EXPORTING`) ist ebenfalls die Quelle
+        let ir = parse_with_block(
+            "FUNCTION zf EXPORTING VALUE(ev_x) TYPE i.",
+            "*\"  EXPORTING",
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(!ir.functions[0].params[0].value);
+    }
+
+    #[test]
+    fn no_block_keeps_value_of_function_line() {
+        // Ohne Kommentarblock bleibt die Altform maßgeblich (wie vor Stufe 2)
+        let ir = parse("FUNCTION zf EXPORTING VALUE(ev_x) TYPE i.\nENDFUNCTION.\n");
+        assert!(
+            ir.functions[0].params[0].value,
+            "VALUE(x) in the FUNCTION line makes a copy"
+        );
+    }
+
+    #[test]
+    fn block_value_mark_without_value_in_function_line_is_copy() {
+        // Block nennt VALUE, die Altform nicht: Kopie (der Block ist die Quelle, Q4)
+        let ir = parse_with_block(
+            "FUNCTION zf EXPORTING ev_x TYPE i.",
+            "*\"  EXPORTING\n*\"     VALUE(EV_X) TYPE  I",
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(ir.functions[0].params[0].value);
     }
 
     #[test]

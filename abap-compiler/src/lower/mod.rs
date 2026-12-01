@@ -472,11 +472,9 @@ fn parse_l2_program(
             }
             // Typen des Kopfs (TYPE, LIKE) können Typen und Attribute der Gruppe nennen
             lw.scope = Some(lw.classes[class].name.clone());
-            let marks = group
-                .interface_marks
-                .get(&name)
-                .map_or(&[][..], Vec::as_slice);
-            let header = lw.parse_function_header(head, Some(class), marks);
+            // Kommentarblock des Bausteins; ohne Block `None` (FR-028, Stufe 2)
+            let block = group.interface_marks.get(&name).map(Vec::as_slice);
+            let header = lw.parse_function_header(head, Some(class), block);
             lw.scope = None;
             match header {
                 Ok(def) => {

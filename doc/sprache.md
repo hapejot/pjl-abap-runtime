@@ -1128,7 +1128,8 @@ nur teilweise belegt. Die Festlegungen P1 bis P4 sind Projektfestlegungen und ni
 **Festlegungen (Projekt, nicht belegt):**
 
 - **P1: Funktionsbausteine ohne `VALUE` bleiben bei Referenz.** Festlegung des Nutzers (2026-12-01): Der Standard für
-  Bausteine ist Referenz. Nur ein ausdrückliches `VALUE(x)` in der Kopfzeile (Altform) wird mit Kopie umgesetzt.
+  Bausteine ist Referenz. Ein ausdrückliches `VALUE(x)` wird mit Kopie umgesetzt. Hat der Baustein einen Kommentarblock,
+  gilt dafür der Block (Abschnitt 5t, Q3); ohne Block gilt die Altform in der Kopfzeile.
 - **P2: `VALUE x` ohne Klammern ist ein Übersetzungsfehler** (`VALUE expects the form VALUE(name) TYPE type`). Der
   Standard kennt in der Parameterdefinition nur `VALUE(x)`. Das ist nicht gegen die Doku geprüft. Der Auftrag nannte beide
   Formen. Die Abweisung ist eine bewusste Abweichung vom Auftrag.
@@ -1198,7 +1199,10 @@ SAP-System geprüft. Die Regeln R1 bis R3 und P1, P3 stammen aus Abschnitt 5s.
   Block gehört zur Anweisung direkt davor, die mit `.` endet. Eine Codezeile dazwischen beendet ihn.
 - **Q2 (Übergabe):** `VALUE(x)` setzt die Kopie, `REFERENCE(x)` die Referenz. Die Kopie folgt R1 und R2 (Kopie hinein,
   bei `EXPORTING` und `CHANGING` Rückkopie nur am normalen Ende, bei `RAISE` keine Rückkopie, P3).
-- **Q3 (Standard):** Ohne Angabe im Block und ohne `VALUE` in der Kopfzeile ist die Übergabe per Referenz (P1).
+- **Q3 (Standard, Festlegung des Nutzers, 2026-12-01):** Hat der Baustein einen Block, ist der Block die Quelle. Ein
+  Parameter ohne Angabe im Block ist Referenz (P1), auch wenn die Kopfzeile `VALUE(x)` trägt. Die Altform gilt nur ohne
+  Block (keine `*"`-Zeile direkt nach der Anweisung). Ein Baustein mit Block ohne jede Angabe (nur `*"  EXPORTING`)
+  hat deshalb nur Referenzen.
 - **Q4 (Kopfzeile und Block):** `VALUE(x)` in der Kopfzeile und `VALUE(x)` im Block zugleich ist erlaubt. `VALUE(x)` in
   der Kopfzeile und `REFERENCE(x)` im Block ist ein Übersetzungsfehler. Ohne `VALUE` in der Kopfzeile und `VALUE(x)` im
   Block gilt die Kopie (der Block ist die Quelle).
@@ -1224,8 +1228,11 @@ Meldungen (englisch, fest im Code):
 - Lesen (`inspect/abap/parser.rs`, `interface_marks`): je `FUNCTION` der Quelltext ab der Anweisung, bis die Zeilen `*"`
   enden. Ergebnis in `FunctionGroup::interface_marks`, gefüllt in `project.rs` (`collect_function_groups`) für alle
   Nicht-TOP-Includes. Das gilt für ZIP-Exporte und für `--src`.
+- Lesen nur bei vorhandenem Block: `interface_marks` legt einen Eintrag nur an, wenn die Zeile direkt nach der
+  Anweisung mit `*"` beginnt. Ein Block ohne Angabe ist ein Eintrag mit leerer Liste. Kein Block ist kein Eintrag.
 - Anwendung (`lower/function.rs`, `apply_interface_marks`, aufgerufen aus `parse_function_header`): nach den Parametern
-  des Kopfs. Der Codegen ist unverändert, er kennt nur `FuncParam.value` (Stufe 1).
+  des Kopfs. Mit Block (`Some`) setzt sie `FuncParam.value` für jeden Parameter neu (nur `VALUE(x)` im Block). Ohne
+  Block (`None`) bleibt die Altform. Der Codegen ist unverändert, er kennt nur `FuncParam.value` (Stufe 1).
 - `fugrgen`: schreibt `REFERENCE(...)` im Block, außer der Parameter ist in der Eingabe mit `VALUE` markiert
   (`fugrgen/README.md`).
 
@@ -1236,6 +1243,7 @@ Meldungen (englisch, fest im Code):
 | `m49_fm_block_value_copy` | `EXPORTING VALUE(...)` im Block, ohne Altform-`VALUE`; Änderung im Rumpf ist nach dem normalen Ende beim Aufrufer sichtbar (Q2, R1) |
 | `m49_fm_block_value_exception` | derselbe Baustein mit `RAISE`: der Aufrufer sieht den alten Wert (Q2, R1, P3) |
 | `m49_fm_block_reference_default` | `EXPORTING` ohne Angabe im Block; Änderung ist nach `RAISE` sichtbar (Q3, R3) |
+| `m49_fm_block_missing_is_reference` | Altform `EXPORTING VALUE(ev_x)`, der Block nennt `ev_x` nicht: Q3 macht `ev_x` zur Referenz. Änderung ist nach dem normalen Ende sichtbar (`ZF_SET_MISS`) und auch nach `RAISE` (`ZF_SET_MISS_EXC`). Bei Kopie wäre sie nach `RAISE` nicht sichtbar (Q3, R3) |
 | `m49_error_block_unknown_param` | Block nennt `VALUE(IV_X)`, die Schnittstelle hat kein `IV_X` (Q5) |
 | `m49_error_block_conflict` | Kopfzeile `EXPORTING VALUE(EV_X)`, Block `REFERENCE(EV_X)` (Q4) |
 

@@ -40,8 +40,8 @@ und einer nur lesenden Prüfung der Zeilenform. Ein SAP-System wurde für die Re
 Projektfestlegungen (nicht belegt, als solche in `doc/sprache.md`, 5s markiert):
 
 - **P1: Bausteine ohne `VALUE` bleiben bei Referenz.** Festlegung des Nutzers (2026-12-01): Der Standard für
-  Funktionsbausteine ist Referenz. Der Compiler behält die Übergabe per Referenz. Nur ein ausdrückliches `VALUE(x)` in der
-  Kopfzeile (Altform) wird mit Kopie umgesetzt.
+  Funktionsbausteine ist Referenz. Ein ausdrückliches `VALUE(x)` wird mit Kopie umgesetzt. Hat der Baustein einen
+  Kommentarblock, gilt der Block (Q3, Abschnitt 5t). Ohne Block gilt die Altform in der Kopfzeile.
 - **P2: `VALUE x` ohne Klammern ist ein Übersetzungsfehler.** Der Standard kennt in Parameterdefinitionen die Form
   `VALUE(x)`. Die Form ohne Klammern ist hier nicht übernommen (Annahme, nicht gegen die Doku geprüft). Der Auftrag nannte
   beide Formen; diese Abweichung ist bewusst.
@@ -60,8 +60,9 @@ hat einen eigenen Austritt ohne Rückkopie (`exit_exc`, `abap-compiler/src/codeg
   Kopie hinein und zurück mit getrenntem Ausnahmeaustritt, Übersetzungsfehler für `TABLES` mit `VALUE`, Prüfung
   `RETURNING` zusammen mit `EXPORTING`/`CHANGING` (R4). Der Schreibschutz für `IMPORTING` (R2, R3) gilt wie bisher.
 - **Stufe 2 (umgesetzt, Abschnitt 5t):** Der Kommentarblock der Bausteine (`*"`-Zeilen nach der `FUNCTION`-Anweisung) ist
-  die Quelle. `VALUE(x)` setzt die Kopie, `REFERENCE(x)` und fehlende Angabe bleiben bei Referenz (P1). Die XML trägt
-  keine `VALUE`-Angabe. Fehler bei unbekanntem Namen, doppelter Angabe, Widerspruch zur Altform und `VALUE` bei `TABLES`.
+  die Quelle, wenn er vorhanden ist. `VALUE(x)` setzt die Kopie, `REFERENCE(x)` und fehlende Angabe bleiben bei Referenz
+  (P1), auch bei `VALUE(x)` in der Altform (Festlegung des Nutzers, 2026-12-01). Ohne Block gilt die Altform. Die XML
+  trägt keine `VALUE`-Angabe. Fehler bei unbekanntem Namen, doppelter Angabe, Widerspruch zur Altform und `VALUE` bei `TABLES`.
   `fugrgen` schreibt `REFERENCE(...)`, außer die Eingabe nennt `VALUE`.
 
 ## Akzeptanzfälle
@@ -94,6 +95,7 @@ Präfix `m49_`. Erwartungswerte: R1 und R3 sowie Festlegungen Q1 bis Q7 in `doc/
 | `m49_fm_block_value_copy` | `EXPORTING VALUE(...)` im Kommentarblock, ohne Altform-`VALUE`: Änderung ist nach dem normalen Ende sichtbar (R1, Q2) |
 | `m49_fm_block_value_exception` | derselbe Baustein mit `RAISE`: der Aufrufer sieht den alten Wert (R1, P3) |
 | `m49_fm_block_reference_default` | `EXPORTING` ohne Angabe im Block: die Änderung ist auch nach `RAISE` sichtbar (R3, P1) |
+| `m49_fm_block_missing_is_reference` | Altform `VALUE(ev_x)`, Block nennt `ev_x` nicht: Änderung nach normalem Ende und nach `RAISE` sichtbar (Q3, R3, P1) |
 | `m49_error_block_unknown_param` | Block nennt `VALUE(IV_X)`, die Schnittstelle hat kein `IV_X` (Q5) |
 | `m49_error_block_conflict` | Kopfzeile `EXPORTING VALUE(EV_X)`, Block `REFERENCE(EV_X)` (Q4) |
 

@@ -174,7 +174,8 @@ pub struct InterfaceMark {
 /// Liest die Angaben `VALUE(x)` und `REFERENCE(x)` aus dem Kommentarblock der `FUNCTION`-Anweisungen eines
 /// Quelltexts (FR-028, Stufe 2). Der Block steht direkt nach der Anweisung, die mit `.` endet. Jede Zeile des
 /// Blocks beginnt in Spalte 1 mit `*"`. Zeilen ohne `VALUE(` oder `REFERENCE(` (Richtung, Ausnahmen, Rahmen)
-/// werden übergangen. Liefert je Baustein (Kleinschreibung) die Angaben in Zeilenreihenfolge.
+/// werden übergangen. Liefert je Baustein mit Block (Kleinschreibung) die Angaben in Zeilenreihenfolge. Bausteine
+/// ohne Block fehlen in der Liste.
 pub fn interface_marks(src: &str) -> Result<Vec<(String, Vec<InterfaceMark>)>, ParseError> {
     let lines: Vec<&str> = src.lines().collect();
     let mut out = Vec::new();
@@ -235,7 +236,14 @@ pub fn interface_marks(src: &str) -> Result<Vec<(String, Vec<InterfaceMark>)>, P
                 line: line_no,
             });
         }
-        out.push((name, marks));
+        // Nur Bausteine mit einem Block stehen in der Liste: die Zeile direkt nach der Anweisung beginnt mit `*"`.
+        // Ein Block ohne Angabe ist ein Eintrag mit leerer Liste. Kein Block ist kein Eintrag (FR-028, Stufe 2).
+        if lines
+            .get(end + 1)
+            .is_some_and(|block_line| block_line.starts_with("*\""))
+        {
+            out.push((name, marks));
+        }
     }
     Ok(out)
 }
@@ -683,6 +691,17 @@ mod tests {
     #[test]
     fn interface_marks_need_the_block_directly_after_the_statement() {
         let src = "FUNCTION zf .\n  DATA x TYPE i.\n*\"  IMPORTING\n*\"     VALUE(IV_A) TYPE  I\nENDFUNCTION.\n";
+        let marks = interface_marks(src).expect("well formed");
+        assert!(
+            marks.is_empty(),
+            "no block directly after the statement: {marks:?}"
+        );
+    }
+
+    #[test]
+    fn interface_block_without_marks_is_an_entry_with_no_marks() {
+        // Ein Block ohne VALUE/REFERENCE-Zeilen ist ein Block (FR-028, Stufe 2): der Eintrag hat keine Angaben
+        let src = "FUNCTION zf EXPORTING ev_x TYPE i.\n*\"  EXPORTING\nENDFUNCTION.\n";
         let marks = interface_marks(src).expect("well formed");
         assert_eq!(marks, vec![("zf".to_string(), Vec::new())]);
     }
