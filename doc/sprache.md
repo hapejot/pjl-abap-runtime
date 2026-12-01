@@ -1127,8 +1127,8 @@ nur teilweise belegt. Die Festlegungen P1 bis P4 sind Projektfestlegungen und ni
 
 **Festlegungen (Projekt, nicht belegt):**
 
-- **P1: Funktionsbausteine ohne `VALUE` bleiben bei Referenz.** Die Standardübergabe von Bausteinen ist nicht belegt.
-  Nur ein ausdrückliches `VALUE(x)` in der Kopfzeile (Altform) wird mit Kopie umgesetzt.
+- **P1: Funktionsbausteine ohne `VALUE` bleiben bei Referenz.** Festlegung des Nutzers (2026-12-01): Der Standard für
+  Bausteine ist Referenz. Nur ein ausdrückliches `VALUE(x)` in der Kopfzeile (Altform) wird mit Kopie umgesetzt.
 - **P2: `VALUE x` ohne Klammern ist ein Übersetzungsfehler** (`VALUE expects the form VALUE(name) TYPE type`). Der
   Standard kennt in der Parameterdefinition nur `VALUE(x)`. Das ist nicht gegen die Doku geprüft. Der Auftrag nannte beide
   Formen. Die Abweisung ist eine bewusste Abweichung vom Auftrag.
@@ -1177,8 +1177,8 @@ Unit-Tests: `lower/mod.rs` (`form_value_parameters_are_copies_with_their_kind`,
 
 **Offen:**
 
-- Standardübergabe von Funktionsbausteinen ohne `VALUE` (P1). Entscheidung des Nutzers.
-- Zielrelease: unbekannt. Der Compiler folgt dem Standard der Doku.
+- Standardübergabe von Funktionsbausteinen ohne `VALUE` (P1): entschieden, Referenz.
+- Zielrelease: grob S/4HANA 2025 (Nutzer, nicht exakt). Verhalten gegen dieses Release nicht geprüft.
 - `REFERENCE(x)` und die Kommentarblöcke der Bausteine (`VALUE(...)`, `REFERENCE(...)`) lesen die Werkzeuge nicht. Die
   XML (FR-026) trägt keine `VALUE`-Angabe.
 - Konstruktor nur mit `IMPORTING` (R4) ist nicht geprüft.

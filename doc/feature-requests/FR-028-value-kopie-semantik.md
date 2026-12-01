@@ -39,9 +39,9 @@ und einer nur lesenden Prüfung der Zeilenform. Ein SAP-System wurde für die Re
 
 Projektfestlegungen (nicht belegt, als solche in `doc/sprache.md`, 5s markiert):
 
-- **P1: Bausteine ohne `VALUE` bleiben bei Referenz.** Die Standardübergabe von Funktionsbausteinen ist nicht belegt. Der
-  Compiler behält die heutige Übergabe per Referenz. Nur ein ausdrückliches `VALUE(x)` in der Kopfzeile (Altform) wird mit
-  Kopie umgesetzt.
+- **P1: Bausteine ohne `VALUE` bleiben bei Referenz.** Festlegung des Nutzers (2026-12-01): Der Standard für
+  Funktionsbausteine ist Referenz. Der Compiler behält die Übergabe per Referenz. Nur ein ausdrückliches `VALUE(x)` in der
+  Kopfzeile (Altform) wird mit Kopie umgesetzt.
 - **P2: `VALUE x` ohne Klammern ist ein Übersetzungsfehler.** Der Standard kennt in Parameterdefinitionen die Form
   `VALUE(x)`. Die Form ohne Klammern ist hier nicht übernommen (Annahme, nicht gegen die Doku geprüft). Der Auftrag nannte
   beide Formen; diese Abweichung ist bewusst.
@@ -85,10 +85,8 @@ Ausnahme ohne Rückkopie) prüfen die Akzeptanzfälle `m48_method_value_exceptio
 
 ## Offene Punkte
 
-- **Standardübergabe von Funktionsbausteinen ohne `VALUE` (P1).** Nicht belegt. Bis zur Klärung bleibt die Übergabe per
-  Referenz. Entscheidung des Nutzers.
-- **Zielrelease.** Unbekannt. Der Compiler folgt dem Standard der Doku, das Verhalten gegen ein bestimmtes Release ist
-  offen.
+- **Standardübergabe von Funktionsbausteinen ohne `VALUE` (P1).** Entschieden: Referenz (Nutzer, 2026-12-01).
+- **Zielrelease.** Grob S/4HANA 2025, Nutzer: „muss nicht 100 % passen“. Verhalten gegen dieses Release nicht geprüft.
 - **Kommentarblöcke der Bausteine** (`VALUE(...)` und `REFERENCE(...)` in der Kopfzeile aus fugrgen und den Exporten): abapc
   liest sie nicht. Die Angabe aus der XML (FR-026) trägt keine `VALUE`-Angabe. Punkt für eine spätere Entscheidung.
 - **`VALUE x` ohne Klammern (P2)**: Ablehnung ist eine Annahme, die noch zu belegen ist.
