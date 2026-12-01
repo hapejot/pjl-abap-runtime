@@ -24,16 +24,23 @@ Meldungen sind englisch. Ein Fehler in der Eingabe nennt die Zeile. Bei einem Fe
 - `TOP` beginnt den Kopf-Abschnitt. Alle folgenden Zeilen bis zur nächsten `GROUP`- oder `FUNCTION`-Zeile sind ABAP-Text
   und gehen **unverändert** in `<g>.fugr.l<g>top.abap`. Dort ist `#` kein Kommentar (ABAP nutzt `#` etwa in `VALUE #( )`).
 - `FUNCTION <name>` beginnt einen Baustein. Vor dem Baustein ist `TOP` möglich, danach nicht mehr.
-- `IMPORTING <name> TYPE <DDIC-Typ> [REFERENCE] [OPTIONAL]`
-- `EXPORTING <name> TYPE <DDIC-Typ> [REFERENCE]`
-- `CHANGING <name> TYPE <DDIC-Typ> [REFERENCE]`
+- `IMPORTING [VALUE] <name> TYPE <DDIC-Typ> [REFERENCE] [OPTIONAL]`
+- `EXPORTING [VALUE] <name> TYPE <DDIC-Typ> [REFERENCE]`
+- `CHANGING [VALUE] <name> TYPE <DDIC-Typ> [REFERENCE]`
 - `EXCEPTIONS <name> [<name> ...]`. Mehrere Zeilen sind erlaubt.
 
 Die Reihenfolge der Parameter in der Eingabe ist frei. Die XML-Ausgabe schreibt sie in fester Reihenfolge.
 
+**`VALUE`** steht direkt nach der Richtung, vor dem Namen: `IMPORTING VALUE IV_A TYPE I`. Ohne `VALUE` schreibt der
+Kommentarblock `REFERENCE(<name>)`, mit `VALUE` schreibt er `VALUE(<name>)` (FR-028, Stufe 2). Die Übergabe folgt
+dem Kommentarblock: `VALUE` heißt Kopie, `REFERENCE` heißt Referenz. Ein Parameter namens `VALUE` bleibt möglich
+(`IMPORTING VALUE TYPE I`), weil `VALUE` nur als Schlüsselwort gilt, wenn `<name> TYPE` danach folgt.
+
 ### Regeln
 
 - Namen: A-Z, 0-9, `_`, Buchstabe am Anfang. Gruppenname höchstens 26 Zeichen, Bausteine, Parameter, Ausnahmen und Typen höchstens 30.
+- `VALUE` und `REFERENCE` zusammen an einem Parameter sind ein Fehler. Der Kommentarblock nennt je Parameter nur eine der
+  beiden Angaben.
 - Schnittstellen kennen nur **DDIC-Typnamen** (z. B. `I`, `STRING`, `CHAR10`, `ZKUNDE`). `TYPE C LENGTH 10` ist ein Fehler, `LENGTH` wird abgelehnt.
 - `OPTIONAL` gibt es nur bei `IMPORTING`.
 - Bausteine stehen nur innerhalb einer Gruppe. Doppelte Bausteinnamen sind ein Fehler, auch über Gruppen hinweg.
@@ -93,7 +100,7 @@ und `ENDFUNCTION.`. Beispiel für einen Baustein mit je einem Parameter in Impor
     *"----------------------------------------------------------------------
     *"*"Local Interface:
     *"  IMPORTING
-    *"     VALUE(IV_A) TYPE  I
+    *"     REFERENCE(IV_A) TYPE  I
     *"  EXCEPTIONS
     *"      NOT_FOUND
     *"----------------------------------------------------------------------
@@ -103,10 +110,11 @@ und `ENDFUNCTION.`. Beispiel für einen Baustein mit je einem Parameter in Impor
 - Trennzeile: `*"` plus 68 Bindestriche (70 Zeichen). Oben und unten gleich.
 - `*"*"Local Interface:` steht direkt darunter.
 - Je Richtung eine Zeile `*"  IMPORTING`, `*"  EXPORTING`, `*"  CHANGING` (nur wenn der Baustein Parameter dieser Richtung hat).
-  Darunter je Parameter `*"     VALUE(<name>) TYPE  <typ>`: zwei Leerzeichen nach `TYPE`, bei `OPTIONAL` ein Leerzeichen
+  Darunter je Parameter `*"     <Angabe>(<name>) TYPE  <typ>`: zwei Leerzeichen nach `TYPE`, bei `OPTIONAL` ein Leerzeichen
   davor und `OPTIONAL` dahinter.
+- `<Angabe>` ist `VALUE`, wenn die Eingabe `VALUE` nennt (Kopie beim Aufruf). Sonst ist es `REFERENCE` (Übergabe per
+  Referenz). Das gilt auch für Parameter mit dem Kennzeichen `REFERENCE` in der Eingabe.
 - Ausnahmen: `*"  EXCEPTIONS`, darunter je Name `*"      <name>` (sechs Leerzeichen).
-- Referenzparameter (`REFERENCE` in der Eingabe) stehen im Block als `VALUE(...)`. Siehe offene Festlegungen.
 
 Die Belege und Vermutungen zum Format stehen in den Hinweisen unten.
 
@@ -164,9 +172,12 @@ Die Belege und Vermutungen zum Format stehen in den Hinweisen unten.
   aus der Schnittstelle erzeugt, ist nicht geprüft.
 - Die Gruppen-XML ist **ohne BOM** (Nutzerentscheidung). Die Vorlage hat ein BOM in der Gruppen-XML (`EF BB BF`) und
   `<?xml ...?>` in der ersten Zeile. Ob SAP beim Import ohne BOM zufrieden ist, ist nicht geprüft.
-- Referenzübergabe (`REFERENCE`) ist offen. Die Eingabe akzeptiert `REFERENCE`, die XML schreibt dann `<REFERENCE>X</REFERENCE>`.
-  Im Kommentarblock steht trotzdem `VALUE(...)`, weil SAP dort `REFERENCE(...)` schreibt. Die Bedeutung von `REFERENCE` ist
-  nicht belegt. Die vollständige Abbildung ist Stufe 2 von FR-027.
+- Übergabe (FR-028, Stufe 2): Der Kommentarblock ist die Quelle. Ohne `VALUE` in der Eingabe steht `REFERENCE(...)` im
+  Block, also Übergabe per Referenz (Festlegung P1). Mit `VALUE` steht `VALUE(...)`. Das Tool schreibt den Block so, weil
+  der Standard der Bausteine die Referenz ist. Das ist eine Festlegung, nicht gegen ein SAP-System geprüft.
+- Das Kennzeichen `REFERENCE` in der Eingabe schreibt weiter `<REFERENCE>X</REFERENCE>` in die XML. Es hat keinen Einfluss
+  auf den Block. Die Eingabe `REFERENCE` ist also ohne Wirkung auf die Übergabe, weil der Standard schon Referenz ist.
+  Ob das Kennzeichen der XML in SAP dieselbe Bedeutung hat, ist nicht belegt (Annahme, abapc wertet es nicht aus).
 
 ## Grenzen
 

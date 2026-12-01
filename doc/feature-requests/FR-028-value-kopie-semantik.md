@@ -1,6 +1,6 @@
 # FR-028: Kopie-Semantik von `VALUE(x)` bei FORM, Methoden und Funktionsbausteinen
 
-Status: umgesetzt (Stufe 1, 2026-12-01; Stufe 2 offen). Abschnitt 5s in `doc/sprache.md`.
+Status: umgesetzt (Stufe 1, 2026-12-01; Stufe 2, 2026-12-01). Abschnitte 5s und 5t in `doc/sprache.md`.
 Beispiel: keines direkt. Auslöser: Befund der Übergabe per Referenz bei allen Parametern (FR-021, Abweichung „Ausgabe
 bei Ausnahme“). Nachfolger von FR-027, Stufe 2 (dort als offen geführt).
 Stelle im Beispiel: keine.
@@ -59,8 +59,10 @@ hat einen eigenen Austritt ohne Rückkopie (`exit_exc`, `abap-compiler/src/codeg
 - **Stufe 1 (umgesetzt):** Parser (`VALUE(x)` in FORM, Methoden und der Altform von Bausteinen, Abweisung von `VALUE x`),
   Kopie hinein und zurück mit getrenntem Ausnahmeaustritt, Übersetzungsfehler für `TABLES` mit `VALUE`, Prüfung
   `RETURNING` zusammen mit `EXPORTING`/`CHANGING` (R4). Der Schreibschutz für `IMPORTING` (R2, R3) gilt wie bisher.
-- **Stufe 2 (offen):** Die Standardübergabe von Funktionsbausteinen (siehe offene Punkte). Die Kommentarblöcke aus fugrgen
-  und den Exporten tragen `VALUE(...)` und `REFERENCE(...)`; abapc liest sie heute nicht.
+- **Stufe 2 (umgesetzt, Abschnitt 5t):** Der Kommentarblock der Bausteine (`*"`-Zeilen nach der `FUNCTION`-Anweisung) ist
+  die Quelle. `VALUE(x)` setzt die Kopie, `REFERENCE(x)` und fehlende Angabe bleiben bei Referenz (P1). Die XML trägt
+  keine `VALUE`-Angabe. Fehler bei unbekanntem Namen, doppelter Angabe, Widerspruch zur Altform und `VALUE` bei `TABLES`.
+  `fugrgen` schreibt `REFERENCE(...)`, außer die Eingabe nennt `VALUE`.
 
 ## Akzeptanzfälle
 
@@ -83,13 +85,30 @@ Unit-Tests: `abap-compiler/src/lower/mod.rs` (Parser: FORM, Methoden, `!VALUE`, 
 `abap-compiler/src/lower/function.rs` (Kopf des Bausteins, `TABLES`). Die Austrittspfade (normales Ende mit Rückkopie,
 Ausnahme ohne Rückkopie) prüfen die Akzeptanzfälle `m48_method_value_exception` und `m48_fm_value_header`.
 
+## Akzeptanzfälle Stufe 2
+
+Präfix `m49_`. Erwartungswerte: R1 und R3 sowie Festlegungen Q1 bis Q7 in `doc/sprache.md`, 5t.
+
+| Fall | Prüft |
+|---|---|
+| `m49_fm_block_value_copy` | `EXPORTING VALUE(...)` im Kommentarblock, ohne Altform-`VALUE`: Änderung ist nach dem normalen Ende sichtbar (R1, Q2) |
+| `m49_fm_block_value_exception` | derselbe Baustein mit `RAISE`: der Aufrufer sieht den alten Wert (R1, P3) |
+| `m49_fm_block_reference_default` | `EXPORTING` ohne Angabe im Block: die Änderung ist auch nach `RAISE` sichtbar (R3, P1) |
+| `m49_error_block_unknown_param` | Block nennt `VALUE(IV_X)`, die Schnittstelle hat kein `IV_X` (Q5) |
+| `m49_error_block_conflict` | Kopfzeile `EXPORTING VALUE(EV_X)`, Block `REFERENCE(EV_X)` (Q4) |
+
+Unit-Tests: `inspect/abap/parser.rs` (`interface_marks_*`), `lower/function.rs` (`block_*`, `parameter_without_mark_*`).
+Die m45-Fälle haben Blöcke mit `VALUE`. Ihre Ausgabe bleibt gleich (siehe 5t).
+
 ## Offene Punkte
 
-- **Standardübergabe von Funktionsbausteinen ohne `VALUE` (P1).** Entschieden: Referenz (Nutzer, 2026-12-01).
+- **Standardübergabe von Funktionsbausteinen ohne `VALUE` (P1).** Entschieden: Referenz (Nutzer, 2026-12-01). Umgesetzt in
+  Stufe 2.
 - **Zielrelease.** Grob S/4HANA 2025, Nutzer: „muss nicht 100 % passen“. Verhalten gegen dieses Release nicht geprüft.
-- **Kommentarblöcke der Bausteine** (`VALUE(...)` und `REFERENCE(...)` in der Kopfzeile aus fugrgen und den Exporten): abapc
-  liest sie nicht. Die Angabe aus der XML (FR-026) trägt keine `VALUE`-Angabe. Punkt für eine spätere Entscheidung.
+- **Kommentarblöcke der Bausteine** (Befund aus Stufe 1): **behoben** in Stufe 2 (Abschnitt 5t). abapc liest den Block.
+  Offen bleibt, ob SAP den Block als Quelle der Übergabe behandelt (Festlegung des Nutzers, nicht gegen SAP geprüft).
 - **`VALUE x` ohne Klammern (P2)**: Ablehnung ist eine Annahme, die noch zu belegen ist.
 - **Konstruktor nur `IMPORTING` (R4)**: nicht geprüft, siehe Umsetzung der Stufe 1.
-- **Abweichung 6 aus FR-021** (Ausgabe sichtbar bei Ausnahme): für FORM und Methoden behoben; für Bausteine mit Altform
-  `VALUE` behoben, sonst offen (Standardübergabe, siehe oben).
+- **Abweichung 6 aus FR-021** (Ausgabe sichtbar bei Ausnahme): für FORM und Methoden behoben; für Bausteine behoben,
+  Standardübergabe per Referenz (P1) ist Festlegung.
+- **Zielrelease und SAP-Verhalten** der Festlegungen Q1 bis Q8: nicht gegen ein SAP-System geprüft.

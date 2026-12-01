@@ -55,12 +55,15 @@ pub enum Richtung {
 }
 
 /// Ein Parameter der Schnittstelle. `typ` ist ein DDIC-Typname (z. B. `I`, `CHAR10`, `ZKUNDE`).
+/// `wert` ist `true`, wenn die Eingabe `VALUE` direkt nach der Richtung nennt. Dann steht im Kommentarblock
+/// `VALUE(...)`, sonst `REFERENCE(...)` (FR-028, Stufe 2). `referenz` ist das Kennzeichen `REFERENCE` der XML.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parameter {
     pub name: String,
     pub richtung: Richtung,
     pub typ: String,
     pub referenz: bool,
+    pub wert: bool,
     pub optional: bool,
     pub zeile: usize,
 }
@@ -307,7 +310,7 @@ fn letzter_baustein<'a>(
         .ok_or_else(|| Fehler::neu(zeile, format!("{was} needs a FUNCTION line before it")))
 }
 
-/// Liest eine Zeile `IMPORTING|EXPORTING|CHANGING <name> TYPE <ddic> [REFERENCE] [OPTIONAL]` und hängt
+/// Liest eine Zeile `IMPORTING|EXPORTING|CHANGING [VALUE] <name> TYPE <ddic> [REFERENCE] [OPTIONAL]` und hängt
 /// den Parameter an den zuletzt begonnenen Baustein.
 fn parameter_eintragen(
     gruppen: &mut [Gruppe],
@@ -360,14 +363,21 @@ fn parameter_parsen(
     zeile: usize,
 ) -> Result<Parameter, Fehler> {
     let schluessel = tokens[0].to_ascii_uppercase();
-    if tokens.len() < 4 || !tokens[2].eq_ignore_ascii_case("TYPE") {
+    // `VALUE` steht direkt nach der Richtung, vor dem Namen. Es zählt nur als Schlüsselwort, wenn danach
+    // `<name> TYPE` folgt. Ein Parameter namens VALUE (`IMPORTING VALUE TYPE I`) bleibt ein Name.
+    let wert = tokens.len() >= 5
+        && tokens[1].eq_ignore_ascii_case("VALUE")
+        && tokens[3].eq_ignore_ascii_case("TYPE");
+    // Index des Namens in `tokens`
+    let k = if wert { 2 } else { 1 };
+    if tokens.len() < k + 3 || !tokens[k + 1].eq_ignore_ascii_case("TYPE") {
         return Err(Fehler::neu(
             zeile,
-            format!("expected: {schluessel} <parameter> TYPE <DDIC type>"),
+            format!("expected: {schluessel} [VALUE] <parameter> TYPE <DDIC type>"),
         ));
     }
-    let name = name_pruefen(tokens[1], MAX_NAME, zeile, "parameter name")?;
-    let typ = name_pruefen(tokens[3], MAX_NAME, zeile, "DDIC type name")?;
+    let name = name_pruefen(tokens[k], MAX_NAME, zeile, "parameter name")?;
+    let typ = name_pruefen(tokens[k + 2], MAX_NAME, zeile, "DDIC type name")?;
     if ["LENGTH", "LIKE", "REF", "TO", "DECIMALS"].contains(&typ.as_str()) {
         return Err(Fehler::neu(
             zeile,
@@ -377,7 +387,7 @@ fn parameter_parsen(
 
     let mut referenz = false;
     let mut optional = false;
-    for token in &tokens[4..] {
+    for token in &tokens[k + 3..] {
         match token.to_ascii_uppercase().as_str() {
             "REFERENCE" if !referenz => referenz = true,
             "REFERENCE" => {
@@ -412,11 +422,20 @@ fn parameter_parsen(
         }
     }
 
+    // Der Kommentarblock nennt je Parameter nur eine der beiden Angaben
+    if wert && referenz {
+        return Err(Fehler::neu(
+            zeile,
+            format!("VALUE and REFERENCE cannot be combined for parameter {name}"),
+        ));
+    }
+
     Ok(Parameter {
         name,
         richtung,
         typ,
         referenz,
+        wert,
         optional,
         zeile,
     })
@@ -579,12 +598,13 @@ const TRENNSTRICHE: usize = 68;
 
 /// Kommentarblock der Schnittstelle in der Quelldatei, Form nach dem abapGit-Export:
 /// Trennzeile, `*"*"Local Interface:`, je Richtung eine Zeile `*"  IMPORTING` (bzw. `EXPORTING`, `CHANGING`)
-/// mit den Parametern darunter als `*"     VALUE(<name>) TYPE  <typ>`, zwei Leerzeichen nach `TYPE`,
+/// mit den Parametern darunter als `*"     <Angabe>(<name>) TYPE  <typ>`, zwei Leerzeichen nach `TYPE`,
 /// bei `OPTIONAL` ein Leerzeichen davor. Ausnahmen stehen unter `*"  EXCEPTIONS` als `*"      <name>`.
 /// Zum Schluss wieder die Trennzeile. Jede Zeile beginnt mit `*"`, damit der ABAP-Lexer sie als Kommentar liest.
 ///
-/// Referenzparameter stehen hier trotzdem als `VALUE(...)`. SAP schreibt dafür `REFERENCE(...)`. Das ist
-/// eine offene Festlegung, siehe README.
+/// `<Angabe>` ist `VALUE`, wenn die Eingabe `VALUE` nennt, sonst `REFERENCE` (FR-028, Stufe 2). Der Kommentarblock
+/// ist die Quelle der Übergabe für abapc. Die Vorgabe der Eingabe ist also ausdrücklich: Ohne `VALUE` steht
+/// `REFERENCE(...)`.
 pub fn schnittstelle_kommentar(baustein: &Baustein) -> String {
     let trennzeile = format!("*\"{}", "-".repeat(TRENNSTRICHE));
     let mut s = String::new();
@@ -607,7 +627,8 @@ pub fn schnittstelle_kommentar(baustein: &Baustein) -> String {
         let _ = writeln!(s, "*\"  {kopf}");
         for p in params {
             let optional = if p.optional { " OPTIONAL" } else { "" };
-            let _ = writeln!(s, "*\"     VALUE({}) TYPE  {}{optional}", p.name, p.typ);
+            let angabe = if p.wert { "VALUE" } else { "REFERENCE" };
+            let _ = writeln!(s, "*\"     {angabe}({}) TYPE  {}{optional}", p.name, p.typ);
         }
     }
     if !baustein.ausnahmen.is_empty() {
@@ -980,7 +1001,7 @@ FUNCTION ZF_INC
         let inhalt = baustein_abap(&g[0].bausteine[0]);
         let trenn = format!("*\"{}", "-".repeat(68));
         let erwartet = format!(
-            "FUNCTION ZF_ADD .\n{trenn}\n*\"*\"Local Interface:\n*\"  IMPORTING\n*\"     VALUE(IV_A) TYPE  I\n*\"     VALUE(IV_B) TYPE  I OPTIONAL\n*\"  EXPORTING\n*\"     VALUE(EV_SUM) TYPE  I\n*\"  CHANGING\n*\"     VALUE(CV_X) TYPE  I\n*\"  EXCEPTIONS\n*\"      NOT_FOUND\n{trenn}\n\nENDFUNCTION.\n"
+            "FUNCTION ZF_ADD .\n{trenn}\n*\"*\"Local Interface:\n*\"  IMPORTING\n*\"     REFERENCE(IV_A) TYPE  I\n*\"     REFERENCE(IV_B) TYPE  I OPTIONAL\n*\"  EXPORTING\n*\"     REFERENCE(EV_SUM) TYPE  I\n*\"  CHANGING\n*\"     REFERENCE(CV_X) TYPE  I\n*\"  EXCEPTIONS\n*\"      NOT_FOUND\n{trenn}\n\nENDFUNCTION.\n"
         );
         assert_eq!(inhalt, erwartet);
     }
@@ -1026,7 +1047,7 @@ FUNCTION ZF_INC
 
     #[test]
     fn kommentarblock_value_mit_zwei_leerzeichen_nach_type_und_optional_mit_einem_davor() {
-        let g = gruppen("GROUP ZFG\nFUNCTION ZF_A\n  IMPORTING IV_B TYPE CHAR10 OPTIONAL\n");
+        let g = gruppen("GROUP ZFG\nFUNCTION ZF_A\n  IMPORTING VALUE IV_B TYPE CHAR10 OPTIONAL\n");
         let block = schnittstelle_kommentar(&g[0].bausteine[0]);
         assert!(
             block.contains("*\"     VALUE(IV_B) TYPE  CHAR10 OPTIONAL\n"),
@@ -1035,11 +1056,66 @@ FUNCTION ZF_INC
     }
 
     #[test]
-    fn kommentarblock_referenz_bleibt_bei_value_offene_festlegung() {
+    fn kommentarblock_ohne_value_steht_reference() {
+        let g = gruppen("GROUP ZFG\nFUNCTION ZF_A\n  CHANGING CV_R TYPE I\n");
+        let block = schnittstelle_kommentar(&g[0].bausteine[0]);
+        assert!(
+            block.contains("*\"     REFERENCE(CV_R) TYPE  I\n"),
+            "{block}"
+        );
+        assert!(!block.contains("VALUE("), "{block}");
+    }
+
+    #[test]
+    fn kommentarblock_reference_am_ende_bleibt_reference_und_xml_kennzeichen_bleibt() {
         let g = gruppen("GROUP ZFG\nFUNCTION ZF_A\n  CHANGING CV_R TYPE I REFERENCE\n");
         let block = schnittstelle_kommentar(&g[0].bausteine[0]);
-        assert!(block.contains("*\"     VALUE(CV_R) TYPE  I\n"), "{block}");
-        assert!(!block.contains("REFERENCE"), "{block}");
+        assert!(
+            block.contains("*\"     REFERENCE(CV_R) TYPE  I\n"),
+            "{block}"
+        );
+        assert!(fugr_xml(&g[0]).contains("<REFERENCE>X</REFERENCE>"));
+    }
+
+    #[test]
+    fn value_direkt_nach_der_richtung_setzt_den_wert() {
+        let g = gruppen(
+            "GROUP ZFG\nFUNCTION ZF_A\n  EXPORTING VALUE EV_X TYPE I\n  CHANGING CV_Y TYPE I\n",
+        );
+        let parameter = &g[0].bausteine[0].parameter;
+        assert_eq!(parameter[0].name, "EV_X");
+        assert!(parameter[0].wert);
+        assert!(!parameter[1].wert);
+        assert!(!parameter[0].referenz);
+    }
+
+    #[test]
+    fn value_als_parametername_bleibt_ein_name() {
+        let g = gruppen("GROUP ZFG\nFUNCTION ZF_A\n  IMPORTING VALUE TYPE I\n");
+        let parameter = &g[0].bausteine[0].parameter[0];
+        assert_eq!(parameter.name, "VALUE");
+        assert!(!parameter.wert);
+    }
+
+    #[test]
+    fn value_und_reference_zusammen_ist_fehler_mit_zeile() {
+        let f = fehler("GROUP ZFG\nFUNCTION ZF_A\n  IMPORTING VALUE IV TYPE I REFERENCE\n");
+        assert_eq!(f.zeile, 3);
+        assert!(f.text.contains("cannot be combined"), "{f}");
+    }
+
+    #[test]
+    fn value_nach_dem_typ_ist_fehler() {
+        let f = fehler("GROUP ZFG\nFUNCTION ZF_A\n  IMPORTING IV TYPE I VALUE\n");
+        assert_eq!(f.zeile, 3);
+        assert!(f.text.contains("unexpected 'VALUE'"), "{f}");
+    }
+
+    #[test]
+    fn value_ohne_name_ist_fehler_mit_erwartetem_format() {
+        let f = fehler("GROUP ZFG\nFUNCTION ZF_A\n  IMPORTING VALUE\n");
+        assert_eq!(f.zeile, 3);
+        assert!(f.text.contains("[VALUE] <parameter> TYPE"), "{f}");
     }
 
     #[test]

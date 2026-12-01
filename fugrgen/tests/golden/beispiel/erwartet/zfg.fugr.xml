@@ -48,6 +48,21 @@
       </RSCHA>
      </CHANGING>
     </item>
+    <item>
+     <FUNCNAME>ZF_KOPIE</FUNCNAME>
+     <IMPORT>
+      <RSIMP>
+       <PARAMETER>IV_T</PARAMETER>
+       <TYP>I</TYP>
+      </RSIMP>
+     </IMPORT>
+     <EXPORT>
+      <RSEXP>
+       <PARAMETER>EV_R</PARAMETER>
+       <TYP>I</TYP>
+      </RSEXP>
+     </EXPORT>
+    </item>
    </FUNCTIONS>
   </asx:values>
  </asx:abap>

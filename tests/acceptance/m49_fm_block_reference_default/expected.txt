@@ -1,0 +1,2 @@
+raised
+caller sees change after raise

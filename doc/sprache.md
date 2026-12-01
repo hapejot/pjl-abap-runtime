@@ -785,7 +785,7 @@ Projektfestlegungen und Abweichungen:
 | `DEFAULT` | Nicht umgesetzt, Übersetzungsfehler. |
 | Schreibschutz | Eine Zuweisung an einen `IMPORTING`-Parameter ist ein Übersetzungsfehler, wie bei Methoden (Abschnitt 7, Punkt 9). |
 | Aktualparameter | `IMPORTING`- und `CHANGING`-Aktualparameter müssen Variablen sein. Typprüfung wie bei Methoden. |
-| Ausgabe bei Ausnahme | Behoben für Bausteine mit `VALUE(x)` in der Altform (FR-028, Abschnitt 5s): Ein Ausgabeparameter mit `VALUE` wird bei `RAISE` nicht zurückkopiert. Ohne `VALUE` bleibt die Übergabe per Referenz, der Wert ist beim Aufrufer sichtbar. Offen, bis die Standardübergabe von Bausteinen geklärt ist (FR-028, P1). |
+| Ausgabe bei Ausnahme | Behoben für Bausteine mit `VALUE(x)` in der Altform (FR-028, Abschnitt 5s): Ein Ausgabeparameter mit `VALUE` wird bei `RAISE` nicht zurückkopiert. Ohne `VALUE` bleibt die Übergabe per Referenz, der Wert ist beim Aufrufer sichtbar. Seit FR-028 Stufe 2 (Abschnitt 5t) auch für Bausteine, deren Schnittstelle `VALUE(x)` im Kommentarblock trägt; ohne Angabe bleibt die Referenz (P1). |
 | `RAISE` außerhalb eines Bausteins | Unverändert: Exit-Code 78 (`abap_rt_external_call`). Die Klassenform `RAISE EXCEPTION` ist davon getrennt. |
 
 Akzeptanzfälle: `m40_function_basic` (Import, Export, Groß-/Kleinschreibung), `m40_function_exceptions` (Nummern aus
@@ -1179,9 +1179,84 @@ Unit-Tests: `lower/mod.rs` (`form_value_parameters_are_copies_with_their_kind`,
 
 - Standardübergabe von Funktionsbausteinen ohne `VALUE` (P1): entschieden, Referenz.
 - Zielrelease: grob S/4HANA 2025 (Nutzer, nicht exakt). Verhalten gegen dieses Release nicht geprüft.
-- `REFERENCE(x)` und die Kommentarblöcke der Bausteine (`VALUE(...)`, `REFERENCE(...)`) lesen die Werkzeuge nicht. Die
-  XML (FR-026) trägt keine `VALUE`-Angabe.
+- Kommentarblöcke der Bausteine: seit Stufe 2 gelesen, siehe Abschnitt 5t. Die XML (FR-026) trägt keine `VALUE`-Angabe.
 - Konstruktor nur mit `IMPORTING` (R4) ist nicht geprüft.
+
+## 5t. Kommentarblock der Bausteine: `VALUE(x)` und `REFERENCE(x)` (FR-028, Stufe 2)
+
+Der Kommentarblock der Schnittstelle (`*"`-Zeilen direkt nach der `FUNCTION`-Anweisung) ist die Quelle für die Übergabe
+der Bausteinparameter. Das gilt für alle Bausteine, deren Schnittstelle im Block steht, also für die Quelldateien von
+`fugrgen` und die Exporte. Die XML (FR-026) trägt keine `VALUE`-Angabe. Die Angabe in der Kopfzeile (Altform, Abschnitt 5s)
+bleibt gültig.
+
+Die Festlegungen Q1 bis Q8 sind Projektfestlegungen (Nutzer, 2026-12-01, und Annahmen). Sie sind nicht gegen ein
+SAP-System geprüft. Die Regeln R1 bis R3 und P1, P3 stammen aus Abschnitt 5s.
+
+- **Q1 (Quelle): Der Block ist die Quelle.** Eine Zeile, die in Spalte 1 mit `*"` beginnt und nach Leerzeichen mit
+  `VALUE(` oder `REFERENCE(` anfängt, ist eine Angabe. Der Name in der Klammer gilt ohne Rücksicht auf Groß- und
+  Kleinschreibung. Alle anderen Zeilen (Trennzeilen, `*"  IMPORTING`, `*"  EXCEPTIONS`, Ausnahmen) werden übergangen. Der
+  Block gehört zur Anweisung direkt davor, die mit `.` endet. Eine Codezeile dazwischen beendet ihn.
+- **Q2 (Übergabe):** `VALUE(x)` setzt die Kopie, `REFERENCE(x)` die Referenz. Die Kopie folgt R1 und R2 (Kopie hinein,
+  bei `EXPORTING` und `CHANGING` Rückkopie nur am normalen Ende, bei `RAISE` keine Rückkopie, P3).
+- **Q3 (Standard):** Ohne Angabe im Block und ohne `VALUE` in der Kopfzeile ist die Übergabe per Referenz (P1).
+- **Q4 (Kopfzeile und Block):** `VALUE(x)` in der Kopfzeile und `VALUE(x)` im Block zugleich ist erlaubt. `VALUE(x)` in
+  der Kopfzeile und `REFERENCE(x)` im Block ist ein Übersetzungsfehler. Ohne `VALUE` in der Kopfzeile und `VALUE(x)` im
+  Block gilt die Kopie (der Block ist die Quelle).
+- **Q5 (Fehler): Name ohne Parameter.** Eine Angabe für einen Namen, den die Schnittstelle nicht hat, ist ein
+  Übersetzungsfehler an der Zeile des Blocks. Dasselbe gilt für zwei Angaben zum selben Parameter.
+- **Q6 (Fehler): `TABLES`.** `VALUE` bei einem `TABLES`-Parameter ist ein Übersetzungsfehler (R5, P5). `REFERENCE` bei
+  `TABLES` ist zulässig.
+- **Q7 (Fehler): Form.** Eine Zeile `VALUE(` ohne `)` oder mit leerem Namen ist ein Fehler an der Zeile des Blocks.
+- **Q8 (Annahme): Das Kennzeichen `REFERENCE` der XML bleibt ungelesen.** abapc wertet das Tag `<REFERENCE>` der
+  FUGR-XML nicht aus. Die Übergabe folgt allein dem Block. Der Export hat in den XML-Dateien keine `<REFERENCE>`-Tags,
+  aber `REFERENCE(...)`-Zeilen im Block (nur die Zählung gelesen, keine Inhalte übernommen).
+
+Meldungen (englisch, fest im Code):
+
+- `Interface comment names parameter '<name>', but function module '<fm>' has no such parameter` (Q5)
+- `Parameter '<name>' is named twice in the interface comment of function module '<fm>'` (Q5)
+- `Parameter '<name>' of function module '<fm>' has VALUE in its FUNCTION line but REFERENCE in its interface comment` (Q4)
+- `VALUE is not supported for TABLES parameter '<name>' of function module '<fm>'` (Q6)
+- `Interface comment of function module '<fm>' has no ')' after the parameter name` und `... has an empty parameter name` (Q7)
+
+**Umsetzung:**
+
+- Lesen (`inspect/abap/parser.rs`, `interface_marks`): je `FUNCTION` der Quelltext ab der Anweisung, bis die Zeilen `*"`
+  enden. Ergebnis in `FunctionGroup::interface_marks`, gefüllt in `project.rs` (`collect_function_groups`) für alle
+  Nicht-TOP-Includes. Das gilt für ZIP-Exporte und für `--src`.
+- Anwendung (`lower/function.rs`, `apply_interface_marks`, aufgerufen aus `parse_function_header`): nach den Parametern
+  des Kopfs. Der Codegen ist unverändert, er kennt nur `FuncParam.value` (Stufe 1).
+- `fugrgen`: schreibt `REFERENCE(...)` im Block, außer der Parameter ist in der Eingabe mit `VALUE` markiert
+  (`fugrgen/README.md`).
+
+**Akzeptanzfälle** (`tests/acceptance/m49_*`, Erwartungswerte aus R1 und R3, Festlegungen Q1 bis Q7):
+
+| Fall | Prüft |
+|---|---|
+| `m49_fm_block_value_copy` | `EXPORTING VALUE(...)` im Block, ohne Altform-`VALUE`; Änderung im Rumpf ist nach dem normalen Ende beim Aufrufer sichtbar (Q2, R1) |
+| `m49_fm_block_value_exception` | derselbe Baustein mit `RAISE`: der Aufrufer sieht den alten Wert (Q2, R1, P3) |
+| `m49_fm_block_reference_default` | `EXPORTING` ohne Angabe im Block; Änderung ist nach `RAISE` sichtbar (Q3, R3) |
+| `m49_error_block_unknown_param` | Block nennt `VALUE(IV_X)`, die Schnittstelle hat kein `IV_X` (Q5) |
+| `m49_error_block_conflict` | Kopfzeile `EXPORTING VALUE(EV_X)`, Block `REFERENCE(EV_X)` (Q4) |
+
+Die Bausteine der Fälle `m49_fm_*` stammen aus `fugrgen` (Eingabe mit `VALUE` oder ohne). Die Fehlerfälle sind von Hand
+geschrieben, weil `fugrgen` keinen Widerspruch erzeugt. Die Fälle `m49_error_*` haben keine XML.
+
+**Unit-Tests:** `inspect/abap/parser.rs` (`interface_marks_*`, `interface_mark_*`, `interface_statement_*`) und
+`lower/function.rs` (`block_*`, `parameter_without_mark_*`). Für `fugrgen`: `value_*` und `kommentarblock_*`.
+
+**Bestehende Fälle:** `m45_fugr_xml_interface` hat Blöcke mit `VALUE(...)`. Die Erwartung bleibt gleich. `ZF_ADD` schreibt
+die Parameter erst nach der Prüfung, die `RAISE` auslösen kann, und `ZF_INC` nur am normalen Ende. Die Ausgabe ist
+dieselbe.
+Die Golden-Fixtures von `fugrgen` ändern sich, weil der Standard jetzt `REFERENCE` ist (siehe `fugrgen/README.md`).
+
+**Offen:**
+
+- Ob SAP den Block beim Speichern neu aus der Schnittstelle erzeugt und ihn als Quelle der Übergabe behandelt, ist nicht
+  geprüft. Festlegung des Nutzers: der Block ist die Quelle.
+- Zielrelease S/4HANA 2025 (grob, nicht exakt): nicht gegen dieses Release geprüft.
+- Der Export `ZDPR_PREDACCOUNTING` ist nur strukturell gelesen (48 Zeilen `VALUE(...)`, 4 Zeilen `REFERENCE(...)`, kein
+  `TABLES`-Abschnitt). Ob er ohne Fehler lädt, ist nicht geprüft. Dazu muss der Export übersetzt werden.
 
 ## 6. Ausgabe
 

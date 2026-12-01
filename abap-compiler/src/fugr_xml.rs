@@ -760,6 +760,7 @@ mod tests {
             name: name.into(),
             top: Vec::new(),
             functions: sources.iter().flat_map(|s| parse_l1(s).items).collect(),
+            ..FunctionGroup::default()
         }
     }
 

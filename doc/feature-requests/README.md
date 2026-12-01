@@ -35,8 +35,8 @@ Nutzer. Der Compiler wird nicht still erweitert.
 | [FR-024](FR-024-funktionsgruppe-als-klasse.md) | Funktionsgruppe wie eine Klasse mit statischen Methoden; TOP-Daten für alle Bausteine der Gruppe | keines direkt | umgesetzt (Stufe 1; schließt Abweichung 7 aus FR-021; Stufe 2 offen) |
 | [FR-025](FR-025-dynamischer-funktionsaufruf.md) | Dynamischer Funktionsaufruf `CALL FUNCTION lv_name` (geschlossene Welt, Laufzeitfehler bei unbekanntem Namen) | keines direkt | umgesetzt (Stufe 1 und 2 mit TABLES; Abweichungen siehe FR-025; Abschnitte 5q und 5r) |
 | [FR-026](FR-026-fugr-xml-schnittstelle.md) | Schnittstelle der Funktionsbausteine aus der FUGR-XML (`<gruppe>.fugr.xml`, Ausgabe von `fugrgen`) | keines direkt | umgesetzt (Stufe 1; `TABLES` seit FR-021 Stufe 2 übernommen, Regel 4 aufgehoben; A2 korrigiert durch FR-027) |
-| [FR-027](FR-027-fugr-schnittstelle-und-deklarationen.md) | Festlegungen: OPTIONAL bei CHANGING, `MESSAGE-ID` im TOP-Include, `VALUE`/`LIKE`/`OCCURS` in Deklarationen, fehlendes UXX-Include, `others = 0` | keines direkt | umgesetzt (Stufe 1; Stufe 2 `VALUE(x)` mit Kopie-Semantik offen) |
-| [FR-028](FR-028-value-kopie-semantik.md) | Kopie-Semantik von `VALUE(x)` bei FORM, Methoden und Funktionsbausteinen (Kopie hinein, Zurückschreiben nur bei normalem Ende) | keines direkt | umgesetzt (Stufe 1; Standardübergabe der Bausteine offen, siehe FR-028) |
+| [FR-027](FR-027-fugr-schnittstelle-und-deklarationen.md) | Festlegungen: OPTIONAL bei CHANGING, `MESSAGE-ID` im TOP-Include, `VALUE`/`LIKE`/`OCCURS` in Deklarationen, fehlendes UXX-Include, `others = 0` | keines direkt | umgesetzt (Stufe 1; Stufe 2 `VALUE(x)` mit Kopie-Semantik umgesetzt in FR-028) |
+| [FR-028](FR-028-value-kopie-semantik.md) | Kopie-Semantik von `VALUE(x)` bei FORM, Methoden und Funktionsbausteinen (Kopie hinein, Zurückschreiben nur bei normalem Ende) | keines direkt | umgesetzt (Stufe 1 und 2, Abschnitte 5s und 5t; Festlegungen Q1 bis Q8 nicht gegen SAP geprüft) |
 
 Reihenfolge der Umsetzung (festgelegt vom Nutzer, 2026-11-28): FR-002, FR-003, FR-001, FR-004, FR-005.
 FR-006 ist noch nicht eingeordnet; die Reihenfolge entscheidet der Nutzer.

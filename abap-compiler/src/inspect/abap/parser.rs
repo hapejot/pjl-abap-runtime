@@ -1,5 +1,7 @@
 //! Parser: Statements, Blöcke, Klassen, Routinen.
 
+use std::collections::BTreeMap;
+
 use tracing::trace;
 
 use super::lexer::{tokenize, Kind, Token};
@@ -153,6 +155,87 @@ pub struct FunctionGroup {
     pub top: Vec<TopItem>,
     /// `FUNCTION`-Blöcke der Gruppe in Quellreihenfolge
     pub functions: Vec<TopItem>,
+    /// Angaben `VALUE(x)` und `REFERENCE(x)` aus dem Kommentarblock (`*"`) je Baustein, Schlüssel: Name in
+    /// Kleinschreibung (FR-028, Stufe 2). Nur Bausteine mit einem Block stehen darin.
+    pub interface_marks: BTreeMap<String, Vec<InterfaceMark>>,
+}
+
+/// Eine Zeile `VALUE(x)` oder `REFERENCE(x)` im Kommentarblock der Schnittstelle eines Bausteins (FR-028, Stufe 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterfaceMark {
+    /// Parametername in Kleinschreibung
+    pub name: String,
+    /// `true` bei `VALUE(x)`, `false` bei `REFERENCE(x)`
+    pub value: bool,
+    /// Zeile im Quelltext
+    pub line: usize,
+}
+
+/// Liest die Angaben `VALUE(x)` und `REFERENCE(x)` aus dem Kommentarblock der `FUNCTION`-Anweisungen eines
+/// Quelltexts (FR-028, Stufe 2). Der Block steht direkt nach der Anweisung, die mit `.` endet. Jede Zeile des
+/// Blocks beginnt in Spalte 1 mit `*"`. Zeilen ohne `VALUE(` oder `REFERENCE(` (Richtung, Ausnahmen, Rahmen)
+/// werden übergangen. Liefert je Baustein (Kleinschreibung) die Angaben in Zeilenreihenfolge.
+pub fn interface_marks(src: &str) -> Result<Vec<(String, Vec<InterfaceMark>)>, ParseError> {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut out = Vec::new();
+    for (start, line) in lines.iter().enumerate() {
+        let mut words = line.split_whitespace();
+        let Some(first) = words.next() else {
+            continue;
+        };
+        if !first.eq_ignore_ascii_case("FUNCTION") {
+            continue;
+        }
+        let Some(name) = words.next() else {
+            continue;
+        };
+        let name = name.trim_end_matches('.').to_lowercase();
+        // Ende der Anweisung: die erste Zeile ab hier, deren Text mit `.` endet
+        let Some(end) = (start..lines.len()).find(|&i| lines[i].trim_end().ends_with('.')) else {
+            continue;
+        };
+        let mut marks = Vec::new();
+        for (offset, block_line) in lines[end + 1..].iter().enumerate() {
+            let Some(text) = block_line.strip_prefix("*\"") else {
+                break;
+            };
+            let line_no = end + 2 + offset;
+            let text = text.trim_start();
+            let upper = text.to_uppercase();
+            let value = if upper.starts_with("VALUE(") {
+                true
+            } else if upper.starts_with("REFERENCE(") {
+                false
+            } else {
+                continue;
+            };
+            let open = text.find('(').unwrap_or(0) + 1;
+            let Some(close) = text[open..].find(')').map(|p| open + p) else {
+                return Err(ParseError {
+                    line: line_no,
+                    message: format!(
+                        "Interface comment of function module '{name}' has no ')' after the parameter name"
+                    ),
+                });
+            };
+            let param = text[open..close].trim().to_lowercase();
+            if param.is_empty() {
+                return Err(ParseError {
+                    line: line_no,
+                    message: format!(
+                        "Interface comment of function module '{name}' has an empty parameter name"
+                    ),
+                });
+            }
+            marks.push(InterfaceMark {
+                name: param,
+                value,
+                line: line_no,
+            });
+        }
+        out.push((name, marks));
+    }
+    Ok(out)
 }
 
 struct Cursor {
@@ -543,5 +626,61 @@ pub fn parse_l1(src: &str) -> Program {
         items,
         errors: c.errors,
         function_groups: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::interface_marks;
+
+    #[test]
+    fn interface_marks_read_value_and_reference_lines_of_the_block() {
+        let src = "FUNCTION ZF_ADD .\n*\"-----\n*\"*\"Local Interface:\n*\"  IMPORTING\n*\"     VALUE(IV_A) TYPE  I\n*\"  EXPORTING\n*\"     REFERENCE(EV_SUM) TYPE  I\n*\"  EXCEPTIONS\n*\"      NOT_FOUND\n*\"-----\n\nENDFUNCTION.\n";
+        let marks = interface_marks(src).expect("well formed");
+        assert_eq!(marks.len(), 1);
+        let (name, lines) = &marks[0];
+        assert_eq!(name, "zf_add");
+        let got: Vec<(&str, bool, usize)> = lines
+            .iter()
+            .map(|m| (m.name.as_str(), m.value, m.line))
+            .collect();
+        assert_eq!(got, vec![("iv_a", true, 5), ("ev_sum", false, 7)]);
+    }
+
+    #[test]
+    fn interface_marks_need_the_block_directly_after_the_statement() {
+        let src = "FUNCTION zf .\n  DATA x TYPE i.\n*\"  IMPORTING\n*\"     VALUE(IV_A) TYPE  I\nENDFUNCTION.\n";
+        let marks = interface_marks(src).expect("well formed");
+        assert_eq!(marks, vec![("zf".to_string(), Vec::new())]);
+    }
+
+    #[test]
+    fn interface_statement_over_several_lines_ends_at_its_period() {
+        let src =
+            "FUNCTION zf\n  IMPORTING iv TYPE i.\n*\"     VALUE(IV) TYPE  I\n\nENDFUNCTION.\n";
+        let marks = interface_marks(src).expect("well formed");
+        assert_eq!(marks[0].1.len(), 1);
+        assert_eq!(marks[0].1[0].line, 3);
+        assert!(marks[0].1[0].value);
+    }
+
+    #[test]
+    fn interface_mark_without_closing_parenthesis_is_an_error_with_its_line() {
+        let src = "FUNCTION zf .\n*\"  IMPORTING\n*\"     VALUE(IV_A TYPE  I\n";
+        let error = interface_marks(src).expect_err("missing ')' is an error");
+        assert_eq!(error.line, 3);
+        assert!(error.message.contains("no ')'"), "{}", error.message);
+    }
+
+    #[test]
+    fn interface_mark_with_empty_name_is_an_error() {
+        let src = "FUNCTION zf .\n*\"     VALUE() TYPE  I\n";
+        let error = interface_marks(src).expect_err("empty name is an error");
+        assert_eq!(error.line, 2);
+        assert!(
+            error.message.contains("empty parameter name"),
+            "{}",
+            error.message
+        );
     }
 }

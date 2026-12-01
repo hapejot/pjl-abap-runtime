@@ -472,7 +472,11 @@ fn parse_l2_program(
             }
             // Typen des Kopfs (TYPE, LIKE) können Typen und Attribute der Gruppe nennen
             lw.scope = Some(lw.classes[class].name.clone());
-            let header = lw.parse_function_header(head, Some(class));
+            let marks = group
+                .interface_marks
+                .get(&name)
+                .map_or(&[][..], Vec::as_slice);
+            let header = lw.parse_function_header(head, Some(class), marks);
             lw.scope = None;
             match header {
                 Ok(def) => {
@@ -1839,6 +1843,7 @@ mod tests {
             name: "zdocu".into(),
             top: Vec::new(),
             functions: parse_l1("FUNCTION docu_get IMPORTING id TYPE c.\nENDFUNCTION.\n").items,
+            ..FunctionGroup::default()
         }];
         let ir = lower_program(&prog).unwrap_or_else(|e| panic!("{e:?}"));
         assert!(matches!(

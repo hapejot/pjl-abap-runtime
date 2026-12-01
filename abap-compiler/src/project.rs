@@ -20,7 +20,8 @@ use zip::ZipArchive;
 use crate::ddic::{self, Ddic};
 use crate::fugr_xml;
 use crate::inspect::abap::{
-    parse_l1, ClassDef, ClassKind, FunctionGroup, Item, Kind, Program, Statement, TopItem,
+    interface_marks, parse_l1, ClassDef, ClassKind, FunctionGroup, Item, Kind, Program, Statement,
+    TopItem,
 };
 use crate::inspect::cli::read_abap_files;
 use crate::inspect::objects::object_key;
@@ -144,6 +145,12 @@ fn collect_function_groups(files: Vec<(String, String)>) -> Result<Vec<FunctionG
             }
             group.top.extend(items);
         } else {
+            // Angaben VALUE(x)/REFERENCE(x) im Kommentarblock der Bausteine (FR-028, Stufe 2)
+            let marks =
+                interface_marks(&src).map_err(|e| format!("{path}:{}: {}", e.line, e.message))?;
+            for (function, function_marks) in marks {
+                group.interface_marks.insert(function, function_marks);
+            }
             group.functions.extend(items.into_iter().filter(
                 |item| matches!(item, TopItem::Routine { kind, .. } if kind == "FUNCTION"),
             ));
@@ -1316,6 +1323,7 @@ mod function_group_tests {
             name: "zfg".into(),
             top: Vec::new(),
             functions: parse_l1("FUNCTION zf_a.\n  zcl_x=>run( ).\nENDFUNCTION.\n").items,
+            ..FunctionGroup::default()
         }];
         assert!(program_words(&prog).contains("zcl_x"));
     }

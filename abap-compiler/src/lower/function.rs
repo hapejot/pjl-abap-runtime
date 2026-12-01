@@ -6,7 +6,7 @@
 //! Kopfzeilen bekannt sind, ebenso wie die Typprüfung der Aktualparameter.
 
 use super::*;
-use crate::inspect::abap::{FunctionGroup, Member, MemberKind, Visibility};
+use crate::inspect::abap::{FunctionGroup, InterfaceMark, Member, MemberKind, Visibility};
 
 /// Schlüsselwörter, die einen Abschnitt eines Bausteinkopfs oder eines `CALL FUNCTION` eröffnen.
 const SECTION_KEYWORDS: [&str; 11] = [
@@ -169,6 +169,62 @@ fn top_item_line(item: &TopItem) -> usize {
         TopItem::Block { head, .. } | TopItem::Routine { head, .. } => head.line,
         TopItem::Class(c) => c.head.line,
     }
+}
+
+/// Wendet die Angaben `VALUE(x)` und `REFERENCE(x)` aus dem Kommentarblock auf die Parameter des Kopfs an (FR-028,
+/// Stufe 2). Der Block ist die Quelle der Übergabe: `VALUE(x)` setzt die Kopie, `REFERENCE(x)` lässt den Parameter
+/// bei Referenz. Ein Parameter ohne Angabe bleibt bei Referenz (Festlegung P1). Gleiche `VALUE`-Angabe in der
+/// Altform (FUNCTION-Zeile) und im Block ist erlaubt. Ein Widerspruch (Altform `VALUE`, Block `REFERENCE`) ist ein
+/// Übersetzungsfehler. Eine Angabe für einen Namen, den die Schnittstelle nicht hat, ist ebenfalls ein Fehler.
+fn apply_interface_marks(
+    name: &str,
+    params: &mut [FuncParam],
+    marks: &[InterfaceMark],
+) -> Result<(), CompileError> {
+    let mut named: Vec<&str> = Vec::new();
+    for mark in marks {
+        if named.contains(&mark.name.as_str()) {
+            return err(
+                mark.line,
+                format!(
+                    "Parameter '{}' is named twice in the interface comment of function module '{name}'",
+                    mark.name
+                ),
+            );
+        }
+        named.push(&mark.name);
+        let Some(param) = params.iter_mut().find(|p| p.name == mark.name) else {
+            return err(
+                mark.line,
+                format!(
+                    "Interface comment names parameter '{}', but function module '{name}' has no such parameter",
+                    mark.name
+                ),
+            );
+        };
+        if mark.value {
+            // VALUE bei TABLES ist ein Übersetzungsfehler (FR-028, R5, P5)
+            if param.kw == FuncKw::Tables {
+                return err(
+                    mark.line,
+                    format!(
+                        "VALUE is not supported for TABLES parameter '{}' of function module '{name}'",
+                        param.name
+                    ),
+                );
+            }
+            param.value = true;
+        } else if param.value {
+            return err(
+                mark.line,
+                format!(
+                    "Parameter '{}' of function module '{name}' has VALUE in its FUNCTION line but REFERENCE in its interface comment",
+                    param.name
+                ),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Name der Funktionsgruppe als Klasse in der IR (FR-024). Das Präfix `fugr:` ist im ABAP-Quelltext kein gültiger
@@ -353,11 +409,13 @@ impl Lowerer {
 
     /// Kopf `FUNCTION name IMPORTING ... EXPORTING ... CHANGING ... EXCEPTIONS ...` (FR-021 Stufe 1). Der Rumpf
     /// wird hier nicht übersetzt; die Liste der Ausnahmen gilt für `RAISE` im Rumpf. `group` ist die Funktionsgruppe
-    /// (Index in `classes`, FR-024). Der Aufrufer setzt den Gruppenkontext für die Typen des Kopfs.
+    /// (Index in `classes`, FR-024). Der Aufrufer setzt den Gruppenkontext für die Typen des Kopfs. `marks` sind die
+    /// Angaben `VALUE(x)`/`REFERENCE(x)` aus dem Kommentarblock des Bausteins (FR-028, Stufe 2).
     pub(super) fn parse_function_header(
         &mut self,
         head: &Statement,
         group: Option<usize>,
+        marks: &[InterfaceMark],
     ) -> Result<FunctionDef, CompileError> {
         let line = head.line;
         let name = match head.tokens.get(1) {
@@ -445,6 +503,7 @@ impl Lowerer {
                 }
             }
         }
+        apply_interface_marks(&name, &mut params, marks)?;
         Ok(FunctionDef {
             name,
             params,
@@ -532,7 +591,7 @@ impl Lowerer {
 
 #[cfg(test)]
 mod tests {
-    use crate::inspect::abap::{parse_l1, FunctionGroup, TopItem};
+    use crate::inspect::abap::{parse_l1, FunctionGroup, InterfaceMark, TopItem};
     use crate::lower::{parse_source, Stmt};
 
     fn parse(src: &str) -> crate::lower::Ir {
@@ -542,6 +601,14 @@ mod tests {
     /// Übersetzt den Quelltext, dessen `FUNCTION`-Blöcke in der Funktionsgruppe `zfg` liegen (FR-024).
     fn parse_in_group(src: &str) -> Result<crate::lower::Ir, Vec<crate::lower::CompileError>> {
         parse_with_top("", src)
+    }
+
+    /// Angaben `VALUE(x)`/`REFERENCE(x)` aus den Kommentarblöcken des Quelltexts, wie sie das Laden liest (FR-028).
+    fn marks_of(src: &str) -> std::collections::BTreeMap<String, Vec<InterfaceMark>> {
+        crate::inspect::abap::interface_marks(src)
+            .expect("interface comment is well formed")
+            .into_iter()
+            .collect()
     }
 
     /// Wie `parse_in_group`, mit einem TOP-Include (`top`) für die Gruppe `zfg`.
@@ -559,6 +626,7 @@ mod tests {
             name: "zfg".into(),
             top: parse_l1(top).items,
             functions,
+            interface_marks: marks_of(src),
         }];
         crate::lower::lower_program(&prog)
     }
@@ -848,11 +916,13 @@ mod tests {
                 name: "zfga".into(),
                 top: Vec::new(),
                 functions: parse_l1("FUNCTION zf_dup.\nENDFUNCTION.\n").items,
+                ..FunctionGroup::default()
             },
             FunctionGroup {
                 name: "zfgb".into(),
                 top: Vec::new(),
                 functions: parse_l1("FUNCTION zf_dup.\nENDFUNCTION.\n").items,
+                ..FunctionGroup::default()
             },
         ];
         let errors = crate::lower::lower_program(&prog)
@@ -887,6 +957,134 @@ mod tests {
         assert!(
             errors.iter().any(|e| e.message
                 == "VALUE is not supported for TABLES parameter 't' of function module 'zf'"),
+            "{errors:?}"
+        );
+    }
+
+    /// Übersetzt eine Funktionsgruppe, deren Baustein `zf` in der FUNCTION-Zeile `head` hat und dessen
+    /// Kommentarblock `block` (Zeilen mit `*"`) folgt (FR-028, Stufe 2).
+    fn parse_with_block(
+        head: &str,
+        block: &str,
+    ) -> Result<crate::lower::Ir, Vec<crate::lower::CompileError>> {
+        parse_in_group(&format!("{head}\n{block}\nENDFUNCTION.\n"))
+    }
+
+    #[test]
+    fn block_value_mark_makes_the_parameter_a_copy() {
+        let ir = parse_with_block(
+            "FUNCTION zf EXPORTING ev_x TYPE i.",
+            "*\"  EXPORTING\n*\"     VALUE(EV_X) TYPE  I",
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        let p = &ir.functions[0].params[0];
+        assert_eq!(p.name, "ev_x");
+        assert!(p.value, "VALUE(x) in the block makes a copy");
+    }
+
+    #[test]
+    fn parameter_without_mark_or_with_reference_mark_stays_reference() {
+        let ir = parse_with_block(
+            "FUNCTION zf CHANGING cv TYPE i EXPORTING ev_r TYPE i.",
+            "*\"  CHANGING\n*\"     REFERENCE(CV) TYPE  I\n*\"  EXPORTING\n*\"     REFERENCE(EV_R) TYPE  I",
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(ir.functions[0].params.iter().all(|p| !p.value));
+    }
+
+    #[test]
+    fn block_mark_without_mark_for_other_parameter_keeps_that_one_by_reference() {
+        let ir = parse_with_block(
+            "FUNCTION zf EXPORTING ev_a TYPE i EXPORTING ev_b TYPE i.",
+            "*\"  EXPORTING\n*\"     VALUE(EV_A) TYPE  I\n*\"     VALUE(EV_B) TYPE  I",
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(ir.functions[0].params.iter().all(|p| p.value));
+        let ir = parse_with_block(
+            "FUNCTION zf EXPORTING ev_a TYPE i EXPORTING ev_b TYPE i.",
+            "*\"  EXPORTING\n*\"     VALUE(EV_A) TYPE  I",
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        let by_name = |n: &str| {
+            ir.functions[0]
+                .params
+                .iter()
+                .find(|p| p.name == n)
+                .expect(n)
+                .value
+        };
+        assert!(by_name("ev_a"));
+        assert!(
+            !by_name("ev_b"),
+            "a parameter without a mark stays by reference"
+        );
+    }
+
+    #[test]
+    fn block_value_mark_equal_to_value_in_function_line_is_allowed() {
+        let ir = parse_with_block(
+            "FUNCTION zf EXPORTING VALUE(ev_x) TYPE i.",
+            "*\"  EXPORTING\n*\"     VALUE(EV_X) TYPE  I",
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(ir.functions[0].params[0].value);
+    }
+
+    #[test]
+    fn block_reference_mark_against_value_in_function_line_is_a_translation_error() {
+        let errors = parse_with_block(
+            "FUNCTION zf EXPORTING VALUE(ev_x) TYPE i.",
+            "*\"  EXPORTING\n*\"     REFERENCE(EV_X) TYPE  I",
+        )
+        .expect_err("VALUE in the FUNCTION line and REFERENCE in the block contradict");
+        assert!(
+            errors.iter().any(|e| e.line == 3
+                && e.message
+                    == "Parameter 'ev_x' of function module 'zf' has VALUE in its FUNCTION line but REFERENCE in its interface comment"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn block_mark_for_unknown_parameter_is_a_translation_error_with_its_line() {
+        let errors = parse_with_block(
+            "FUNCTION zf EXPORTING ev_x TYPE i.",
+            "*\"  EXPORTING\n*\"     VALUE(EV_X) TYPE  I\n*\"  IMPORTING\n*\"     VALUE(IV_Y) TYPE  I",
+        )
+        .expect_err("VALUE(iv_y) names no parameter");
+        assert!(
+            errors.iter().any(|e| e.line == 5
+                && e.message
+                    == "Interface comment names parameter 'iv_y', but function module 'zf' has no such parameter"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn block_value_mark_on_tables_parameter_is_a_translation_error() {
+        let errors = parse_with_block(
+            "FUNCTION zf TABLES t TYPE STANDARD TABLE OF i.",
+            "*\"  TABLES\n*\"     VALUE(T) LIKE  I",
+        )
+        .expect_err("VALUE on TABLES is not supported");
+        assert!(
+            errors.iter().any(|e| e.message
+                == "VALUE is not supported for TABLES parameter 't' of function module 'zf'"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn block_mark_named_twice_is_a_translation_error() {
+        let errors = parse_with_block(
+            "FUNCTION zf EXPORTING ev_x TYPE i.",
+            "*\"  EXPORTING\n*\"     VALUE(EV_X) TYPE  I\n*\"     REFERENCE(EV_X) TYPE  I",
+        )
+        .expect_err("a parameter is named once");
+        assert!(
+            errors.iter().any(|e| e.line == 4
+                && e.message
+                    == "Parameter 'ev_x' is named twice in the interface comment of function module 'zf'"),
             "{errors:?}"
         );
     }

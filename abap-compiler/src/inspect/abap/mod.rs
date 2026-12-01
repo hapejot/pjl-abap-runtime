@@ -11,6 +11,6 @@ pub use declarations::{declarations, Declaration};
 pub use lexer::{tokenize, Kind, Token};
 pub use outline::outline;
 pub use parser::{
-    parse_l1, ClassDef, ClassKind, FunctionGroup, Item, Member, MemberKind, Method, MethodSig,
-    ParseError, Program, Statement, TopItem, Visibility,
+    interface_marks, parse_l1, ClassDef, ClassKind, FunctionGroup, InterfaceMark, Item, Member,
+    MemberKind, Method, MethodSig, ParseError, Program, Statement, TopItem, Visibility,
 };

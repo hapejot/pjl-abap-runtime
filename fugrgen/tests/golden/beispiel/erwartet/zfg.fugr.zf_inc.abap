@@ -2,7 +2,7 @@ FUNCTION ZF_INC .
 *"--------------------------------------------------------------------
 *"*"Local Interface:
 *"  CHANGING
-*"     VALUE(CV_N) TYPE  I
+*"     REFERENCE(CV_N) TYPE  I
 *"--------------------------------------------------------------------
 
 ENDFUNCTION.
