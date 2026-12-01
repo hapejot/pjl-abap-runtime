@@ -51,8 +51,15 @@ pub struct RemoteParam {
     /// RFCTYPE-Code aus `sapnwrfc.h` (siehe `sap_type_name`)
     pub rfc_type: i32,
     pub dir: SapDir,
-    /// Länge (Zeichen), wie der Wrapper sie liefert
+    /// Länge in Bytes, wie der Wrapper sie als `ucLength` liefert (zwei Bytes je Zeichen, siehe `sap_char_length`)
     pub length: i32,
+}
+
+/// Länge eines Zeichenparameters in Zeichen. `ucLength` des SDK ist die Länge in Bytes in einem System mit
+/// zwei Bytes je SAP_CHAR (`sapnwrfc.h`, `RFC_PARAMETER_DESC`). Belegt durch eine Übersetzungsprobe gegen das
+/// Zielsystem: `FUNCNAME` meldet 60, ABAP `CHAR 30` passt.
+pub fn sap_char_length(param: &RemoteParam) -> usize {
+    (param.length.max(0) / 2) as usize
 }
 
 /// Art eines ABAP-Aktualparameters, soweit der Compiler sie abbilden kann.
@@ -196,13 +203,13 @@ pub fn check_argument(
             abap.describe()
         ));
     }
-    if matches!(sap_kind, AbapKind::Char | AbapKind::Num | AbapKind::Time)
-        && abap_len != param.length.max(0) as usize
-    {
-        return Err(format!(
-            "Parameter '{name}' has length {} in SAP and {abap_len} in ABAP",
-            param.length
-        ));
+    if matches!(sap_kind, AbapKind::Char | AbapKind::Num | AbapKind::Time) {
+        let sap_chars = sap_char_length(param);
+        if abap_len != sap_chars {
+            return Err(format!(
+                "Parameter '{name}' has length {sap_chars} in SAP and {abap_len} in ABAP"
+            ));
+        }
     }
     Ok(())
 }
@@ -325,7 +332,8 @@ mod tests {
 
     #[test]
     fn exporting_char_matches_sap_import_of_the_same_length() {
-        let p = param("BNAME", 0, SapDir::Import, 12);
+        // ucLength 24 sind 12 Zeichen.
+        let p = param("BNAME", 0, SapDir::Import, 24);
         assert!(check(&p, FuncKw::Exporting, AbapKind::Char, 12).is_ok());
     }
 
@@ -348,9 +356,21 @@ mod tests {
 
     #[test]
     fn char_length_must_match_exactly() {
+        // 12 Bytes (ucLength) sind 6 Zeichen.
         let p = param("BNAME", 0, SapDir::Import, 12);
+        assert!(check(&p, FuncKw::Exporting, AbapKind::Char, 6).is_ok());
         let err = check(&p, FuncKw::Exporting, AbapKind::Char, 10).unwrap_err();
-        assert!(err.contains("length 12 in SAP and 10 in ABAP"), "{err}");
+        assert!(err.contains("length 6 in SAP and 10 in ABAP"), "{err}");
+    }
+
+    #[test]
+    fn char_length_is_counted_in_characters_not_utf16_bytes() {
+        // FUNCNAME von RFC_FUNCTION_SEARCH: ucLength 60 auf h20 gemessen, also CHAR 30.
+        let p = param("FUNCNAME", 0, SapDir::Import, 60);
+        assert_eq!(sap_char_length(&p), 30);
+        assert!(check(&p, FuncKw::Exporting, AbapKind::Char, 30).is_ok());
+        let err = check(&p, FuncKw::Exporting, AbapKind::Char, 60).unwrap_err();
+        assert!(err.contains("length 30 in SAP and 60 in ABAP"), "{err}");
     }
 
     #[test]

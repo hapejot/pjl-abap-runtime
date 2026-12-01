@@ -1,0 +1,10 @@
+REPORT ztest.
+DATA lv_name TYPE c LENGTH 60.
+START-OF-SELECTION.
+  lv_name = 'RFC_PING'.
+  CALL FUNCTION 'RFC_FUNCTION_SEARCH' DESTINATION '@ABAPC_RFC_DESTINATION@'
+    EXPORTING
+      funcname = lv_name
+    EXCEPTIONS
+      others = 1.
+  WRITE / sy-subrc.

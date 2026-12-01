@@ -1,18 +1,18 @@
 REPORT ztest.
+DATA lv_name TYPE c LENGTH 30.
 START-OF-SELECTION.
-  DATA lv_datum TYPE d.
-  lv_datum = '20240230'.
-  CALL FUNCTION 'DATE_CHECK_PLAUSIBILITY' DESTINATION '@ABAPC_RFC_DESTINATION@'
+  lv_name = 'ZABAPC_NO_SUCH_FM'.
+  CALL FUNCTION 'RFC_FUNCTION_SEARCH' DESTINATION '@ABAPC_RFC_DESTINATION@'
     EXPORTING
-      date = lv_datum
+      funcname = lv_name
     EXCEPTIONS
-      plausibility_check_failed = 1
-      others = 2.
+      no_function_found = 2
+      others = 1.
   CASE sy-subrc.
     WHEN 0.
-      WRITE / 'no exception'.
-    WHEN 1.
-      WRITE / 'plausibility check failed'.
+      WRITE / 'found'.
+    WHEN 2.
+      WRITE / 'not found'.
     WHEN OTHERS.
       WRITE / 'other exception'.
   ENDCASE.

@@ -1,6 +1,6 @@
 # FR-023: Remote Function Calls (`CALL FUNCTION … DESTINATION`) über den RFC-SDK-Wrapper
 
-Status: Stufe 1 umgesetzt, ungeprüft gegen ein SAP-System (2026-12-01): Parsen, Prüfung der Schnittstelle zur Übersetzungszeit, Codegen und Laufzeitaufruf mit Ausnahmen (Feature `rfc`). Offen: Stufe 2 und 3, Pflichtparameter und Ausnahmenliste im Wrapper. Stand: „Stand der Umsetzung (Stufe 1)“ unten und `doc/sprache.md`, Abschnitt 5v.
+Status: Stufe 1 umgesetzt und gegen h20 gemessen (Feature `rfc`). Stufe 2 (TABLES) ist blockiert: Der Wrapper gibt die Feldliste des Zeilentyps einer Tabellenschnittstelle nicht öffentlich heraus (siehe „Stand der Umsetzung (Stufe 2, 2026-12-02)“). Offen: Stufe 2 und 3, Pflichtparameter und Ausnahmenliste im Wrapper. Stand: „Stand der Umsetzung (Stufe 1)“ unten und `doc/sprache.md`, Abschnitt 5v.
 Beispiel: keines direkt. Ziel: Aufrufe von Bausteinen in einem angebundenen SAP-System.
 Stelle im Beispiel: keine.
 Voraussetzung: FR-021 (Schnittstellenmodell, `EXCEPTIONS`, `SY-SUBRC`).
@@ -130,3 +130,23 @@ Akzeptanzfälle:
 - `m42_rfc_exception` ist noch der alte Fall mit `DATE_CHECK_PLAUSIBILITY` (nicht remote-fähig auf `h20`, R15). Er
   bleibt offen: `RFC_FUNCTION_SEARCH` liefert das Ergebnis über den TABLES-Parameter `FUNCTIONS`, und TABLES ist
   Stufe 2 (R17 in `doc/sprache.md`, 5v).
+
+## Stand der Umsetzung (Stufe 2, 2026-12-02)
+
+Stufe 2 ist nicht umgesetzt. Blocker: Für `TABLES` braucht der Übersetzer die Feldliste des Zeilentyps (Namen, Typ,
+Länge, Versatz). Der Wrapper (`sapnwrfcsdk-rust`, nur lesend geprüft) gibt sie nicht öffentlich heraus:
+`ParameterDescription` enthält nur `type_desc_handle`. `SapStructure` (mit Feldliste) und `librfc` sind private Module.
+Ein Lesen über den Typ-Handle ist von `abap-compiler` aus nicht möglich. Eine Erweiterung des Wrappers war nach dem
+Auftrag nicht zulässig. Ohne diese Metadaten bleibt `TABLES` ein Übersetzungsfehler (R17). Die Typfrage für
+`RFC_FUNCTION_SEARCH` (Zeilentyp `RFC_FUNINT`) ist deshalb offen: Eine Lesung des DDIC-Typs über ADT war nicht
+möglich (keine ADT-Anmeldung für das System).
+
+Umgesetzt in dieser Runde:
+- Längenkorrektur (R18): `ucLength` des Wrappers sind Bytes bei zwei Bytes je Zeichen. Die Prüfung zählt jetzt
+  Zeichen (`ucLength / 2`). Vorher wurde ABAP `CHAR 30` für `FUNCNAME` abgelehnt (gemessen: „length 60 in SAP“).
+- `m42_rfc_exception` auf `RFC_FUNCTION_SEARCH` umgestellt: nicht vorhandener Name, Ausnahme `NO_FUNCTION_FOUND`
+  (SY-SUBRC 2), Ausgabe „not found“. Die Tabelle `FUNCTIONS` wird nicht gelesen (Abweichung vom Auftrag).
+- `m42_rfc_length`: Fehlerfall gegen h20 (CHAR 60 für `FUNCNAME`).
+
+Offen: TABLES (Wrapper-Erweiterung nötig, Zustimmung des Nutzers), DEC/DATS/TIMS/INT4 für den Zeilentyp (erst nach
+Feldmetadaten belegbar), Treffer-Fall mit Tabelleninhalt.

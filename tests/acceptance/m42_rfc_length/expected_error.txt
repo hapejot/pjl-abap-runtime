@@ -1,0 +1,1 @@
+Parameter 'FUNCNAME' has length 30 in SAP and 60 in ABAP

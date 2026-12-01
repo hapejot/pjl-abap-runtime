@@ -1,0 +1,2 @@
+Belegt (Probe gegen die Destination, Übersetzungslauf ohne Ausführung): Der Wrapper meldet für FUNCNAME von RFC_FUNCTION_SEARCH ucLength 60. Laut sapnwrfc.h ist ucLength die Länge in Bytes bei zwei Bytes je Zeichen, also CHAR 30. Mit ABAP CHAR 30 übersetzt der Fall nicht mehr mit dieser Meldung, mit CHAR 60 kommt die Meldung oben.
+Nicht belegt: der DDIC-Typ RS38L_FNAM (Länge 30) im System. Die Länge ist aus ucLength und dem SDK-Header abgeleitet, nicht aus der DDIC-Definition gelesen.
