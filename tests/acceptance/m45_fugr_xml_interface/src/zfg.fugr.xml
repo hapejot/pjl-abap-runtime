@@ -21,18 +21,18 @@
        <TYP>I</TYP>
       </RSIMP>
      </IMPORT>
-     <EXPORT>
-      <RSEXP>
-       <PARAMETER>EV_SUM</PARAMETER>
-       <TYP>I</TYP>
-      </RSEXP>
-     </EXPORT>
      <CHANGING>
       <RSCHA>
        <PARAMETER>CV_X</PARAMETER>
        <TYP>I</TYP>
       </RSCHA>
      </CHANGING>
+     <EXPORT>
+      <RSEXP>
+       <PARAMETER>EV_SUM</PARAMETER>
+       <TYP>I</TYP>
+      </RSEXP>
+     </EXPORT>
      <EXCEPTION>
       <RSEXC>
        <EXCEPTION>NOT_FOUND</EXCEPTION>

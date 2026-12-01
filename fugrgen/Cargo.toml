@@ -1,0 +1,7 @@
+[package]
+name = "fugrgen"
+version = "0.1.0"
+edition = "2021"
+description = "Erzeugt aus einer kurzen Funktionsgruppen-Beschreibung abapGit-Dateien (FUGR) und Bausteinrümpfe."
+
+[dependencies]

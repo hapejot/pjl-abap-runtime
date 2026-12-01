@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<abapGit version="v1.0.0" serializer="LCL_OBJECT_FUGR" serializer_version="v1.0.0">
+ <asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">
+  <asx:values>
+   <AREAT>Versandhilfen</AREAT>
+   <INCLUDES>
+    <SOBJ_NAME>LZFGTOP</SOBJ_NAME>
+    <SOBJ_NAME>SAPLZFG</SOBJ_NAME>
+   </INCLUDES>
+   <FUNCTIONS>
+    <item>
+     <FUNCNAME>ZF_ADD</FUNCNAME>
+     <IMPORT>
+      <RSIMP>
+       <PARAMETER>IV_A</PARAMETER>
+       <TYP>I</TYP>
+      </RSIMP>
+      <RSIMP>
+       <PARAMETER>IV_B</PARAMETER>
+       <OPTIONAL>X</OPTIONAL>
+       <TYP>I</TYP>
+      </RSIMP>
+     </IMPORT>
+     <CHANGING>
+      <RSCHA>
+       <PARAMETER>CV_X</PARAMETER>
+       <TYP>I</TYP>
+      </RSCHA>
+     </CHANGING>
+     <EXPORT>
+      <RSEXP>
+       <PARAMETER>EV_SUM</PARAMETER>
+       <TYP>I</TYP>
+      </RSEXP>
+     </EXPORT>
+     <EXCEPTION>
+      <RSEXC>
+       <EXCEPTION>NOT_FOUND</EXCEPTION>
+      </RSEXC>
+     </EXCEPTION>
+    </item>
+    <item>
+     <FUNCNAME>ZF_INC</FUNCNAME>
+     <CHANGING>
+      <RSCHA>
+       <PARAMETER>CV_N</PARAMETER>
+       <TYP>I</TYP>
+      </RSCHA>
+     </CHANGING>
+    </item>
+   </FUNCTIONS>
+  </asx:values>
+ </asx:abap>
+</abapGit>
