@@ -157,6 +157,121 @@ fn lower_call_args(
     Ok((params, exceptions))
 }
 
+/// Je Parameter, der `DEFAULT` trägt: Name und Literal als Ausdruck (FR-029).
+type DefaultList = Vec<(String, Expr)>;
+
+/// Entnimmt `DEFAULT literal` aus einem Abschnitt des Kopfs (FR-029, Stufe 1). Liefert die Tokens ohne die
+/// DEFAULT-Angaben und je Parameter den Namen mit dem Literal als Ausdruck. Ein Name oder eine Konstante nach
+/// `DEFAULT` ist ein Übersetzungsfehler, bis ihre Auswertung geklärt ist (FR-029, F3).
+fn split_defaults(body: &[Token], line: usize) -> Result<(Vec<Token>, DefaultList), CompileError> {
+    let mut rest = Vec::new();
+    let mut defaults = Vec::new();
+    let mut current: Option<String> = None;
+    let mut i = 0;
+    while i < body.len() {
+        let t = &body[i];
+        if t.is_word("DEFAULT") {
+            let Some(name) = current.clone() else {
+                return err(
+                    line,
+                    "DEFAULT without a parameter name in the function module header",
+                );
+            };
+            let Some(value) = body.get(i + 1) else {
+                return err(line, format!("DEFAULT of parameter '{name}' needs a value"));
+            };
+            let expr = match value.kind {
+                Kind::Literal => super::stmt::parse_constant_expr(std::slice::from_ref(value), line)?,
+                // Ganzzahl wie im übrigen Ausdruck (tokens.rs), nicht als Text
+                Kind::Word if value.text.chars().all(|c| c.is_ascii_digit()) => Expr::Int(
+                    value
+                        .text
+                        .parse()
+                        .or_else(|_| err(line, "Number too large"))?,
+                ),
+                Kind::Word => {
+                    return err(
+                        line,
+                        format!(
+                            "DEFAULT of parameter '{name}' is '{}': constants and names are not supported yet",
+                            value.text
+                        ),
+                    )
+                }
+                _ => {
+                    return err(
+                        line,
+                        format!("DEFAULT of parameter '{name}' needs a literal"),
+                    )
+                }
+            };
+            // Nach dem Literal kommt Ende, OPTIONAL oder der nächste Parameter (`name TYPE|LIKE`)
+            let ends = match body.get(i + 2) {
+                None => true,
+                Some(next) => {
+                    next.is_word("OPTIONAL")
+                        || (next.kind == Kind::Word
+                            && body
+                                .get(i + 3)
+                                .is_some_and(|n| n.is_word("TYPE") || n.is_word("LIKE")))
+                }
+            };
+            if !ends {
+                return err(
+                    line,
+                    format!("DEFAULT of parameter '{name}' takes a single literal"),
+                );
+            }
+            defaults.push((name, expr));
+            i += 2;
+            continue;
+        }
+        if t.kind == Kind::Word
+            && body
+                .get(i + 1)
+                .is_some_and(|n| n.is_word("TYPE") || n.is_word("LIKE"))
+        {
+            current = Some(word(t));
+        }
+        rest.push(t.clone());
+        i += 1;
+    }
+    Ok((rest, defaults))
+}
+
+/// Prüft ein `DEFAULT` eines Parameters des Kopfs (FR-029). Erlaubt nur bei `IMPORTING` (F5), nur zusammen mit
+/// `OPTIONAL` (F4, Projektfestlegung) und nur bei elementaren Typen (F6).
+fn check_default(
+    name: &str,
+    ty: Ty,
+    kw: FuncKw,
+    optional: bool,
+    line: usize,
+) -> Result<(), CompileError> {
+    if kw != FuncKw::Importing {
+        return err(
+            line,
+            format!(
+                "DEFAULT is only supported for IMPORTING parameters, but '{name}' is {}",
+                kw.keyword()
+            ),
+        );
+    }
+    if !optional {
+        return err(
+            line,
+            format!("DEFAULT for parameter '{name}' needs OPTIONAL"),
+        );
+    }
+    match ty {
+        Ty::Char(..) | Ty::Str | Ty::Int | Ty::Packed { .. } | Ty::Date => Ok(()),
+        _ => err(
+            line,
+            format!("DEFAULT is not supported for parameter '{name}' of this type"),
+        ),
+    }
+}
+
 /// Ein `FUNCTION`-Block (FR-021).
 pub(super) fn is_function_item(item: &TopItem) -> bool {
     matches!(item, TopItem::Routine { kind, .. } if kind == "FUNCTION")
@@ -385,13 +500,8 @@ impl Lowerer {
         kw: FuncKw,
         line: usize,
     ) -> Result<Vec<FuncParam>, CompileError> {
-        if body.iter().any(|t| t.is_word("DEFAULT")) {
-            return err(
-                line,
-                "DEFAULT is not supported for function module parameters yet",
-            );
-        }
-        let params = self.parse_params(body, line)?;
+        let (body, defaults) = split_defaults(body, line)?;
+        let params = self.parse_params(&body, line)?;
         // OPTIONAL gehört zum Parameter, dessen `name TYPE|LIKE` davor steht
         let mut optional: Vec<String> = Vec::new();
         let mut current: Option<String> = None;
@@ -409,16 +519,26 @@ impl Lowerer {
                 }
             }
         }
-        Ok(params
-            .into_iter()
-            .map(|p| FuncParam {
-                optional: optional.contains(&p.name),
+        let mut out = Vec::new();
+        for p in params {
+            let is_optional = optional.contains(&p.name);
+            let default = defaults
+                .iter()
+                .find(|(name, _)| *name == p.name)
+                .map(|(_, expr)| expr.clone());
+            if default.is_some() {
+                check_default(&p.name, p.ty, kw, is_optional, line)?;
+            }
+            out.push(FuncParam {
+                optional: is_optional,
                 name: p.name,
                 ty: p.ty,
                 kw,
                 value: p.value,
-            })
-            .collect())
+                default,
+            });
+        }
+        Ok(out)
     }
 
     /// Kopf `FUNCTION name IMPORTING ... EXPORTING ... CHANGING ... EXCEPTIONS ...` (FR-021 Stufe 1). Der Rumpf
@@ -721,6 +841,93 @@ mod tests {
                 .iter()
                 .any(|e| e.message.contains("'anders' is not declared")),
             "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn default_literal_is_kept_with_its_parameter() {
+        let ir = parse(
+            "FUNCTION zf IMPORTING iv_x TYPE c DEFAULT 'X' OPTIONAL iv_n TYPE i.\nENDFUNCTION.\n",
+        );
+        let params = &ir.functions[0].params;
+        assert_eq!(params.len(), 2);
+        assert_eq!(params[0].default, Some(crate::lower::Expr::Lit("X".into())));
+        assert!(params[0].optional);
+        assert_eq!(params[1].default, None);
+    }
+
+    #[test]
+    fn default_before_optional_and_numeric_literal_are_accepted() {
+        let ir = parse("FUNCTION zf IMPORTING iv_n TYPE i DEFAULT 0 OPTIONAL.\nENDFUNCTION.\n");
+        let p = &ir.functions[0].params[0];
+        assert_eq!(p.default, Some(crate::lower::Expr::Int(0)));
+        assert!(p.optional);
+    }
+
+    #[test]
+    fn default_with_constant_name_is_a_translation_error_naming_it() {
+        let err = parse_with_top(
+            "",
+            "FUNCTION zf IMPORTING iv_x TYPE c DEFAULT abap_false OPTIONAL.\nENDFUNCTION.\n",
+        )
+        .expect_err("must fail");
+        assert!(err[0].message.contains("abap_false"), "{}", err[0].message);
+        assert!(
+            err[0].message.contains("not supported yet"),
+            "{}",
+            err[0].message
+        );
+    }
+
+    #[test]
+    fn default_without_optional_is_a_translation_error() {
+        let err = parse_with_top(
+            "",
+            "FUNCTION zf IMPORTING iv_x TYPE c DEFAULT 'X'.\nENDFUNCTION.\n",
+        )
+        .expect_err("must fail");
+        assert!(
+            err[0].message.contains("needs OPTIONAL"),
+            "{}",
+            err[0].message
+        );
+    }
+
+    #[test]
+    fn default_on_changing_or_tables_is_a_translation_error() {
+        let changing = parse_with_top(
+            "",
+            "FUNCTION zf CHANGING cv TYPE c DEFAULT 'X' OPTIONAL.\nENDFUNCTION.\n",
+        )
+        .expect_err("must fail");
+        assert!(
+            changing[0].message.contains("only supported for IMPORTING"),
+            "{}",
+            changing[0].message
+        );
+        let tables = parse_with_top(
+            "",
+            "FUNCTION zf TABLES tt TYPE STANDARD TABLE OF i DEFAULT 'X' OPTIONAL.\nENDFUNCTION.\n",
+        )
+        .expect_err("must fail");
+        assert!(
+            tables[0].message.contains("only supported for IMPORTING"),
+            "{}",
+            tables[0].message
+        );
+    }
+
+    #[test]
+    fn default_on_structure_is_a_translation_error() {
+        let err = parse_with_top(
+            "",
+            "TYPES: BEGIN OF ts, a TYPE i, END OF ts.\nFUNCTION zf IMPORTING is_s TYPE ts DEFAULT 'X' OPTIONAL.\nENDFUNCTION.\n",
+        )
+        .expect_err("must fail");
+        assert!(
+            err[0].message.contains("of this type"),
+            "{}",
+            err[0].message
         );
     }
 

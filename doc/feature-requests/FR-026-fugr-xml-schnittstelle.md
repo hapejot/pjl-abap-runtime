@@ -62,7 +62,7 @@ Annahmen (vom Compiler getroffen, nicht vom Nutzer bestätigt):
   TABLES oder EXCEPTIONS. Eine Zeile nur mit `EXCEPTIONS` gilt damit als Altform (Regel c, sobald die XML denselben
   Baustein enthält).
 - A2: Elemente der Schnittstelle, die der Compiler nicht kennt (z. B. Kurztexte in einem echten Export), werden
-  übergangen. Ausnahmen: `DEFAULT` mit Inhalt ist ein Übersetzungsfehler (wie in der FUNCTION-Zeile), `OPTIONAL` mit
+  übergangen. Ausnahmen: `DEFAULT` mit Literal wird übernommen (FR-029), ein Name oder eine Konstante ist ein Übersetzungsfehler, `OPTIONAL` mit
   einem Wert außer `X` oder leer ist ein Übersetzungsfehler.
   **Korrigiert (FR-027, Festlegung 1):** Die frühere Fassung „`OPTIONAL` bei einem anderen Parameter als IMPORTING ist
   ein Übersetzungsfehler“ war falsch. `OPTIONAL` ist bei IMPORTING und CHANGING erlaubt, bei EXPORTING ohne Wirkung.
@@ -76,7 +76,7 @@ Annahmen (vom Compiler getroffen, nicht vom Nutzer bestätigt):
 ## Abgrenzung
 
 - Kein Schreiben der XML. `fugrgen` ist das Werkzeug dafür (nicht geändert).
-- Kein `DEFAULT`, kein `LIKE`-Typ aus der XML (abapGit schreibt `TYP`). `TABLES` ist seit FR-021 Stufe 2 umgesetzt.
+- Kein `LIKE`-Typ aus der XML. `DEFAULT` mit Literal ist seit FR-029 umgesetzt, Namen bleiben Fehler (abapGit schreibt `TYP`). `TABLES` ist seit FR-021 Stufe 2 umgesetzt.
 - Kein Lesen der übrigen Elemente des abapGit-Exports (Kurztexte, Dokumentation, Quelltexte der Bausteine).
 
 ## Stufen

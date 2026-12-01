@@ -782,7 +782,7 @@ Projektfestlegungen und Abweichungen:
 | Unbekannte Ausnahme im Baustein | Übersetzungsfehler (`Exception '...' is not declared in the EXCEPTIONS of function module '...'`). |
 | Pflichtparameter | Ein nicht übergebener Parameter ohne `OPTIONAL` ist ein Übersetzungsfehler. Ausnahme: EXPORTING-Parameter sind immer optional (FR-027, Festlegung 1, Abschnitt 5p). |
 | `OPTIONAL` | Ein nicht übergebener optionaler Parameter erhält den Initialwert, wie bei Methoden. Gilt für IMPORTING und CHANGING (FR-027, Abschnitt 5p). Ein nicht übergebener CHANGING-Parameter wird nicht zurückgeschrieben. |
-| `DEFAULT` | Nicht umgesetzt, Übersetzungsfehler. |
+| `DEFAULT` | Umgesetzt für Literale bei `IMPORTING` mit `OPTIONAL`, in der Altform und in der XML (FR-029, Abschnitt 5u). Konstanten und Namen sind Übersetzungsfehler. |
 | Schreibschutz | Eine Zuweisung an einen `IMPORTING`-Parameter ist ein Übersetzungsfehler, wie bei Methoden (Abschnitt 7, Punkt 9). |
 | Aktualparameter | `IMPORTING`- und `CHANGING`-Aktualparameter müssen Variablen sein. Typprüfung wie bei Methoden. |
 | Ausgabe bei Ausnahme | Behoben für Bausteine mit `VALUE(x)` in der Altform (FR-028, Abschnitt 5s): Ein Ausgabeparameter mit `VALUE` wird bei `RAISE` nicht zurückkopiert. Ohne `VALUE` bleibt die Übergabe per Referenz, der Wert ist beim Aufrufer sichtbar. Seit FR-028 Stufe 2 (Abschnitt 5t) auch für Bausteine, deren Schnittstelle `VALUE(x)` im Kommentarblock trägt; ohne Angabe bleibt die Referenz (P1). |
@@ -888,7 +888,7 @@ Projektfestlegungen und Abweichungen:
 | Fehler im XML | Ladefehler mit Datei und Zeile, z. B. `zfg.fugr.xml:3: Invalid type name 'I TYPE'`. Der Leser versteht Elemente, Text, Entities (`&amp; &lt; &gt; &quot; &apos;`, Zeichenreferenzen), Kommentare, Processing Instructions und ein BOM. `DOCTYPE` und `CDATA` sind nicht unterstützt. |
 | Zeile der Kopfzeile | Die Meldungen der Übersetzung zeigen auf die FUNCTION-Zeile im Quelltext des Bausteins. |
 | Namen | Buchstaben, Ziffern, `_` und `/`. Andere Zeichen sind ein Fehler im XML. |
-| Unbekannte Elemente | Kurztexte und andere Elemente der Bausteine werden übergangen. `DEFAULT` mit Inhalt ist ein Fehler (wie in der FUNCTION-Zeile). `OPTIONAL` mit einem anderen Wert als `X` ist ein Fehler. `OPTIONAL` gilt für IMPORTING und CHANGING; bei EXPORTING ohne Wirkung (FR-027, Festlegung 1, Abschnitt 5p). |
+| Unbekannte Elemente | Kurztexte und andere Elemente der Bausteine werden übergangen. `DEFAULT` mit einem Literal wird übernommen (FR-029, Abschnitt 5u); ein Name oder eine Konstante ist ein Fehler. `OPTIONAL` mit einem anderen Wert als `X` ist ein Fehler. `OPTIONAL` gilt für IMPORTING und CHANGING; bei EXPORTING ohne Wirkung (FR-027, Festlegung 1, Abschnitt 5p). |
 | `REFERENCE` | Ohne Wirkung (Parameter werden ohnehin per Referenz übergeben). |
 | Nur `EXCEPTIONS` in der FUNCTION-Zeile | Gilt als Altform (keine Parameter), wie in FR-026, Annahme A1. |
 | `FUNCTION-POOL` im TOP-Include | Jetzt zulässig. abapGit und `fugrgen` schreiben die Zeile `FUNCTION-POOL <gruppe>.` in das TOP-Include. Bisher war sie ein Übersetzungsfehler (Abschnitt 5n). Der Name ist beim Laden geprüft wie bisher; die Zeile ist keine Deklaration. Mit `MESSAGE-ID <x>` (FR-027) ist sie ebenfalls zulässig; die Angabe wird ignoriert. Die `MESSAGE`-Anweisung bleibt unverändert: Sie wird übersetzt und bricht zur Laufzeit ab (Exit 78), kein Übersetzungsfehler. Befund B-15 in `doc/feature-requests/README.md`, Abschnitt 5p. |
@@ -909,7 +909,7 @@ Geprüft: Der ZIP-Pfad mit einem Export aus denselben Dateien (Programm, `zfg.fu
 liefert dieselbe Ausgabe wie der Lauf über `--src`. Kein Akzeptanzfall für den ZIP-Pfad, weil die Akzeptanzläufe mit `--src`
 arbeiten.
 
-Nicht umgesetzt: `DEFAULT` und `LIKE` in der XML, Kurztexte und Dokumentation der Bausteine,
+Nicht umgesetzt: `LIKE` in der XML (`DEFAULT` mit Literal seit FR-029, Abschnitt 5u), Kurztexte und Dokumentation der Bausteine,
 Zugriff auf Attribute fremder Gruppen (FR-024 Stufe 2).
 
 ---
@@ -1265,6 +1265,41 @@ Die Golden-Fixtures von `fugrgen` ändern sich, weil der Standard jetzt `REFEREN
 - Zielrelease S/4HANA 2025 (grob, nicht exakt): nicht gegen dieses Release geprüft.
 - Der Export ist nur strukturell gelesen (48 Zeilen `VALUE(...)`, 4 Zeilen `REFERENCE(...)`, fünf Bausteine mit
   `*"  TABLES`-Abschnitt im Block, keiner mit `VALUE`). Ob er ohne Fehler lädt, ist nicht geprüft. Dazu muss der Export übersetzt werden.
+
+## 5u. DEFAULT bei Funktionsbausteinen (FR-029, Stufe 1)
+
+Umfang: `DEFAULT literal` bei `IMPORTING`-Parametern mit `OPTIONAL`, in der Altform (FUNCTION-Zeile) und in der XML
+(Element `DEFAULT`). Umgesetzt für Literale. Konstanten und Namen sind offen (unten).
+
+| Thema | Festlegung | Beleg |
+|---|---|---|
+| Nicht übergebener optionaler Parameter ohne `DEFAULT` (F1) | Initialwert des Typs. Der Compiler tat das schon (statischer Aufruf und Wrapper von FR-025). | Doku sinngemäß (Suchschnipsel, sap-specialist): OPTIONAL initialisiert typgerecht. Wortlaut „Initialwert“ nicht belegt. |
+| `DEFAULT literal` (F2) | Der Wert wird wie eine Zuweisung in den Typ übernommen. Im Rumpf ist der Parameter mit dem Literal belegt. Ganzzahlen wie im übrigen Ausdruck. | Doku sinngemäß: Literal wird in den Typ umgewandelt. Fremder Typ (z. B. `'X'` bei `i`) nicht belegt. |
+| Konstante oder Name nach `DEFAULT` (F3) | Übersetzungsfehler, die Meldung nennt den Namen. Projektfestlegung. | Doku: „beliebiges sichtbares Datenobjekt“. Konstanten nicht ausdrücklich belegt. |
+| `DEFAULT` ohne `OPTIONAL` (F4) | Übersetzungsfehler. **Projektfestlegung des Nutzers, nicht belegt.** Die Doku-Syntax `[OPTIONAL\|DEFAULT ...]` spricht für Alternativen; dann wäre die Festlegung falsch. Offen. | Syntax-Schnipsel METHODS und Funktionsbausteine. |
+| `CHANGING`, `TABLES`, `EXPORTING` (F5) | Übersetzungsfehler, nur `IMPORTING` ist erlaubt. `CHANGING`/`TABLES` nach Festlegung des Nutzers, `EXPORTING` als eigene Ausweitung. | Projektfestlegung. |
+| Typen (F6) | Nur `c`, `string`, `i`, gepackte Zahl, `d`. Andere Typen: Übersetzungsfehler. | Projektfestlegung. |
+| XML (F7) | Der Text des Elements `DEFAULT` ist ein ABAP-Literal nach der XML-Dekodierung: `&apos;X&apos;` wird `'X'`. Namen werden abgelehnt. Die Kopfzeile trägt `OPTIONAL DEFAULT <literal>`. | Export (Zählung der Formen, siehe FR-029). |
+| Widerspruch Altform und XML (F8) | Gibt es Parameter in der Kopfzeile und einen XML-Eintrag, ist es nach FR-026, Regel c ein Fehler. Eine zweite Prüfung entfällt. | FR-026, Regel c. |
+
+Die Zählung der Formen im Export (sample-archives, 16 Gruppen, 81 `DEFAULT`-Zeilen): 60 als `&apos;`-Literal (davon 24
+mit einem Leerzeichen zwischen den Literalen, 36 mit Inhalt), 20 als Name oder Ziffer, eine sonstige Form. Nur Zahlen, keine
+Inhalte.
+
+Akzeptanzfälle (Präfix `m50_`): `m50_fm_default_literal` (Literal, Rumpf zeigt `X`), `m50_fm_default_initial` (Initialwert
+ohne `DEFAULT`, Ausgabe `c initial` und `i zero`), `m50_fm_default_given` (Wert überschreibt `DEFAULT`),
+`m50_fm_default_dynamic` (dynamischer Aufruf, Wrapper), `m50_fm_default_xml` (XML mit `'X'`, `0` und Leerzeichen),
+`m50_error_default_constant` (`abap_false`), `m50_error_default_not_optional` (F4), `m50_error_default_changing` (F5),
+`m50_error_default_xml_constant` (Name in der XML, F3, F7).
+
+Unit-Tests: `abap-compiler/src/lower/function.rs` (`default_*`), `abap-compiler/src/fugr_xml.rs`
+(`default_name_is_an_error_with_the_name`, `default_character_literal_is_kept_decoded`, `default_digits_are_kept_as_number`,
+`parameter_without_default_has_empty_default`).
+
+Offene Punkte: Konstanten und Namen als Operand (F3, Stufe 2, Auswertung offen); F4 gegen den vollständigen Text der Doku
+prüfen und vom Nutzer entscheiden lassen; Umwandlung eines nicht passenden Literals (Übersetzungs- oder Laufzeitfehler);
+`fugrgen` schreibt kein `DEFAULT` (eigenes Eingabeformat, nicht geändert). `parse_params` überspringt `DEFAULT` bei FORM
+still (`abap-compiler/src/lower/decl.rs`), nicht geändert.
 
 ## 6. Ausgabe
 

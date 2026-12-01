@@ -340,6 +340,9 @@ pub struct XmlParam {
     /// DDIC-Typ (`TYP`). Bei `TABLES` leer, wenn `DBSTRUCT` gesetzt ist.
     pub typ: String,
     pub optional: bool,
+    /// `DEFAULT` als ABAP-Literal, so wie es im Element steht (FR-029, F7). Leer, wenn keins angegeben ist. Namen und
+    /// Konstanten werden beim Lesen abgelehnt.
+    pub default: String,
     /// DDIC-Struktur der Tabelle (`DBSTRUCT`, nur bei `TABLES`). Bei `TABLES` ist genau eines von `DBSTRUCT` und `TYP`
     /// gesetzt (FR-027 nicht betroffen; FR-021 Stufe 2, Festlegung 1).
     pub dbstruct: String,
@@ -429,12 +432,18 @@ fn read_param(file: &str, el: &Element, kind: ParamKind) -> Result<XmlParam, Str
         .child("PARAMETER")
         .ok_or_else(|| at(file, el.line, "Parameter without PARAMETER name"))?;
     let name = checked_name(file, name_el, "parameter name")?;
-    if el.child("DEFAULT").is_some_and(|d| !d.text.is_empty()) {
+    // DEFAULT (FR-029, F7): der Text ist ein ABAP-Literal, nach der XML-Dekodierung (`&apos;` ist `'`). Ein Name oder
+    // eine Konstante wird hier abgelehnt. Ob DEFAULT zu Parameter, Richtung und Typ passt, prüft der Kopfparser.
+    let default = el
+        .child("DEFAULT")
+        .map(|d| d.text.clone())
+        .unwrap_or_default();
+    if !default.is_empty() && !is_literal_text(&default) {
         return Err(at(
             file,
             el.line,
             format!(
-                "DEFAULT is not supported for function module parameters yet (parameter '{name}')"
+                "DEFAULT of parameter '{name}' is '{default}': constants and names are not supported yet"
             ),
         ));
     }
@@ -486,9 +495,16 @@ fn read_param(file: &str, el: &Element, kind: ParamKind) -> Result<XmlParam, Str
         name,
         typ,
         optional,
+        default,
         dbstruct,
         line: el.line,
     })
+}
+
+/// Ein Zeichenliteral `'...'` oder eine Ganzzahl in Ziffern (FR-029, F7). Andere Texte sind Namen oder Konstanten.
+fn is_literal_text(text: &str) -> bool {
+    (text.len() >= 2 && text.starts_with('\'') && text.ends_with('\''))
+        || text.chars().all(|c| c.is_ascii_digit())
 }
 
 /// Namen bestehen aus Buchstaben, Ziffern, `_` und `/` (Annahme A3 in FR-026). Andere Zeichen würden die erzeugte
@@ -521,6 +537,9 @@ pub fn header_text(function: &XmlFunction) -> String {
         out += &format!(" {} {} TYPE {}", p.kind.keyword(), p.name, typ);
         if p.optional {
             out += " OPTIONAL";
+        }
+        if !p.default.is_empty() {
+            out += &format!(" DEFAULT {}", p.default);
         }
     }
     if !function.exceptions.is_empty() {
@@ -922,13 +941,48 @@ mod tests {
     }
 
     #[test]
-    fn default_with_content_is_an_error() {
+    fn default_name_is_an_error_with_the_name() {
         let src = xml_with_item(
             "ZF",
-            "<IMPORT><RSIMP><PARAMETER>A</PARAMETER><TYP>I</TYP><DEFAULT>1</DEFAULT></RSIMP></IMPORT>",
+            "<IMPORT><RSIMP><PARAMETER>A</PARAMETER><OPTIONAL>X</OPTIONAL><TYP>C</TYP><DEFAULT>ABAP_FALSE</DEFAULT></RSIMP></IMPORT>",
         );
         let err = read_functions("zf.fugr.xml", &src).expect_err("must fail");
-        assert!(err.contains("DEFAULT is not supported"), "{err}");
+        assert!(err.contains("ABAP_FALSE"), "{err}");
+        assert!(
+            err.contains("constants and names are not supported"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn default_character_literal_is_kept_decoded() {
+        // `&apos;X&apos;` ist nach der XML-Dekodierung das Literal 'X'
+        let src = xml_with_item(
+            "ZF",
+            "<IMPORT><RSIMP><PARAMETER>A</PARAMETER><OPTIONAL>X</OPTIONAL><TYP>C</TYP><DEFAULT>&apos;X&apos;</DEFAULT></RSIMP></IMPORT>",
+        );
+        let functions = read_functions("zf.fugr.xml", &src).expect("reads");
+        assert_eq!(functions[0].params[0].default, "'X'");
+        assert_eq!(
+            header_text(&functions[0]),
+            "FUNCTION ZF IMPORTING A TYPE C OPTIONAL DEFAULT 'X'."
+        );
+    }
+
+    #[test]
+    fn default_digits_are_kept_as_number() {
+        let src = xml_with_item(
+            "ZF",
+            "<IMPORT><RSIMP><PARAMETER>A</PARAMETER><OPTIONAL>X</OPTIONAL><TYP>I</TYP><DEFAULT>0</DEFAULT></RSIMP></IMPORT>",
+        );
+        let functions = read_functions("zf.fugr.xml", &src).expect("reads");
+        assert_eq!(functions[0].params[0].default, "0");
+    }
+
+    #[test]
+    fn parameter_without_default_has_empty_default() {
+        let functions = read_functions("zfg.fugr.xml", GOLDEN).expect("reads");
+        assert!(functions[0].params.iter().all(|p| p.default.is_empty()));
     }
 
     #[test]

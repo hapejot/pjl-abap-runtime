@@ -563,6 +563,9 @@ pub struct FuncParam {
     pub optional: bool,
     /// `VALUE(x)` in der Kopfzeile (Altform, FR-028): der Rumpf arbeitet auf einer Kopie.
     pub value: bool,
+    /// `DEFAULT literal` (FR-029, Stufe 1): Wert, den der Parameter erhält, wenn der Aufrufer ihn nicht übergibt.
+    /// Nur Literale, nur bei `IMPORTING` mit `OPTIONAL`. `None`: Initialwert des Typs.
+    pub default: Option<Expr>,
 }
 
 /// Aktualparameter eines `CALL FUNCTION`: Name (Kleinschreibung), Schlüsselwort des Aufrufs und Ausdruck.

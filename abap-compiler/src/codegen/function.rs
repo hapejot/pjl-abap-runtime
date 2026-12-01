@@ -8,7 +8,7 @@
 use inkwell::types::StructType;
 use inkwell::values::StructValue;
 
-use crate::lower::{FuncActual, FuncException, FuncKw, FunctionDef};
+use crate::lower::{FuncActual, FuncException, FuncKw, FuncParam, FunctionDef};
 
 use super::*;
 
@@ -208,12 +208,8 @@ impl<'ctx> Codegen<'ctx> {
             match slots[i] {
                 Some(expr) => ptrs.push(self.arg_ptr(expr, p.ty, changing, line)?.into()),
                 None => {
-                    // Nicht angegebener optionaler Parameter: Initialwert in einem Temporär
-                    let tmp = llvm(
-                        self.builder
-                            .build_alloca(self.temp_type(p.ty), "fm_default"),
-                    )?;
-                    self.init_value(&self.builder, tmp, p.ty)?;
+                    // Nicht angegebener optionaler Parameter: Initialwert oder DEFAULT in einem Temporär
+                    let tmp = self.missing_param_slot(p, line)?;
                     ptrs.push(tmp.into());
                 }
             }
@@ -278,6 +274,23 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.builder.position_at_end(end);
         Ok(())
+    }
+
+    /// Temporär für einen nicht übergebenen optionalen Parameter (FR-029). Ohne `DEFAULT` ist es der Initialwert des
+    /// Typs (F1). Mit `DEFAULT` ist es das Literal, in den Typ übernommen wie eine Zuweisung (F2). Der Aufrufer und der
+    /// Wrapper des dynamischen Aufrufs (FR-025) nutzen dieselbe Stelle.
+    fn missing_param_slot(&mut self, p: &FuncParam, line: usize) -> CResult<PointerValue<'ctx>> {
+        let tmp = llvm(
+            self.builder
+                .build_alloca(self.temp_type(p.ty), "fm_default"),
+        )?;
+        self.init_value(&self.builder, tmp, p.ty)?;
+        if let Some(expr) = &p.default {
+            let dst = self.dest_of(p.ty, tmp, line)?;
+            let value = self.eval(expr, line)?;
+            self.store(dst, value, line)?;
+        }
+        Ok(tmp)
     }
 
     /// Strukturtypen des dynamischen Aufrufs.
@@ -455,11 +468,7 @@ impl<'ctx> Codegen<'ctx> {
             };
             let passed =
                 llvm(self.builder.build_load(self.ptrt, slot, "dyn_passed"))?.into_pointer_value();
-            let default = llvm(
-                self.builder
-                    .build_alloca(self.temp_type(p.ty), "dyn_default"),
-            )?;
-            self.init_value(&self.builder, default, p.ty)?;
+            let default = self.missing_param_slot(p, f.line)?;
             let missing = llvm(self.builder.build_is_null(passed, "dyn_missing"))?;
             let chosen = llvm(
                 self.builder

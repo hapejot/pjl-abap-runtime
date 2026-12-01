@@ -1,0 +1,3 @@
+FUNCTION zf_xml.
+  WRITE / iv_x.
+ENDFUNCTION.

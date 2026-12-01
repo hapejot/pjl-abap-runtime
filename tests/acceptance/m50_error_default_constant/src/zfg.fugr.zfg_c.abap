@@ -1,0 +1,3 @@
+FUNCTION zf_c IMPORTING iv_x TYPE c DEFAULT abap_false OPTIONAL.
+  WRITE / iv_x.
+ENDFUNCTION.
