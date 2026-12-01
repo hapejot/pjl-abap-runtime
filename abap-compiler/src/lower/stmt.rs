@@ -597,10 +597,8 @@ impl Lowerer {
                         });
                         return Ok(());
                     };
-                    out.push(Stmt::ExternalFunctionCall {
-                        name: name.to_lowercase(),
-                        line,
-                    });
+                    let call = self.lower_call_function(&name.to_lowercase(), &toks[3..], line)?;
+                    out.push(call);
                     return Ok(());
                 }
                 if toks.get(1).is_some_and(|token| token.is_word("METHOD"))
@@ -743,6 +741,11 @@ impl Lowerer {
                 Ok(())
             }
             "RAISE" => {
+                if let Some(func) = self.current_function {
+                    let raise = self.lower_function_raise(func, toks, line)?;
+                    out.push(raise);
+                    return Ok(());
+                }
                 out.push(Stmt::ExternalOperation {
                     name: "raise".into(),
                     line,

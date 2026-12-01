@@ -1,0 +1,3 @@
+sum ok
+subrc 0
+lower case name ok

@@ -282,6 +282,9 @@ fn lower_input(
             .remove(&name)
             .expect("main program is present in the export");
         project::expand_includes(&mut prog, &programs);
+        // Bausteine der Funktionsgruppen im Export (FR-021)
+        prog.items
+            .extend(project::load_function_groups(input).unwrap_or_else(|e| fail(e)));
         parts.push(project::SourceParts::read(input).unwrap_or_else(|e| fail(e)));
         Some(prog)
     } else {

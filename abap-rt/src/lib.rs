@@ -114,6 +114,27 @@ pub unsafe extern "C" fn abap_rt_external_call(name: *const u16, len: u64) {
     std::process::exit(78);
 }
 
+/// Klassische Ausnahme eines Funktionsbausteins, die der Aufruf nicht behandelt (FR-021): kein Eintrag in
+/// EXCEPTIONS und kein OTHERS. Das Programm endet mit einem Laufzeitfehler.
+///
+/// # Safety
+/// `function` zeigt auf `function_len` und `exception` auf `exception_len` UTF-16-Einheiten.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_function_exception_unhandled(
+    function: *const u16,
+    function_len: u64,
+    exception: *const u16,
+    exception_len: u64,
+) -> ! {
+    let function = String::from_utf16_lossy(units(function, function_len));
+    let exception = String::from_utf16_lossy(units(exception, exception_len));
+    let _ = io::stdout().flush();
+    eprintln!(
+        "Runtime error: exception '{exception}' raised by function module '{function}' is not handled (CALL FUNCTION without matching EXCEPTIONS entry)"
+    );
+    std::process::exit(1)
+}
+
 /// Einfaches ABAP-CP-Matching mit `*` als Wildcard.
 ///
 /// # Safety

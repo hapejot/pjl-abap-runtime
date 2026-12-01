@@ -29,6 +29,9 @@ Nutzer. Der Compiler wird nicht still erweitert.
 | [FR-020](FR-020-initialwerte-je-datentyp.md) | Initialwerte je Datentyp: `IS INITIAL` und Initialisierung nicht nur Leerzeichen (z. B. `n` mit `0000`) | cbam | umgesetzt (`n` `0`, `t` `000000`, `IS INITIAL` je Typ; offene Punkte siehe FR-020) |
 | [FR-017](FR-017-dynpro-tabellenkontrolle.md) | Tabellenkontrolle im Dynpro (`CONTROLS ... TYPE TABLEVIEW`, `LOOP AT ... WITH CONTROL`), Stufe A | keines direkt (Dynpro, Phase 3) | umgesetzt (Stufe A; Fehler je Zeile und Stufe B offen, siehe FR-017) |
 | [FR-011](FR-011-datum-initialwert.md) | Initialwert des Datumstyps `d` (DATS) wie in ABAP (`00000000` bei der Deklaration, nicht erst nach `CLEAR`) | poc-crm (`abschluss`) | umgesetzt |
+| [FR-021](FR-021-funktionsbausteine.md) | Funktionsbausteine definieren und lokal aufrufen (`FUNCTION`/`ENDFUNCTION`, `CALL FUNCTION`, `EXCEPTIONS`) | keines direkt | umgesetzt (Stufe 1; Stufen 2 und 3 offen) |
+| [FR-022](FR-022-sql-dateiadapter.md) | SQL-Dateiadapter mit fester Satzdefinition aus `TABL` (UTF-8, LF, nur `SELECT` und `INSERT`) | keines direkt | offen (Plan, Entscheidungen des Nutzers übernommen) |
+| [FR-023](FR-023-remote-function-calls.md) | Remote Function Calls (`CALL FUNCTION … DESTINATION`) über den Wrapper `sapnwrfcsdk-rust` | keines direkt | offen (Plan; Lizenz vorhanden, Zielsystem anschließbar) |
 
 Reihenfolge der Umsetzung (festgelegt vom Nutzer, 2026-11-28): FR-002, FR-003, FR-001, FR-004, FR-005.
 FR-006 ist noch nicht eingeordnet; die Reihenfolge entscheidet der Nutzer.

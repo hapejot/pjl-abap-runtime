@@ -1,0 +1,5 @@
+mittel: 0
+klein: 1
+gross: 2
+others: 9
+nummer aus der Liste: 4

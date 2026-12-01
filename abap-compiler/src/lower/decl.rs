@@ -1773,7 +1773,7 @@ fn collect_interface_components(items: &[Item], out: &mut Vec<String>) {
 /// Erkannt werden Zuweisungen, Löschen, Anfügen, Zeilen- und Ergebnisziele, Aufrufe mit CHANGING und
 /// SQL-Ziele. Komponenten `s-feld` gehören zum Parameter `s`. Nicht erkannt: Schreiben über ein
 /// Feldsymbol, das auf den Parameter zeigt (`LOOP ... ASSIGNING`).
-fn importing_write(params: &[Param], body: &[Stmt]) -> Option<(String, usize)> {
+pub(super) fn importing_write(params: &[Param], body: &[Stmt]) -> Option<(String, usize)> {
     let names: Vec<&str> = params
         .iter()
         .filter(|p| p.importing)

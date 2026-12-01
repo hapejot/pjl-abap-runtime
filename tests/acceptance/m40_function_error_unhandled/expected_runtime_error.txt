@@ -1,0 +1,1 @@
+exception 'kaputt' raised by function module 'zf_fail' is not handled

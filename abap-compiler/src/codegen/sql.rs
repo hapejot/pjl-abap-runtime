@@ -250,7 +250,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn set_sy_subrc(&self, rc: IntValue<'ctx>) -> CResult<()> {
+    pub(super) fn set_sy_subrc(&self, rc: IntValue<'ctx>) -> CResult<()> {
         let slot = self.sy_slot("sy-subrc")?;
         llvm(self.builder.build_store(slot, rc))?;
         Ok(())

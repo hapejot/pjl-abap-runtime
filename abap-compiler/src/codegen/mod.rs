@@ -13,6 +13,7 @@ mod data;
 mod decl;
 mod emit;
 mod expr;
+mod function;
 mod iface;
 mod layout;
 mod packed;
@@ -143,6 +144,15 @@ struct FormSig<'ctx> {
     params: Vec<(Ty, bool)>,
 }
 
+/// Signatur eines Funktionsbausteins (FR-021): LLVM-Funktion, Kopf und Ausnahmen in Deklarationsreihenfolge.
+/// Die Funktion nimmt je Parameter einen Zeiger und zuletzt einen Zeiger auf den Ausnahmecode (i32, 0 = keine).
+#[derive(Clone)]
+struct FunctionSig<'ctx> {
+    f: FunctionValue<'ctx>,
+    params: Vec<crate::lower::FuncParam>,
+    exceptions: Vec<String>,
+}
+
 #[derive(Clone)]
 struct Var<'ctx> {
     /// Speicherplatz der Variablen; bei Feldsymbolen der Zeiger auf das Ziel
@@ -219,6 +229,7 @@ struct Rt<'ctx> {
     exception_clear: FunctionValue<'ctx>,
     exception_unhandled: FunctionValue<'ctx>,
     external_call: FunctionValue<'ctx>,
+    function_exception_unhandled: FunctionValue<'ctx>,
     pattern_match: FunctionValue<'ctx>,
     str_contains: FunctionValue<'ctx>,
     str_contains_any: FunctionValue<'ctx>,
@@ -309,6 +320,8 @@ pub struct Codegen<'ctx> {
     /// Initialisierung von Globals (Strings, Tabellen), vor `body` ausgeführt
     pending_init: Vec<(PointerValue<'ctx>, Ty)>,
     forms: HashMap<String, FormSig<'ctx>>,
+    /// Funktionsbausteine (Kleinschreibung), FR-021
+    functions: HashMap<String, FunctionSig<'ctx>>,
     layouts: Vec<Layout<'ctx>>,
     classes: Vec<ClassInfo<'ctx>>,
     /// Interfaces des Programms (Index wie in `Ty::Iface`)
@@ -491,6 +504,10 @@ impl<'ctx> Codegen<'ctx> {
             external_call: f(
                 "abap_rt_external_call",
                 void.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
+            function_exception_unhandled: f(
+                "abap_rt_function_exception_unhandled",
+                void.fn_type(&[ptrt.into(), i64t.into(), ptrt.into(), i64t.into()], false),
             ),
             pattern_match: f(
                 "abap_rt_pattern_match",
@@ -808,6 +825,7 @@ impl<'ctx> Codegen<'ctx> {
             in_form: false,
             pending_init: Vec::new(),
             forms: HashMap::new(),
+            functions: HashMap::new(),
             layouts: Vec::new(),
             classes: Vec::new(),
             ifaces: Vec::new(),
@@ -936,6 +954,31 @@ impl<'ctx> Codegen<'ctx> {
                 },
             );
         }
+        // Funktionsbausteine (FR-021): je Parameter ein Zeiger, zuletzt der Zeiger auf den Ausnahmecode
+        for f in &ir.functions {
+            if self.functions.contains_key(&f.name) {
+                return err(
+                    f.line,
+                    format!("Function module '{}' is already defined", f.name),
+                );
+            }
+            let mut params: Vec<BasicMetadataTypeEnum<'ctx>> =
+                f.params.iter().map(|_| self.ptrt.into()).collect();
+            params.push(self.ptrt.into());
+            let fun = self.module.add_function(
+                &format!("abap_function_{}", f.name),
+                void.fn_type(&params, false),
+                None,
+            );
+            self.functions.insert(
+                f.name.clone(),
+                FunctionSig {
+                    f: fun,
+                    params: f.params.clone(),
+                    exceptions: f.exceptions.clone(),
+                },
+            );
+        }
 
         // MODULE-Funktionen (Spec 8.2), Signatur extern "C" fn(). Deklariert vor dem Prolog, der sie referenziert.
         // Tabellenschleifen (FR-017) sind synthetische Module, je eines pro LOOP in der Ablauflogik.
@@ -1060,6 +1103,10 @@ impl<'ctx> Codegen<'ctx> {
 
         for f in &ir.forms {
             let result = self.emit_form(f);
+            self.collect(result);
+        }
+        for f in &ir.functions {
+            let result = self.emit_function(f);
             self.collect(result);
         }
         for m in ir

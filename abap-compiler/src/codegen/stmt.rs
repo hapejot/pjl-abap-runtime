@@ -200,16 +200,13 @@ impl<'ctx> Codegen<'ctx> {
                 receiving,
                 line,
             } => self.emit_method_call(recv, method, args, receiving.as_ref(), *line),
-            Stmt::ExternalFunctionCall { name, .. } => {
-                let function = self.lit(name);
-                self.call_void(
-                    self.rt.external_call,
-                    &[
-                        function.into(),
-                        self.len(name.encode_utf16().count()).into(),
-                    ],
-                )
-            }
+            Stmt::CallFunction {
+                name,
+                params,
+                exceptions,
+                line,
+            } => self.emit_call_function(name, params, exceptions, *line),
+            Stmt::RaiseFunction { code, line } => self.emit_raise_function(*code, *line),
             Stmt::ExternalOperation { name, .. } => {
                 let operation = self.lit(name);
                 self.call_void(

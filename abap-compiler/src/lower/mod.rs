@@ -3,6 +3,7 @@
 
 mod block;
 mod decl;
+mod function;
 mod ir;
 mod screen;
 mod sql;
@@ -168,6 +169,13 @@ struct Lowerer {
     sql_requests: Vec<abap_sql_ir::SqlRequest>,
     /// Tabellenkontrollen (`CONTROLS`, FR-017)
     controls: Vec<ControlDecl>,
+    /// Namen aller Funktionsbausteine (Kleinschreibung), vorab gesammelt: ein `CALL FUNCTION` vor dem Baustein
+    /// im Quelltext ist gültig (FR-021)
+    function_names: BTreeSet<String>,
+    /// Funktionsbausteine mit Kopf (Parameter, Ausnahmen); Rümpfe folgen nach den FORMs (FR-021)
+    functions: Vec<FunctionDef>,
+    /// Baustein, dessen Rumpf gerade übersetzt wird (Index in `functions`), für `RAISE` (FR-021)
+    current_function: Option<usize>,
 }
 
 /// DATA mit einem Datenelement, dessen Domäne eine Klasse als Konvertierungsroutine nennt (FR-005 Stufe 2).
@@ -225,6 +233,9 @@ fn parse_l2_program(
         scope: None,
         external_parents: HashMap::new(),
         dynamic_types: Vec::new(),
+        function_names: BTreeSet::new(),
+        functions: Vec::new(),
+        current_function: None,
     };
     lw.preload_ddic(ddic);
     // Globale Definitionen aus dem Paket (FR-008): vor dem Programm. Zuerst werden die Indizes aller Klassen und
@@ -272,6 +283,18 @@ fn parse_l2_program(
         }
         if let Some(Ty::Ref(idx)) = lw.names.get(&def.name.to_lowercase()).copied() {
             lw.mark_missing_global_methods(idx, def.head.line);
+        }
+    }
+    // Funktionsbausteine (FR-021): Namen vorab, Köpfe nach dem Programmteil, Rümpfe nach den FORMs
+    let function_items: Vec<&TopItem> = prog
+        .items
+        .iter()
+        .filter(|item| matches!(item, TopItem::Routine { kind, .. } if kind == "FUNCTION"))
+        .collect();
+    for item in &function_items {
+        if let TopItem::Routine { head, .. } = item {
+            lw.function_names
+                .insert(head.tokens.get(1).map(word).unwrap_or_default());
         }
     }
     let mut stmts = Vec::new();
@@ -353,6 +376,7 @@ fn parse_l2_program(
                     line: head.line,
                 });
             }
+            TopItem::Routine { kind, .. } if kind == "FUNCTION" => {}
             TopItem::Routine { kind, head, .. } => lw.errors.push(CompileError {
                 line: head.line,
                 message: format!("Unsupported event/routine: {kind}"),
@@ -367,6 +391,29 @@ fn parse_l2_program(
     }
     if let Err(e) = lw.check_all_implemented() {
         lw.errors.push(e);
+    }
+    // Köpfe der Funktionsbausteine: nach dem Programmteil, damit LIKE/TYPE dessen Typen sehen. Ein doppelter
+    // Name ist ein Fehler; sein Rumpf wird nicht übersetzt.
+    let mut function_defs: Vec<(usize, &TopItem)> = Vec::new();
+    for item in function_items {
+        let TopItem::Routine { head, .. } = item else {
+            continue;
+        };
+        let name = head.tokens.get(1).map(word).unwrap_or_default();
+        if lw.functions.iter().any(|f| f.name == name) {
+            lw.errors.push(CompileError {
+                line: head.line,
+                message: format!("Function module '{name}' is already defined"),
+            });
+            continue;
+        }
+        match lw.parse_function_header(head) {
+            Ok(def) => {
+                function_defs.push((lw.functions.len(), item));
+                lw.functions.push(def);
+            }
+            Err(e) => lw.errors.push(e),
+        }
     }
     // MODULE-Blöcke werden vor den Ereignissen übersetzt; die Verweise wieder in Quellreihenfolge bringen
     lw.screen_refs.sort_by_key(|r| r.line);
@@ -406,6 +453,49 @@ fn parse_l2_program(
         });
     }
 
+    // Rümpfe der Funktionsbausteine: Parameter als Variablen wie bei FORM, RAISE prüft die Ausnahmen des Kopfs
+    for (index, item) in function_defs {
+        let TopItem::Routine { body, .. } = item else {
+            continue;
+        };
+        let params = lw.functions[index].params.clone();
+        let saved: Vec<(String, Option<Ty>)> = params
+            .iter()
+            .map(|p| (p.name.clone(), lw.data_types.insert(p.name.clone(), p.ty)))
+            .collect();
+        lw.current_function = Some(index);
+        let mut fbody = Vec::new();
+        if let Err(e) = lw.lower_nodes(&nodes(body), &mut fbody) {
+            lw.errors.push(e);
+        }
+        lw.current_function = None;
+        // IMPORTING ist schreibgeschützt, wie bei Methoden
+        let formal: Vec<Param> = params
+            .iter()
+            .map(|p| Param {
+                name: p.name.clone(),
+                ty: p.ty,
+                changing: p.kw == FuncKw::Changing,
+                importing: p.kw == FuncKw::Importing,
+            })
+            .collect();
+        if let Some((param, line)) = decl::importing_write(&formal, &fbody) {
+            lw.errors.push(CompileError {
+                line,
+                message: format!(
+                    "Importing parameter '{param}' is read-only and cannot be changed"
+                ),
+            });
+        }
+        for (param, previous) in saved {
+            match previous {
+                Some(ty) => lw.data_types.insert(param, ty),
+                None => lw.data_types.remove(&param),
+            };
+        }
+        lw.functions[index].body = fbody;
+    }
+
     lw.check_class_conversions();
     forms.extend(inactive_forms);
     if !lw.errors.is_empty() {
@@ -415,6 +505,7 @@ fn parse_l2_program(
         inactive_events,
         stmts,
         forms,
+        functions: lw.functions,
         structs: lw.structs,
         classes: lw.classes,
         interfaces: lw.iface_defs,
@@ -1640,12 +1731,25 @@ mod tests {
         }
     }
 
+    /// FR-021: `CALL FUNCTION` ohne Baustein im Quelltext ist ein Übersetzungsfehler (vorher Laufzeit-Exit 78).
+    /// Der Test verwendet dieselbe Form wie zuvor, jetzt mit passender Definition.
     #[test]
-    fn lowers_external_function_call_as_kernel_dependency() {
-        let ir = parse_source("CALL FUNCTION 'DOCU_GET' EXPORTING id = 'NA'.").unwrap();
+    fn call_function_of_docu_get_needs_a_definition_in_the_sources() {
+        let errors = parse_source("CALL FUNCTION 'DOCU_GET' EXPORTING id = 'NA'.")
+            .expect_err("missing function module is a translation error");
+        assert!(
+            errors.iter().any(|e| e
+                .message
+                .contains("Function module 'docu_get' is not defined")),
+            "{errors:?}"
+        );
+        let ir = parse_source(
+            "FUNCTION docu_get IMPORTING id TYPE c.\nENDFUNCTION.\nCALL FUNCTION 'DOCU_GET' EXPORTING id = 'NA'.\n",
+        )
+        .unwrap();
         assert!(matches!(
             ir.stmts[0],
-            crate::lower::Stmt::ExternalFunctionCall { ref name, .. } if name == "docu_get"
+            crate::lower::Stmt::CallFunction { ref name, .. } if name == "docu_get"
         ));
     }
 

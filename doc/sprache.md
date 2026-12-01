@@ -149,9 +149,11 @@ Ob ein Schlüsselwort ausführbar ist, hängt vom Fall ab. Unbekannte Anweisunge
 
 **Erkannt, Verhalten nur teilweise belegt oder als Platzhalter:**
 
-- `CALL FUNCTION`-Aufrufe: Ein Aufruf eines externen Funktionsbausteins endet mit Exit-Code 78 und der Meldung
-  `externen Funktionsbaustein ... nicht implementiert` (`abap-rt/src/lib.rs`, `abap_rt_external_call`).
-- `CALL FUNCTION`, `SUBMIT`, `EXPORT`/`IMPORT`, `RECEIVE`, `WAIT`,
+- `CALL FUNCTION` mit dynamischem Namen (`CALL FUNCTION lv_name`) endet mit Exit-Code 78 und der Meldung
+  `externen Funktionsbaustein ... nicht implementiert` (`abap-rt/src/lib.rs`, `abap_rt_external_call`). Bausteine
+  mit literalem Namen sind umgesetzt (Abschnitt 5m). `DESTINATION` (FR-023) und `TABLES` (FR-021, Stufe 2) sind
+  nicht umgesetzt und ergeben einen Übersetzungsfehler.
+- `SUBMIT`, `EXPORT`/`IMPORT`, `RECEIVE`, `WAIT`,
   `AUTHORITY-CHECK`, `MESSAGE`, `CONVERT`, `FIND`/`SEARCH`/`SHIFT`/`SPLIT`/`CONDENSE`/`TRANSLATE`/`OVERLAY`,
   `REPLACE`, `COLLECT`, `DESCRIBE` (weitere Formen), `GET`: im Code erkannt, aber ohne
   Akzeptanzfall. Ihre Semantik ist daher nicht festgelegt.
@@ -749,6 +751,52 @@ Projektfestlegungen (nicht SAP-belegt):
 `m37_error_tc_width_too_small`, `m37_error_tc_missing_width`, `m37_error_tc_string_column`,
 `m37_error_tc_second_tablecontrol` und `m37_error_tc_second_controls` (zweite Tabellenkontrolle),
 `m37_error_tc_field_in_loop` (`FIELD` in der Schleife nicht unterstützt), `m37_error_tc_current_line_write`.
+
+## 5m. Funktionsbausteine (FR-021, Stufe 1)
+
+ABAP-Seite: `FUNCTION name IMPORTING ... EXPORTING ... CHANGING ... EXCEPTIONS ... .` bis `ENDFUNCTION.` definiert
+einen Baustein. `CALL FUNCTION 'NAME' EXPORTING ... IMPORTING ... CHANGING ... EXCEPTIONS fehler = n ...` ruft ihn auf.
+`RAISE fehler` im Baustein beendet den Aufruf und setzt `SY-SUBRC` auf die Nummer aus der EXCEPTIONS-Liste.
+
+Belegt durch die SAP-Keyword-Doku zu `CALL FUNCTION` (Parameter, EXCEPTIONS), Stand Abruf 2026-12-01:
+
+- Die Rückgabenummer muss bei jeder Ausnahme explizit als `exc = n` angegeben werden. Die Kurzform ohne Nummer ist
+  veraltet.
+- Bei Erfolg setzt der Aufruf `SY-SUBRC` auf 0.
+- Eine per `RAISE` ausgelöste Ausnahme ohne Rückgabewert beendet das Programm mit einem Laufzeitfehler.
+- `OTHERS = n` steht am Ende der Liste und fängt alle nicht genannten Ausnahmen.
+- Nicht optionale Eingabeparameter müssen mit `EXPORTING` übergeben werden, nicht optionale Ein- und
+  Ausgabeparameter mit `CHANGING`.
+- Nicht belegt: ob `EXPORTING`-Parameter im Baustein mit dem Initialwert beginnen. Die Doku-Seite sagt nur, dass
+  ein Ausgabeparameter bei fehlerhaftem Ende nicht zurückkopiert wird.
+
+Projektfestlegungen und Abweichungen:
+
+| Thema | Festlegung |
+|---|---|
+| Ort der Bausteine | Im Hauptprogramm selbst und in den Funktionsgruppen (`*.fugr.*.abap`) eines ZIP-Exports. Die globalen Daten der Gruppe (TOP-Include) werden nicht geladen. Ein Verzeichnis (`--src`, `--source`) liefert keine Bausteine. |
+| Sichtbarkeit | Ein Baustein sieht die Programmdaten wie eine FORM. Nach ABAP sieht er nur seine Parameter und die Daten seiner Gruppe. Abweichung. |
+| Name | Ohne Unterschied zwischen Groß- und Kleinschreibung. Ein unbekannter Name ist ein Übersetzungsfehler `Function module '...' is not defined in the sources`, auch wenn der Aufruf vor dem Baustein steht. |
+| Ausnahmenummer | Die Nummer aus dem Aufruf (`exc = n`) steht in `SY-SUBRC`. Abweichung von FR-021, Festlegung 4 (Listenposition): der Standard hat Vorrang, die Listenposition trifft nur zu, wenn sie gleich der Nummer ist. |
+| Ausnahme nicht in der Liste | Laufzeitfehler `Runtime error: exception '...' raised by function module '...' is not handled`, Exit-Code 1. Ohne `OTHERS` gilt das auch dann, wenn die Liste fehlt. |
+| Unbekannte Ausnahme im Baustein | Übersetzungsfehler (`Exception '...' is not declared in the EXCEPTIONS of function module '...'`). |
+| Pflichtparameter | Ein nicht übergebener Parameter ohne `OPTIONAL` ist ein Übersetzungsfehler. Die Doku verlangt die Übergabe, eine Prüfung zur Übersetzungszeit ist eine Projektwahl. |
+| `OPTIONAL` | Ein nicht übergebener optionaler Parameter erhält den Initialwert, wie bei Methoden. |
+| `DEFAULT` | Nicht umgesetzt, Übersetzungsfehler. |
+| Schreibschutz | Eine Zuweisung an einen `IMPORTING`-Parameter ist ein Übersetzungsfehler, wie bei Methoden (Abschnitt 7, Punkt 9). |
+| Aktualparameter | `IMPORTING`- und `CHANGING`-Aktualparameter müssen Variablen sein. Typprüfung wie bei Methoden. |
+| Ausgabe bei Ausnahme | Parameter werden per Referenz übergeben. Ein Wert, den der Baustein vor `RAISE` schreibt, ist beim Aufrufer schon sichtbar. Die Doku verlangt das Zurückkopieren nur bei fehlerfreiem Ende. Abweichung, nicht umgesetzt. |
+| `RAISE` außerhalb eines Bausteins | Unverändert: Exit-Code 78 (`abap_rt_external_call`). Die Klassenform `RAISE EXCEPTION` ist davon getrennt. |
+
+Akzeptanzfälle: `m40_function_basic` (Import, Export, Groß-/Kleinschreibung), `m40_function_exceptions` (Nummern aus
+dem Aufruf, `OTHERS`, `SY-SUBRC` bei `RAISE`), `m40_function_changing` (Struktur und Skalar als `CHANGING`),
+`m40_function_error_unhandled` (Laufzeitfehler ohne Zuordnung, `expected_runtime_error.txt`),
+`m40_error_unknown_function` und `m40_error_wrong_parameter` (Übersetzungsfehler). Die Erwartungswerte sind
+Projektvorgaben, nicht gegen das SAP-System geprüft (`sap-adt` war nicht erreichbar).
+
+Nicht umgesetzt: `TABLES` (FR-021 Stufe 2), Stufe 3 (mehrere Gruppen als Quelle), `DESTINATION` (FR-023),
+`STARTING NEW TASK`, `PERFORMING`, `CALLING`, `IN BACKGROUND TASK`, Update-Bausteine, `RAISING` mit
+Ausnahmeklassen. Jede dieser Formen ergibt einen Übersetzungsfehler.
 
 ## 6. Ausgabe
 

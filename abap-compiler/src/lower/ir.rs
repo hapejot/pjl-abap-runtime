@@ -246,8 +246,19 @@ pub enum Stmt {
         receiving: Option<Target>,
         line: usize,
     },
-    ExternalFunctionCall {
+    /// `CALL FUNCTION 'name' ...` gegen einen Baustein des Programms (FR-021). `name` in Kleinschreibung. Die
+    /// Prüfung der Schnittstelle (Namen, Richtung, Pflichtparameter, Ausnahmen) erfolgt beim Codegen gegen
+    /// `Ir::functions`; die Aktualparameter bleiben in Quellreihenfolge.
+    CallFunction {
         name: String,
+        params: Vec<FuncActual>,
+        exceptions: Vec<FuncException>,
+        line: usize,
+    },
+    /// `RAISE name` im Rumpf eines Bausteins (FR-021). `code` ist die Position der Ausnahme in der
+    /// EXCEPTIONS-Liste des Bausteins, 1-basiert. Der Baustein endet danach wie mit RETURN.
+    RaiseFunction {
+        code: i32,
         line: usize,
     },
     ExternalOperation {
@@ -503,6 +514,64 @@ pub struct Form {
     pub line: usize,
 }
 
+/// Schlüsselwort einer Schnittstelle: im Kopf eines Bausteins (formal) oder beim `CALL FUNCTION` (aktual).
+/// Formal `IMPORTING` gehört zu aktual `EXPORTING`, formal `EXPORTING` zu aktual `IMPORTING` (FR-021).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FuncKw {
+    Importing,
+    Exporting,
+    Changing,
+}
+
+impl FuncKw {
+    /// Schlüsselwort in Großbuchstaben, für Meldungen.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            FuncKw::Importing => "IMPORTING",
+            FuncKw::Exporting => "EXPORTING",
+            FuncKw::Changing => "CHANGING",
+        }
+    }
+}
+
+/// Formalparameter eines Funktionsbausteins (FR-021 Stufe 1). `name` in Kleinschreibung.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FuncParam {
+    pub name: String,
+    pub ty: Ty,
+    pub kw: FuncKw,
+    /// `OPTIONAL`: darf beim Aufruf fehlen. Ohne Angabe ist der Parameter Pflicht.
+    pub optional: bool,
+}
+
+/// Aktualparameter eines `CALL FUNCTION`: Name (Kleinschreibung), Schlüsselwort des Aufrufs und Ausdruck.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FuncActual {
+    pub name: String,
+    pub kw: FuncKw,
+    pub expr: Expr,
+}
+
+/// Eintrag der EXCEPTIONS-Liste eines `CALL FUNCTION`: `name = number`, `OTHERS = number` mit `name` `others`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FuncException {
+    pub name: String,
+    pub number: i32,
+}
+
+/// Funktionsbaustein einer Funktionsgruppe oder des Programms (FR-021 Stufe 1). Die Ausnahmen aus der Kopfzeile
+/// (`EXCEPTIONS`) stehen in Deklarationsreihenfolge; ihre Position + 1 ist der Code, den `RAISE` setzt.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionDef {
+    /// Name in Kleinschreibung
+    pub name: String,
+    pub params: Vec<FuncParam>,
+    /// Ausnahmen in Kleinschreibung
+    pub exceptions: Vec<String>,
+    pub body: Vec<Stmt>,
+    pub line: usize,
+}
+
 /// Ereignis, das im Ziel nie ausgeführt wird (z.B. AT SELECTION-SCREEN ohne Selektionsmaske).
 /// Der Code wird übersetzt und geprüft, aber nicht in das Programm übernommen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -516,6 +585,8 @@ pub struct Ir {
     pub stmts: Vec<Stmt>,
     pub inactive_events: Vec<InactiveEvent>,
     pub forms: Vec<Form>,
+    /// Funktionsbausteine (FR-021) in Quellreihenfolge
+    pub functions: Vec<FunctionDef>,
     pub structs: Vec<StructDef>,
     pub classes: Vec<ClassDef>,
     /// Interfaces des Programms in Definitionsreihenfolge

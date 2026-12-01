@@ -40,6 +40,23 @@ pub fn load_programs(zip_path: &Path) -> Result<BTreeMap<String, Program>, Strin
     Ok(programs)
 }
 
+/// `FUNCTION`-Blöcke aller Funktionsgruppen (`*.fugr.*.abap`) eines ZIP-Exports (FR-021). Sie werden an das
+/// Hauptprogramm gehängt, damit `CALL FUNCTION` sie findet. Globale Daten der Gruppe (TOP-Include) gehören nicht
+/// dazu und sind in den Bausteinen nicht sichtbar.
+pub fn load_function_groups(zip_path: &Path) -> Result<Vec<TopItem>, String> {
+    let file = File::open(zip_path).map_err(|e| format!("{}: {e}", zip_path.display()))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP: {e}"))?;
+    let mut functions = Vec::new();
+    for (path, src) in read_abap_files(&mut archive) {
+        if matches!(object_key(&path), Some((obj_type, _)) if obj_type == "FUGR") {
+            functions.extend(parse_l1(&src).items.into_iter().filter(
+                |item| matches!(item, TopItem::Routine { kind, .. } if kind == "FUNCTION"),
+            ));
+        }
+    }
+    Ok(functions)
+}
+
 fn has_report(prog: &Program) -> bool {
     prog.items
         .iter()
