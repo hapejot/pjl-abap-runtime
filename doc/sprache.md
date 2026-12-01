@@ -1326,12 +1326,16 @@ gelaufen (keine Destination verfügbar).
 | SY-SUBRC bei Systemausnahmen (R11) | Die Nummern kommen aus der EXCEPTIONS-Liste des Programms, nicht aus einer festen Zahl. | **Nicht belegt**, siehe sap-specialist: keine festen SY-SUBRC-Werte in der Doku gefunden. Ohne Nennung in EXCEPTIONS vermutet die Doku `CALL_FUNCTION_REMOTE_ERROR` (nur Sekundärquelle). Die Akzeptanzfälle prüfen keine Systemausnahme. |
 | Ausnahme des Bausteins (R12) | Die Ausnahme wird über den Namen gefunden, SY-SUBRC bekommt die Nummer aus EXCEPTIONS. | Vermutet, nicht im Volltext belegt. |
 | Linken (R13) | Mit Feature `rfc` bindet `abapc` `sapnwrfc.lib` aus dem Verzeichnis, das beim Bau in `SAPNWRFCSDK` steht. `abapc` kopiert die fünf Laufzeit-DLLs des SDK (`sapnwrfc.dll`, `icudt57.dll`, `icuin57.dll`, `icuuc57.dll`, `libsapucum.dll`) aus `SAPNWRFCSDK\lib` neben das erzeugte Programm. Ein PATH-Eintrag ist dann nicht nötig. | Projektfestlegung. `RFC_PING` gegen die Destination `h20` lief lesend erfolgreich. |
+| Diagnose (R14) | Ist die Umgebungsvariable `ABAPC_RFC_TRACE` gesetzt, schreibt das Programm bei jedem fehlgeschlagenen Aufruf eine Zeile auf stderr: Baustein, Schritt (connect, function, set input, execute, get output), SDK-Code, Gruppe, Schlüssel, Meldungstext, ABAP-Meldung und das Ergebnis (SY-SUBRC bzw. Laufzeitfehler). Der Destination-Name steht nicht in der Zeile. Ohne die Variable ändert sich nichts. | Projektfestlegung. Probe gegen `h20`: siehe R15. |
+| Baustein nicht remote aufrufbar (R15) | Auf `h20` ist `DATE_CHECK_PLAUSIBILITY` nicht per RFC aufrufbar. Der Wrapper meldet im Schritt `execute` SDK-Code 3 (RFC_ABAP_RUNTIME_FAILURE), Gruppe 2 (ABAP_RUNTIME_FAILURE), Schlüssel `CALL_FUNCTION_NOT_REMOTE`, Meldung „cannot be called 'remotely'“. Die Parameterübergabe (Schritt `set input`) lief ohne Fehler. Nach R10 wird das SYSTEM_FAILURE, ohne Eintrag in EXCEPTIONS also SY-SUBRC 2 (OTHERS). | **Belegt** durch `ABAPC_RFC_TRACE`-Ausgabe der Probe. Ob der ABAP-Standard für diesen Fall SYSTEM_FAILURE liefert, ist **nicht belegt**. |
 
 Akzeptanzfälle (Präfix `m42_`): `m42_error_rfc_unreachable` (ohne System, Übersetzungsfehler). `m42_rfc_scalar` und
 `m42_rfc_exception` laufen nur mit Feature `rfc` und gesetzter Umgebungsvariable `ABAPC_RFC_DESTINATION`; die
 Destination wird über den Platzhalter `@ABAPC_RFC_DESTINATION@` eingesetzt. Ohne beides werden sie übersprungen
-(`requires.txt`). Der Baustein `DATE_CHECK_PLAUSIBILITY` mit Parameter `DATE` und Ausnahme
-`PLAUSIBILITY_CHECK_FAILED` ist nicht gegen das System belegt (`zu-pruefen.txt`).
+(`requires.txt`). Beide Fälle erwarten, dass `DATE_CHECK_PLAUSIBILITY` remote aufrufbar ist. Auf `h20` ist das nicht
+der Fall (R15), daher schlagen sie dort fehl: `m42_rfc_scalar` liefert SY-SUBRC 2, `m42_rfc_exception` ebenfalls 2
+statt 0 bzw. 1. Die Erwartungen (`expected.txt`) bleiben unverändert, bis der Nutzer einen remote-fähigen Baustein
+oder eine andere Erwartung festlegt (`zu-pruefen.txt`).
 
 Unit-Tests: `abap-compiler/src/rfc.rs` (Prüfregeln, Meldungen), `abap-compiler/src/lower/function.rs`
 (`call_function_destination_*`), `abap-rt/src/rfc.rs` (Fehlerzuordnung, Textfelder UTF-16).

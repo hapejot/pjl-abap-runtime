@@ -67,11 +67,14 @@ pub struct RemoteArg {
 /// Fehler eines entfernten Aufrufs, so wie der Wrapper ihn meldet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// SDK-Fehler mit Code (`RFC_RC`) und Schlüssel (bei `RFC_ABAP_EXCEPTION` der Name der Ausnahme)
+    /// SDK-Fehler mit Code (`RFC_RC`), Gruppe, Schlüssel (bei `RFC_ABAP_EXCEPTION` der Name der Ausnahme),
+    /// Meldungstext und ABAP-Meldung (`class type number (v1, v2, v3, v4)`, leer wenn keine vorliegt).
     Sdk {
         code: i32,
+        group: i32,
         key: String,
         message: String,
+        abap: String,
     },
     /// Anderer Fehler (z. B. Typ nicht unterstützt), nur als Text
     Other(String),
@@ -100,7 +103,9 @@ pub const RFC_EXTERNAL_FAILURE: i32 = 15;
 pub fn outcome(failure: &Failure, caller: &[(String, i32)]) -> Outcome {
     let (name, message) = match failure {
         Failure::Other(text) => return Outcome::Runtime(format!("Runtime error: {text}")),
-        Failure::Sdk { code, key, message } => match *code {
+        Failure::Sdk {
+            code, key, message, ..
+        } => match *code {
             RFC_COMMUNICATION_FAILURE | RFC_LOGON_FAILURE | RFC_CLOSED | RFC_TIMEOUT => {
                 ("COMMUNICATION_FAILURE".to_string(), message.clone())
             }
@@ -130,6 +135,32 @@ pub fn outcome(failure: &Failure, caller: &[(String, i32)]) -> Outcome {
             message.trim()
         )),
     }
+}
+
+/// Diagnosezeile für einen fehlgeschlagenen Aufruf (nur bei gesetzter Umgebungsvariable `ABAPC_RFC_TRACE`).
+/// `stage` nennt den Schritt (connect, function, set input, execute, get output). Der Zielname der Destination
+/// gehört nicht in die Zeile.
+pub fn trace_line(function: &str, stage: &str, failure: &Failure, out: &Outcome) -> String {
+    let detail = match failure {
+        Failure::Sdk {
+            code,
+            group,
+            key,
+            message,
+            abap,
+        } => format!(
+            "SDK code {code}, group {group}, key '{}', message '{}', ABAP message '{}'",
+            key.trim(),
+            message.trim(),
+            abap
+        ),
+        Failure::Other(text) => format!("non-SDK error '{text}'"),
+    };
+    let result = match out {
+        Outcome::Subrc(rc) => format!("SY-SUBRC {rc}"),
+        Outcome::Runtime(msg) => format!("runtime error ({msg})"),
+    };
+    format!("RFC trace: CALL FUNCTION '{function}' failed in stage '{stage}': {detail} -> {result}")
 }
 
 /// Liest `n` Zeichen (UTF-16-Einheiten) ab `data`, ohne Ausrichtung vorauszusetzen.
@@ -163,8 +194,10 @@ mod tests {
     fn sdk(code: i32, key: &str) -> Failure {
         Failure::Sdk {
             code,
+            group: 0,
             key: key.to_string(),
             message: "msg".to_string(),
+            abap: String::new(),
         }
     }
 
@@ -260,6 +293,37 @@ mod tests {
             out,
             Outcome::Runtime("Runtime error: Unsupported type INT4 for input".to_string())
         );
+    }
+
+    #[test]
+    fn trace_line_names_code_group_key_and_abap_message_of_an_sdk_error() {
+        let failure = Failure::Sdk {
+            code: RFC_ABAP_EXCEPTION,
+            group: 103,
+            key: "NOT_LISTED ".to_string(),
+            message: "Exception raised".to_string(),
+            abap: "CA 3 111 (v1, , , )".to_string(),
+        };
+        let out = outcome(&failure, &caller(&[("others", 2)]));
+        let line = trace_line("DATE_CHECK_PLAUSIBILITY", "execute", &failure, &out);
+        assert_eq!(
+            line,
+            "RFC trace: CALL FUNCTION 'DATE_CHECK_PLAUSIBILITY' failed in stage 'execute': SDK code 5, group 103, \
+             key 'NOT_LISTED', message 'Exception raised', ABAP message 'CA 3 111 (v1, , , )' -> SY-SUBRC 2"
+        );
+    }
+
+    #[test]
+    fn trace_line_names_a_runtime_error_and_non_sdk_failure() {
+        let failure = Failure::Other("Unsupported type INT4 for input".to_string());
+        let out = outcome(&failure, &caller(&[]));
+        let line = trace_line("F", "set input", &failure, &out);
+        assert!(line.contains("stage 'set input'"), "{line}");
+        assert!(
+            line.contains("non-SDK error 'Unsupported type INT4 for input'"),
+            "{line}"
+        );
+        assert!(line.contains("-> runtime error (Runtime error:"), "{line}");
     }
 
     #[test]

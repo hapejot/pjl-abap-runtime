@@ -12,8 +12,9 @@ use librfc_rust::{Connection, Function, RfcError, Value};
 
 use crate::function::DynException;
 use crate::rfc::{
-    outcome, read_chars, write_chars, Failure, Outcome, RemoteArg, DIR_CHANGING, DIR_FROM_FUNCTION,
-    DIR_TO_FUNCTION, KIND_CHAR, KIND_DATE, KIND_INT, KIND_NUM, KIND_STRUCT, KIND_TIME,
+    outcome, read_chars, trace_line, write_chars, Failure, Outcome, RemoteArg, DIR_CHANGING,
+    DIR_FROM_FUNCTION, DIR_TO_FUNCTION, KIND_CHAR, KIND_DATE, KIND_INT, KIND_NUM, KIND_STRUCT,
+    KIND_TIME,
 };
 
 thread_local! {
@@ -49,8 +50,19 @@ fn from_rfc(error: RfcError) -> Failure {
     match error {
         RfcError::Sdk(sdk) => Failure::Sdk {
             code: sdk.code,
+            group: sdk.group,
             key: sdk.key.clone(),
             message: sdk.message.clone(),
+            abap: sdk
+                .abap
+                .as_ref()
+                .map(|a| {
+                    format!(
+                        "{} {} {} ({}, {}, {}, {})",
+                        a.class, a.msg_type, a.number, a.v1, a.v2, a.v3, a.v4
+                    )
+                })
+                .unwrap_or_default(),
         },
         other => Failure::Other(other.to_string()),
     }
@@ -126,36 +138,53 @@ unsafe fn read_outputs(function: &Function, arg: &RemoteArg, name: &str) -> Resu
     }
 }
 
-/// Führt den Aufruf aus. Verbindung und Baustein sind hier; Fehler kommen als `Failure`.
-unsafe fn call(dest: &str, function_name: &str, args: &[RemoteArg]) -> Result<(), Failure> {
+/// Schritt eines Aufrufs, in dem ein Fehler entstanden ist (für die Diagnose `ABAPC_RFC_TRACE`).
+type Stage = &'static str;
+
+/// Führt den Aufruf aus. Verbindung und Baustein sind hier; Fehler kommen als `Failure` mit dem Schritt.
+unsafe fn call(
+    dest: &str,
+    function_name: &str,
+    args: &[RemoteArg],
+) -> Result<(), (Stage, Failure)> {
     CONNECTIONS.with(|cache| {
         let mut cache = cache.borrow_mut();
         if !cache.contains_key(dest) {
             let connection = Connection::new()
                 .destination(dest)
                 .connect()
-                .map_err(from_rfc)?;
+                .map_err(|e| ("connect", from_rfc(e)))?;
             cache.insert(dest.to_string(), connection);
         }
         let Some(connection) = cache.get(dest) else {
-            return Err(Failure::Other("connection cache is empty".to_string()));
+            return Err((
+                "connect",
+                Failure::Other("connection cache is empty".to_string()),
+            ));
         };
-        let function = connection.function(function_name).map_err(from_rfc)?;
+        let function = connection
+            .function(function_name)
+            .map_err(|e| ("function", from_rfc(e)))?;
         for arg in args {
             let name = text(arg.name, arg.name_len).to_uppercase();
             if arg.dir == DIR_TO_FUNCTION || arg.dir == DIR_CHANGING {
-                set_inputs(&function, arg, &name)?;
+                set_inputs(&function, arg, &name).map_err(|f| ("set input", f))?;
             }
         }
-        function.execute().map_err(from_rfc)?;
+        function.execute().map_err(|e| ("execute", from_rfc(e)))?;
         for arg in args {
             let name = text(arg.name, arg.name_len).to_uppercase();
             if arg.dir == DIR_FROM_FUNCTION || arg.dir == DIR_CHANGING {
-                read_outputs(&function, arg, &name)?;
+                read_outputs(&function, arg, &name).map_err(|f| ("get output", f))?;
             }
         }
         Ok(())
     })
+}
+
+/// Diagnose aktiv, wenn die Umgebungsvariable `ABAPC_RFC_TRACE` gesetzt ist (Wert ohne Bedeutung).
+fn trace_enabled() -> bool {
+    std::env::var_os("ABAPC_RFC_TRACE").is_some()
 }
 
 /// Ruft einen Baustein in einer Destination auf (`CALL FUNCTION 'name' DESTINATION 'dest'`). Liefert SY-SUBRC.
@@ -184,14 +213,18 @@ pub unsafe extern "C" fn abap_rt_rfc_call(
         .collect();
     match call(&dest, &function_name, args) {
         Ok(()) => 0,
-        Err(failure) => {
+        Err((stage, failure)) => {
             if let Failure::Sdk { code, .. } = &failure {
                 // Nach einem Verbindungsfehler wird die Verbindung beim nächsten Aufruf neu aufgebaut.
                 if matches!(*code, 1 | 2 | 6 | 8) {
                     CONNECTIONS.with(|cache| cache.borrow_mut().remove(&dest));
                 }
             }
-            match outcome(&failure, &caller) {
+            let result = outcome(&failure, &caller);
+            if trace_enabled() {
+                eprintln!("{}", trace_line(&function_name, stage, &failure, &result));
+            }
+            match result {
                 Outcome::Subrc(rc) => rc,
                 Outcome::Runtime(message) => fail(&message),
             }
