@@ -457,5 +457,45 @@ fn main() {
         fail(e);
     }
     let _ = std::fs::remove_file(&obj);
+    if let Err(e) = copy_rfc_runtime(&args.output) {
+        fail(e);
+    }
     info!("Compilation successful");
+}
+
+/// Laufzeit-DLLs des SAP NW RFC SDK (FR-023): neben das erzeugte Programm kopieren, damit es ohne PATH-Eintrag läuft.
+/// Quelle ist das Verzeichnis `lib` des SDK, das beim Bau von `abapc` in `SAPNWRFCSDK` stand.
+#[cfg(all(feature = "rfc", target_env = "msvc"))]
+fn copy_rfc_runtime(exe: &Path) -> Result<(), String> {
+    const RUNTIME_DLLS: [&str; 5] = [
+        "sapnwrfc.dll",
+        "icudt57.dll",
+        "icuin57.dll",
+        "icuuc57.dll",
+        "libsapucum.dll",
+    ];
+    let Some(dir) = option_env!("SAPNWRFCSDK") else {
+        return Err(
+            "SAPNWRFCSDK was not set at build time; cannot copy the RFC runtime DLLs".to_string(),
+        );
+    };
+    let lib = Path::new(dir).join("lib");
+    let target = exe.parent().unwrap_or(Path::new("."));
+    for dll in RUNTIME_DLLS {
+        let from = lib.join(dll);
+        let to = target.join(dll);
+        std::fs::copy(&from, &to).map_err(|e| {
+            format!(
+                "Cannot copy '{}' to '{}': {e}",
+                from.display(),
+                to.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(not(all(feature = "rfc", target_env = "msvc")))]
+fn copy_rfc_runtime(_exe: &Path) -> Result<(), String> {
+    Ok(())
 }
