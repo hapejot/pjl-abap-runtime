@@ -16,6 +16,7 @@ use super::adapter::{
 };
 use super::config::{AdapterKind, Config, ConnectionConfig, TableConfig};
 use super::external::ExternalAdapter;
+use super::file::FileAdapter;
 use super::sqlite::SqliteAdapter;
 use super::value::{field_size, row_value, write_field, ConvError};
 use crate::RtTable;
@@ -101,6 +102,22 @@ pub fn open_adapter(
             )
             .map(|a| Box::new(a) as Box<dyn SqlAdapter>)
             .map_err(|e| format_sql_error(&e, site))
+        }
+        AdapterKind::File => {
+            let path = connection
+                .path
+                .as_deref()
+                .ok_or_else(|| format!("connection {} has no data file", connection.name))?;
+            // Eine Datei-Verbindung bedient genau eine Tabelle (Konfiguration, Abschnitt 9)
+            let table = config
+                .tables_of(&connection.name)
+                .first()
+                .map(|t| t.ddic.clone())
+                .unwrap_or_default();
+            Ok(
+                Box::new(FileAdapter::open(path, &table, connection.max_bytes))
+                    as Box<dyn SqlAdapter>,
+            )
         }
         AdapterKind::Postgres | AdapterKind::Odata => Err(format!(
             "adapter not available for connection {}: {}",
@@ -902,6 +919,7 @@ pub(crate) mod tests {
             ir_version: abap_sql_ir::IR_VERSION,
             line: 9,
             connection: "DEFAULT".into(),
+            layout: None,
             op: SqlOp::Select(SelectOp {
                 table: "ZFLUG".into(),
                 columns: vec![
@@ -1339,6 +1357,7 @@ pub(crate) mod tests {
             ir_version: abap_sql_ir::IR_VERSION,
             line: 9,
             connection: "DEFAULT".into(),
+            layout: None,
             op,
         }
     }

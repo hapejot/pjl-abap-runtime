@@ -167,7 +167,9 @@ Ob ein Schlüsselwort ausführbar ist, hängt vom Fall ab. Unbekannte Anweisunge
 
 ## 5a. Datenbankzugriff (Open SQL)
 
-Die Datenbank ist eine Laufzeit-Schnittstelle mit austauschbaren Adaptern (SQLite, externer Prozess).
+Die Datenbank ist eine Laufzeit-Schnittstelle mit austauschbaren Adaptern (SQLite, Datei mit festem Satzaufbau,
+externer Prozess). Der Dateiadapter (`file`, FR-022) kennt nur `SELECT` und `INSERT`. Satzaufbau kommt aus der
+DDIC-Tabelle, Feldtypen `C`, `N`, `D`, `T`. Einzelheiten stehen in [sql-spezifikation.md](sql-spezifikation.md), Abschnitt 7.4.
 Der Compiler erzeugt pro Anweisung eine Zwischenstruktur (SQL-IR, JSON). Die Laufzeit führt sie aus. Die
 Spezifikation steht in [sql-spezifikation.md](sql-spezifikation.md).
 

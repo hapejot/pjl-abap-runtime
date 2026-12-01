@@ -1,0 +1,1 @@
+capability missing (connection DEFAULT, table ZFLUG): update_by_set

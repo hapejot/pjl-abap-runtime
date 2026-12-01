@@ -1,7 +1,7 @@
 # SQL-Schnittstelle: Spezifikation (Entwurf 2)
 
-Stand: 2026-11-28. Status: **Phase 1 und Phase 2 umgesetzt** (S1 und S2 ohne Ausnahmeklasse, SQLite und externer
-Adapter). Phase 3 bis 5 stehen aus (Abschnitt 15). Was heute gilt, steht in [sprache.md](sprache.md),
+Stand: 2026-12-01. Status: **Phase 1 und Phase 2 umgesetzt** (S1 und S2 ohne Ausnahmeklasse, SQLite und externer
+Adapter). Der Dateiadapter (FR-022, Abschnitt 7.4) ist mit Stufe 1 und 2 umgesetzt. Phase 3 bis 5 stehen aus (Abschnitt 15). Was heute gilt, steht in [sprache.md](sprache.md),
 Abschnitt 5a. Die Abweichungen und Annahmen aus Phase 2 stehen in Abschnitt 18.
 
 Kennzeichnung wie in [README.md](README.md): **Entscheidung** ist eine Projektentscheidung, die nicht aus
@@ -359,26 +359,75 @@ Regeln:
 - Authentifizierung über Konfiguration (Abschnitt 13). Zeitlimit und Wiederholung bei Fehlern 429/503 sind
   konfigurierbar, Wiederholung nur bei Lesezugriffen (idempotent).
 
+### 7.4 Datei (Dateiadapter, FR-022)
+
+Eine Textdatei mit festem Satzaufbau je DDIC-Tabelle. Adapterart `file`. Kleine Bestände ohne Datenbankserver.
+Der Adapter kennt nur `SELECT` (Stufe 1) und `INSERT` (Stufe 2). Die Änderungen `UPDATE`, `DELETE` und `MODIFY`
+sind Übersetzungsfehler (Abschnitt 8).
+
+- **Satzaufbau:** Felder und ihre Reihenfolge stehen in der DDIC-Tabelle (`TABL`). Der Übersetzungslauf gibt sie als
+  `layout` in die SQL-IR (`SqlRequest::layout`). Die Laufzeit prüft die Datei beim ersten Zugriff gegen dieses Layout.
+- **Feldtypen (Stufe 1):** `C` (Breite = Länge), `N` (Breite = Ziffern), `D` (8 Zeichen), `T` (6 Zeichen). Hat eine
+  Tabelle ein anderes Feld (`INT4`, `DEC`, `FLTP`, `STRG`, ...), gibt es kein Layout. Eine Anweisung auf diese
+  Tabelle ist dann ein Übersetzungsfehler (Stufe 3 steht aus).
+- **Schlüssel:** Die Felder mit `KEYFLAG = X` (auch über `.INCLUDE`). Sie sind die Grundlage der Dublettenprüfung.
+- **Format:** UTF-8. Breiten zählen Zeichen (Unicode-Skalarwerte), nicht Bytes. Jeder Satz endet mit LF. Steuerzeichen
+  U+0000 bis U+001F außer LF und U+007F sind nicht erlaubt (also auch CR und TAB). Eine letzte Zeile ohne LF ist ein
+  Fehler. Die Prüfung nennt Pfad und Zeilennummer.
+- **Auffüllung:** `C` rechts mit Leerzeichen, `N` links mit `0`. `D` und `T` links mit `0`. Ein leeres `D` ist
+  `00000000`, ein leeres `T` ist `000000`. Ein leeres `N` ist ein Fehler. Nicht-Ziffern in `N`, `D`, `T` sind ein Fehler.
+- **Größe:** Obergrenze `max_bytes` (Standard 16 MiB). Die Größe wird vor dem Lesen per Metadaten geprüft. Eine
+  Überschreitung ist ein Laufzeitfehler mit Pfad.
+- **Lesen:** `SELECT SINGLE`, `SELECT … ENDSELECT` (Cursor, Momentaufnahme), `SELECT … INTO TABLE`. `WHERE` mit `=`,
+  `<>`, `<`, `>`, `<=`, `>=`, `BETWEEN`, `IN`, `AND`, `OR`, `NOT`. `ORDER BY` aufsteigend und absteigend.
+- **Schreiben:** `INSERT` einzeln und `INSERT … FROM TABLE`. Die Sätze gehen in einen Puffer je Verbindung bis
+  `COMMIT WORK`. `ROLLBACK WORK` verwirft den Puffer. `SELECT` in derselben LUW sieht den Puffer. Ein Programmende
+  ohne `COMMIT` verwirft ihn. `COMMIT WORK` prüft die Datei erneut, hängt die Sätze an und ruft `sync_all` auf.
+  Eine Pufferbegrenzung gibt es in Stufe 1 nicht.
+- **Dublette:** Einzelsatz: `SY-SUBRC` 4 ohne Ausnahme. `INSERT FROM TABLE` ohne `ACCEPTING DUPLICATE KEYS`:
+  Laufzeitfehler `duplicate key`. Mit `ACCEPTING DUPLICATE KEYS`: `SY-SUBRC` 4 (Abschnitt 10).
+- **Fehlende Datei:** `SELECT` ist ein Laufzeitfehler mit Pfad (`file not found: <Pfad>`). `INSERT` legt die Datei
+  beim `COMMIT WORK` an. Das Elternverzeichnis muss existieren.
+- **Verbindung:** Eine Datei-Verbindung bedient genau eine Tabelle. Mehr ist ein Konfigurationsfehler beim Laden.
+  Der Satzaufbau kommt aus der DDIC, nicht aus der Konfiguration.
+
+Konfiguration (Abschnitt 9):
+
+```toml
+[connections.ZFLUGDATEI]
+adapter = "file"
+path = "data/zflug.txt"             # relativ zur Konfigurationsdatei
+max_bytes = 16777216                # optional, Standard 16 MiB
+
+[tables.ZFLUG]
+connection = "ZFLUGDATEI"
+                                    # target entfällt bei file (Standard: DDIC-Name in Kleinbuchstaben)
+```
+
+Die Form weicht von der Skizze `[[db.file]]` in FR-022 ab, weil die Konfiguration bereits Verbindungen und Tabellen
+kennt (Abschnitt 18.1).
+
 ## 8. Fähigkeiten (Capabilities)
 
-Jeder Adapter meldet seine Fähigkeiten. Der Kern prüft jede IR dagegen, bevor ausgeführt wird.
+Jeder Adapter meldet seine Fähigkeiten. Der Kern prüft jede IR dagegen, bevor ausgeführt wird. Die Spalte `Datei`
+gilt für den Dateiadapter (Abschnitt 7.4), `–` heißt: nicht Teil des Dateiadapters in Stufe 1 und 2.
 
-| Fähigkeit | SQLite | PostgreSQL | OData V4 |
-|---|---|---|---|
-| `select_simple` (S1) | ja | ja | ja |
-| `where_compare`, `between`, `in_list`, `and_or_not` | ja | ja | ja |
-| `like` | ja | ja | eingeschränkt |
-| `order_by` | ja | ja | ja |
-| `limit`, `single` | ja | ja | ja |
-| `insert`, `delete`, `update_by_key` | ja | ja | ja |
-| `update_by_set`, `delete_by_set` (Mengenänderung) | ja | ja | nein |
-| `modify` | ja | ja | eingeschränkt |
-| `join_inner`, `join_left` | ja | ja | nein (S3) |
-| `aggregate`, `group_by`, `having` | ja | ja | nein (S3) |
-| `subquery` (S4) | ja | ja | nein |
-| `commit` | ja | ja | ja (ohne Rückgängig-Wirkung) |
-| `rollback` | ja | ja | nein |
-| `concurrent_cursors` | nein | ja | nein |
+| Fähigkeit | SQLite | PostgreSQL | OData V4 | Datei |
+|---|---|---|---|---|
+| `select_simple` (S1) | ja | ja | ja | ja |
+| `where_compare`, `between`, `in_list`, `and_or_not` | ja | ja | ja | ja |
+| `like` | ja | ja | eingeschränkt | nein |
+| `order_by` | ja | ja | ja | ja |
+| `limit`, `single` | ja | ja | ja | ja (`single`), nein (`limit`) |
+| `insert`, `delete`, `update_by_key` | ja | ja | ja | ja (`insert`), nein (`delete`, `update_by_key`) |
+| `update_by_set`, `delete_by_set` (Mengenänderung) | ja | ja | nein | nein |
+| `modify` | ja | ja | eingeschränkt | nein |
+| `join_inner`, `join_left` | ja | ja | nein (S3) | – |
+| `aggregate`, `group_by`, `having` | ja | ja | nein (S3) | – |
+| `subquery` (S4) | ja | ja | nein | – |
+| `commit` | ja | ja | ja (ohne Rückgängig-Wirkung) | ja |
+| `rollback` | ja | ja | nein | ja |
+| `concurrent_cursors` | nein | ja | nein | nein |
 
 Die Matrix ist eine Vorgabe für die Umsetzung. Die genaue Ausprägung je Service steht in dessen Dokumentation
 und wird vom Adapter gemeldet, nicht vom Compiler angenommen.
@@ -621,11 +670,15 @@ Offen: Ein Abgleich am Quelltext des SAP-Systems über ADT fand nicht statt, wei
 | Ausnahmeklasse `CX_SY_OPEN_SQL_DB` | nicht umgesetzt. Datenbankfehler sind Laufzeitfehler. Die Dublette bei `INSERT FROM TABLE` ohne `ACCEPTING` ist ein Laufzeitfehler mit Text `duplicate key` | Der Ausnahmemechanismus trägt das ohne Umbau nicht |
 | Trace | Umgebungsvariable `ABAPC_TRACE_SQL` statt Option `--trace-sql` | Programme nehmen keine Argumente |
 | Konfigurationsmodul | `abap-compiler` hängt von `abap-rt` ab (Konfiguration und Fähigkeiten). `abap-sql-ir` bleibt frei von TOML-Abhängigkeiten | Keine zweite Konfigurationsdefinition |
-| Fähigkeitsprüfung zur Übersetzungszeit | SQLite vollständig. `extern` erst zur Laufzeit. `postgres` und `odata` sind Übersetzungsfehler ("not implemented in this version") | Adapter sind in Phase 1 und 2 nur SQLite und extern |
+| Fähigkeitsprüfung zur Übersetzungszeit | SQLite und Datei (`file`, einschließlich Layoutprüfung) vollständig. `extern` erst zur Laufzeit. `postgres` und `odata` sind Übersetzungsfehler ("not implemented in this version") | Adapter sind in Phase 1 und 2 nur SQLite und extern |
 | Crate `abap-sql-ir` | eigenes Crate, nur Serde-Typen | Gemeinsame IR für Compiler und Laufzeit ohne Duplikat |
 | `LIKE` | case-sensitiv (GLOB-Übersetzung, Metazeichen als Daten). Vorher in Phase 1 case-insensitiv | ABAP-Semantik. Beabsichtigte Änderung |
 | `ESCAPE` in `LIKE` | Übersetzungsfehler | nicht im Umfang |
 | `INSERT` mit Spaltenliste, `UPDATE … FROM TABLE` | Übersetzungsfehler | nicht im Umfang |
+| Datei-Adapter (FR-022): Satzaufbau | Der Übersetzungslauf gibt das Layout aus der DDIC in die IR (`layout`). Die Laufzeit prüft die Datei beim ersten Zugriff dagegen. Die Datei hat keinen eigenen Satzaufbau in der Konfiguration | Festlegung des Auftraggebers (Satzdefinition aus `TABL`) |
+| Datei-Adapter (FR-022): Konfigurationsform | `[connections.<NAME>] adapter = "file"`, `path` (Pflicht), `max_bytes` (optional). `[tables.<DDIC>]` mit `connection`, `target` optional. Eine Datei-Verbindung bedient genau eine Tabelle. Die Skizze `[[db.file]]` aus FR-022 entfällt | Die Konfiguration kennt bereits Verbindungen und Tabellen (Abschnitt 9) |
+| Datei-Adapter (FR-022): Typen | Stufe 1 nur `C`, `N`, `D`, `T`. `CLNT`, `LANG`, `CUKY`, `UNIT` sind im Compiler Zeichenfelder und zählen als `C` (`MANDT` ist damit eine normale Spalte, Abschnitt 4.4) | Festlegung des Auftraggebers (Stufe 3 steht aus) |
+| Datei-Adapter (FR-022): Prüfung der Zahlenfelder | Beim Lesen wird geprüft, dass `N`, `D` und `T` nur Ziffern enthalten. Der Auftrag nennt die Prüfung nur für das Schreiben | Ohne Prüfung wäre der Vergleich mit Ziffern nicht definiert |
 
 ### 18.2 Annahmen, nicht gegen den ABAP-Standard belegt
 
@@ -640,6 +693,21 @@ Offen: Ein Abgleich am Quelltext des SAP-Systems über ADT fand nicht statt, wei
 - `SY-DBCNT` bei `SELECT … ENDSELECT`: 0 vor der Schleife. Während der Schleife zählt es die gelesenen Zeilen. Nach dem Ende steht die Gesamtzahl, auch wenn der Körper weitere Datenbankanweisungen ausführt (Akzeptanzfälle `m12_sql_loop_dbcnt_empty`, `m12_sql_loop_dbcnt_nested`).
 - Struktur-Zuordnung bei `INSERT`/`UPDATE FROM`/`DELETE FROM`/`MODIFY` mit Work Area: nach Position, gleiche Anzahl und Art der Komponenten.
 - Rollback: Offene LUWs werden bei `sql::fail`, `LEAVE PROGRAM` und Programmende zurückgerollt. Andere Laufzeitfehler (z. B. Division durch 0) rollen nicht zurück. SQLite stellt das beim nächsten Öffnen über das Journal wieder her. Nicht getestet.
+- Datei-Adapter (FR-022), Zeichenfelder im Vergleich: nachgestellte Leerzeichen werden ignoriert, der kürzere Operand
+  wird rechts mit Leerzeichen aufgefüllt. Für ABAP-Relationen ist die Blank-Regel belegt. Die Anwendung auf Open SQL
+  ist Annahme.
+- Datei-Adapter, `N`, `D`, `T` im Vergleich: Der andere Operand muss aus Ziffern bestehen und darf nicht länger als die
+  Spalte sein. Nachgestellte Leerzeichen zählen dabei nicht. Er wird links mit `0` auf die Spaltenlänge gebracht, dann
+  ist der Vergleich ein Textvergleich. Sonst Laufzeitfehler `comparison of ... is not defined for the file adapter`.
+  Nicht belegt.
+- Datei-Adapter, `BETWEEN`: Grenzen eingeschlossen. `IN (…)`: wie eine Kette von `=` mit `OR`.
+- Datei-Adapter, `ORDER BY`: Vergleich nach Unicode-Skalarwerten des gespeicherten Textes, ohne Kollation, stabile
+  Sortierung. Ohne `ORDER BY` ist die Reihenfolge die der Datei, danach die gepufferten Sätze in Reihenfolge des `INSERT`.
+- Datei-Adapter, `SELECT SINGLE` mit mehreren Treffern: der erste Treffer in Dateireihenfolge, gepufferte Sätze zuletzt.
+- Datei-Adapter, Dublette: Vergleich der Schlüsselfelder nach Auffüllung. `AB` und `AB ` sind gleich. Nicht belegt.
+- Datei-Adapter, `ENDSELECT`: der Cursor läuft über eine Momentaufnahme der Treffer, die beim Öffnen entsteht.
+- Datei-Adapter, fehlende Datei: Ein `INSERT` legt sie beim `COMMIT WORK` an, nicht beim ersten `INSERT`. Ein `SELECT`
+  ohne Datei ist ein Fehler, auch wenn die LUW schon Sätze gepuffert hat.
 
 ### 18.3 Offene Punkte
 
@@ -650,3 +718,9 @@ Offen: Ein Abgleich am Quelltext des SAP-Systems über ADT fand nicht statt, wei
 - **Testlauf:** `cargo test -p abap-compiler` baut die Laufzeit-Bibliothek `abap_rt.lib` nicht neu. Vor dem Akzeptanzlauf muss `cargo build -p abap-rt` laufen. Sonst prüfen die Fälle gegen alten Code. Bei einem Fehlschlag zuerst diesen Schritt wiederholen.
 - Offen aus dem Review, vorbestehend und nicht SQL-spezifisch: Eine ungefangene Ausnahme (`RAISE EXCEPTION` ohne `TRY`) endet mit Exit 0 ohne Meldung. Die Spezifikation (Abschnitt 10) verlangt einen Laufzeitfehler.
 - Offen: DATS- und TIMS-Prüfung beim Lesen (Abschnitt 11) und Surrogatpaare, die am Feldende zerschnitten werden.
+- Datei-Adapter (FR-022): Keine Sperre. Gleichzeitige Schreiber sind nur durch die erneute Prüfung beim `COMMIT WORK`
+  abgefangen. Scheitert das Anhängen mitten im Schreiben (Plattenfehler), kann die Datei einen Teilsatz enthalten. Das
+  wird nicht erkannt.
+- Datei-Adapter (FR-022): Keine Pufferbegrenzung in Stufe 1. Sehr viele `INSERT` in einer LUW belegen Speicher.
+- Datei-Adapter (FR-022): Zeichen außerhalb der BMP zählen in der Datei als ein Zeichen. Die Laufzeit zählt Zeichenfelder
+  in UTF-16-Einheiten. Ein Surrogatpaar am Feldende ist deshalb nicht geklärt.

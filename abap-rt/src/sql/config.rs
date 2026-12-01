@@ -13,12 +13,16 @@ use serde::Deserialize;
 pub const CONFIG_ENV: &str = "ABAPC_DB_CONFIG";
 /// Standard-Zeitlimit des externen Adapters in Millisekunden.
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+/// Standard-Obergrenze einer Datendatei des Datei-Adapters in Bytes (16 MiB, `max_bytes`).
+pub const DEFAULT_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Art eines Adapters aus `connections.<NAME>.adapter`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdapterKind {
     Sqlite,
     External,
+    /// Datei mit festem Satzaufbau, eine Tabelle je Verbindung (`doc/sql-spezifikation.md`, Abschnitt 7.4)
+    File,
     /// Nur lesbar, in Phase 1 nicht implementiert.
     Postgres,
     /// Nur lesbar, in Phase 1 nicht implementiert.
@@ -31,6 +35,7 @@ impl AdapterKind {
         match self {
             AdapterKind::Sqlite => "sqlite",
             AdapterKind::External => "extern",
+            AdapterKind::File => "file",
             AdapterKind::Postgres => "postgres",
             AdapterKind::Odata => "odata",
         }
@@ -43,12 +48,14 @@ pub struct ConnectionConfig {
     /// Name wie in der Konfiguration (für Meldungen).
     pub name: String,
     pub kind: AdapterKind,
-    /// SQLite-Datei, absolut oder relativ zur Konfigurationsdatei aufgelöst.
+    /// SQLite-Datei oder Datendatei des Datei-Adapters, absolut oder relativ zur Konfigurationsdatei aufgelöst.
     pub path: Option<PathBuf>,
     /// Adapterprogramm, relativ zur Konfigurationsdatei aufgelöst, wenn nicht absolut.
     pub command: Option<PathBuf>,
     pub args: Vec<String>,
     pub timeout_ms: u64,
+    /// Obergrenze der Dateigröße in Bytes beim Datei-Adapter (`max_bytes`, Standard `DEFAULT_MAX_BYTES`).
+    pub max_bytes: u64,
 }
 
 /// Abbildung einer DDIC-Tabelle auf das Ziel.
@@ -99,12 +106,14 @@ struct RawConnection {
     #[serde(default)]
     args: Vec<String>,
     timeout_ms: Option<u64>,
+    max_bytes: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
 struct RawTable {
     connection: String,
-    target: String,
+    /// Tabellenname im Ziel. Beim Datei-Adapter optional (Standard: DDIC-Name in Kleinbuchstaben).
+    target: Option<String>,
     #[serde(default)]
     columns: BTreeMap<String, String>,
     #[serde(default)]
@@ -132,16 +141,32 @@ impl Config {
             let kind = match conn.adapter.as_str() {
                 "sqlite" => AdapterKind::Sqlite,
                 "extern" => AdapterKind::External,
+                "file" => AdapterKind::File,
                 "postgres" => AdapterKind::Postgres,
                 "odata" => AdapterKind::Odata,
                 other => return Err(format!("unknown adapter '{other}' for connection {name}")),
             };
             let path = match (kind, conn.path) {
-                (AdapterKind::Sqlite, Some(p)) => Some(resolve_path(dir, &p)),
-                (AdapterKind::Sqlite, None) => {
-                    return Err(format!("connection {name} needs a path for adapter sqlite"))
+                (AdapterKind::Sqlite | AdapterKind::File, Some(p)) => Some(resolve_path(dir, &p)),
+                (AdapterKind::Sqlite | AdapterKind::File, None) => {
+                    return Err(format!(
+                        "connection {name} needs a path for adapter {}",
+                        kind.as_str()
+                    ))
                 }
                 _ => None,
+            };
+            let max_bytes = match (kind, conn.max_bytes) {
+                (AdapterKind::File, Some(0)) => {
+                    return Err(format!("max_bytes of connection {name} must be at least 1"))
+                }
+                (AdapterKind::File, Some(bytes)) => bytes,
+                (_, Some(_)) => {
+                    return Err(format!(
+                        "max_bytes is only supported by adapter file (connection {name})"
+                    ))
+                }
+                (_, None) => DEFAULT_MAX_BYTES,
             };
             let command = match (kind, conn.command) {
                 (AdapterKind::External, Some(c)) => Some(resolve_path(dir, &c)),
@@ -159,14 +184,23 @@ impl Config {
                 command,
                 args: conn.args,
                 timeout_ms: conn.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
+                max_bytes,
             };
             config.connections.insert(name.to_uppercase(), connection);
         }
         for (ddic, table) in raw.tables {
-            if !is_identifier(&table.target) {
+            // Beim Datei-Adapter ist das Ziel optional. Der Standard ist der DDIC-Name in Kleinbuchstaben.
+            let file_connection = config
+                .connection(&table.connection)
+                .is_some_and(|c| c.kind == AdapterKind::File);
+            let target = match (table.target, file_connection) {
+                (Some(target), _) => target,
+                (None, true) => ddic.to_lowercase(),
+                (None, false) => return Err(format!("table {ddic} needs a target")),
+            };
+            if !is_identifier(&target) {
                 return Err(format!(
-                    "invalid target table name '{}' for table {ddic}",
-                    table.target
+                    "invalid target table name '{target}' for table {ddic}"
                 ));
             }
             let mut columns = HashMap::new();
@@ -181,11 +215,35 @@ impl Config {
             let entry = TableConfig {
                 ddic: ddic.to_uppercase(),
                 connection: table.connection,
-                target: table.target,
+                target,
                 columns,
                 key: table.key,
             };
             config.tables.insert(ddic.to_uppercase(), entry);
+        }
+        // Eine Datei-Verbindung bedient genau eine Tabelle (Spezifikation, Abschnitt 7.4). Sonst wäre unklar,
+        // welche Datei zu welcher Tabelle gehört.
+        let mut files: Vec<&ConnectionConfig> = config
+            .connections
+            .values()
+            .filter(|c| c.kind == AdapterKind::File)
+            .collect();
+        files.sort_by(|a, b| a.name.cmp(&b.name));
+        for connection in files {
+            let mut served: Vec<&str> = config
+                .tables
+                .values()
+                .filter(|t| t.connection.eq_ignore_ascii_case(&connection.name))
+                .map(|t| t.ddic.as_str())
+                .collect();
+            served.sort();
+            if served.len() > 1 {
+                return Err(format!(
+                    "file connection {} serves more than one table ({}); use one file connection per table",
+                    connection.name,
+                    served.join(", ")
+                ));
+            }
         }
         Ok(config)
     }
@@ -512,5 +570,90 @@ key = ["CARRID", "CONNID"]
         assert!(!is_identifier("a\"b"));
         assert!(!is_identifier("a b"));
         assert!(!is_identifier("a-b"));
+    }
+
+    #[test]
+    fn file_connection_serving_two_tables_is_a_configuration_error() {
+        let dir = unique_dir("file-two");
+        let text = "[connections.F]\nadapter = \"file\"\npath = \"zflug.txt\"\n\
+                    [tables.ZFLUG]\nconnection = \"F\"\n\
+                    [tables.ZKUNDE]\nconnection = \"f\"\n";
+        let err = Config::from_toml(text, &dir).unwrap_err();
+        assert!(err.contains("serves more than one table"), "{err}");
+        assert!(err.contains("ZFLUG, ZKUNDE"), "{err}");
+    }
+
+    #[test]
+    fn file_connection_with_one_table_is_accepted_and_target_defaults_to_ddic_name() {
+        let dir = unique_dir("file-one");
+        let text = "[connections.F]\nadapter = \"file\"\npath = \"zflug.txt\"\n\
+                    [tables.ZFLUG]\nconnection = \"F\"\n";
+        let config = Config::from_toml(text, &dir).expect("parses");
+        let table = config.table("ZFLUG").expect("table");
+        assert_eq!(table.target, "zflug");
+        assert_eq!(config.connection("F").unwrap().kind, AdapterKind::File);
+    }
+
+    #[test]
+    fn file_connection_path_is_resolved_against_configuration_directory() {
+        let dir = unique_dir("file-path");
+        let text = "[connections.F]\nadapter = \"file\"\npath = \"daten/zflug.txt\"\n";
+        let config = Config::from_toml(text, &dir).expect("parses");
+        assert_eq!(
+            config.connection("F").unwrap().path,
+            Some(dir.join("daten/zflug.txt"))
+        );
+    }
+
+    #[test]
+    fn file_connection_without_path_is_an_error() {
+        let dir = unique_dir("file-no-path");
+        let err = Config::from_toml("[connections.F]\nadapter = \"file\"\n", &dir).unwrap_err();
+        assert!(err.contains("needs a path for adapter file"), "{err}");
+    }
+
+    #[test]
+    fn file_max_bytes_defaults_to_sixteen_mebibytes() {
+        let dir = unique_dir("file-max-default");
+        let config = Config::from_toml(
+            "[connections.F]\nadapter = \"file\"\npath = \"a.txt\"\n",
+            &dir,
+        )
+        .expect("parses");
+        assert_eq!(config.connection("F").unwrap().max_bytes, 16_777_216);
+    }
+
+    #[test]
+    fn file_max_bytes_can_be_overridden() {
+        let dir = unique_dir("file-max-set");
+        let text = "[connections.F]\nadapter = \"file\"\npath = \"a.txt\"\nmax_bytes = 4096\n";
+        let config = Config::from_toml(text, &dir).expect("parses");
+        assert_eq!(config.connection("F").unwrap().max_bytes, 4096);
+    }
+
+    #[test]
+    fn file_max_bytes_of_zero_is_rejected() {
+        let dir = unique_dir("file-max-zero");
+        let text = "[connections.F]\nadapter = \"file\"\npath = \"a.txt\"\nmax_bytes = 0\n";
+        let err = Config::from_toml(text, &dir).unwrap_err();
+        assert!(err.contains("must be at least 1"), "{err}");
+    }
+
+    #[test]
+    fn max_bytes_on_other_adapters_is_rejected() {
+        let dir = unique_dir("max-other");
+        let text =
+            "[connections.DEFAULT]\nadapter = \"sqlite\"\npath = \"a.sqlite\"\nmax_bytes = 10\n";
+        let err = Config::from_toml(text, &dir).unwrap_err();
+        assert!(err.contains("only supported by adapter file"), "{err}");
+    }
+
+    #[test]
+    fn sqlite_table_without_target_is_still_an_error() {
+        let dir = unique_dir("sqlite-no-target");
+        let text = "[connections.DEFAULT]\nadapter = \"sqlite\"\npath = \"a.sqlite\"\n\
+                    [tables.ZFLUG]\nconnection = \"DEFAULT\"\n";
+        let err = Config::from_toml(text, &dir).unwrap_err();
+        assert!(err.contains("needs a target"), "{err}");
     }
 }

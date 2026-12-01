@@ -6,6 +6,8 @@
 //! - `input.keys` und `expected_screen.txt`: Dynpro-Fälle. Eingabeskript und Gitterabzüge der Headless-Laufzeit
 //! - `db.sql`: Datenbank-Fall. Die Datenbank wird vor der Übersetzung angelegt und mit `--db-config` geprüft
 //! - `db-config.toml`: Konfiguration, die `abapc` mit `--db-config` prüft (ohne `db.sql`)
+//! - `data/` und `db-config.toml` mit `adapter = "file"`: Datei-Fall (FR-022). `data/` enthält die Ausgangsdatei(en)
+//!   der Verbindung. Beides wird je Lauf in das Arbeitsverzeichnis des Falls kopiert, der Lauf schreibt nie in den Fallordner.
 //! - `ddic/`: DDIC-Fall. Verzeichnis mit abapGit-XML (`*.doma.xml`, `*.dtel.xml`, `*.tabl.xml`, `*.ttyp.xml`), geht an `abapc --ddic`
 //! - `src/`: Klassen-Fall (FR-008). Verzeichnis mit abapGit-Quellen (`*.clas.abap`, `*.intf.abap`), geht an `abapc --src`
 //! - `sources/`: Mehrquellen-Fall (FR-009). Jedes Unterverzeichnis ist eine Quelle für DDIC und Klassen, geht an `abapc --source`
@@ -67,6 +69,28 @@ fn prepare_database(dir: &Path, name: &str, work: &Path) -> Result<PathBuf, Stri
     Ok(path)
 }
 
+/// Richtet einen Datei-Fall ein (`data/` mit den Dateien der Verbindung, `db-config.toml` mit `adapter = "file"`).
+/// Beides wird in ein Arbeitsverzeichnis des Falls kopiert, bei jedem Lauf neu. So schreibt der Lauf nie in den
+/// Fallordner. Der Pfad der Datei in der Konfiguration ist relativ zur Konfiguration, daher `data/...`.
+/// Liefert den Pfad der kopierten Konfiguration.
+fn prepare_file_data(dir: &Path, name: &str, work: &Path) -> Result<PathBuf, String> {
+    let case_work = work.join(format!("{name}_files"));
+    let _ = fs::remove_dir_all(&case_work);
+    let data_work = case_work.join("data");
+    fs::create_dir_all(&data_work).map_err(|e| format!("{}: {e}", data_work.display()))?;
+    let entries = fs::read_dir(dir.join("data")).map_err(|e| format!("data: {e}"))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("data: {e}"))?;
+        if entry.path().is_file() {
+            let target = data_work.join(entry.file_name());
+            fs::copy(entry.path(), &target).map_err(|e| format!("{}: {e}", target.display()))?;
+        }
+    }
+    let config = case_work.join("db-config.toml");
+    fs::copy(dir.join("db-config.toml"), &config).map_err(|e| format!("db-config.toml: {e}"))?;
+    Ok(config)
+}
+
 fn run_case(dir: &Path, work: &Path) -> Result<(), String> {
     let name = dir.file_name().unwrap().to_string_lossy().to_string();
     let exe = work.join(format!("{name}.exe"));
@@ -74,10 +98,13 @@ fn run_case(dir: &Path, work: &Path) -> Result<(), String> {
     let _ = fs::remove_file(&exe);
 
     // Datenbank-Fall: `db.sql` wird vor der Übersetzung ausgeführt, die Konfiguration geht an `abapc`
-    // (`--db-config`) und an den Lauf (`ABAPC_DB_CONFIG`). Ohne `db.sql` prüft `abapc` die Datei
-    // `db-config.toml` des Falls, falls sie existiert (z. B. für eine Verbindung, die nicht umgesetzt ist).
+    // (`--db-config`) und an den Lauf (`ABAPC_DB_CONFIG`). Datei-Fall: `data/` und `db-config.toml` werden in das
+    // Arbeitsverzeichnis kopiert und dort benutzt. Ohne beides prüft `abapc` die Datei `db-config.toml` des
+    // Falls, falls sie existiert (z. B. für eine Verbindung, die nicht umgesetzt ist).
     let config = if dir.join("db.sql").exists() {
         Some(prepare_database(dir, &name, work)?)
+    } else if dir.join("data").is_dir() {
+        Some(prepare_file_data(dir, &name, work)?)
     } else {
         None
     };

@@ -83,6 +83,31 @@ impl Capabilities {
         }
     }
 
+    /// Fähigkeiten des Datei-Adapters (`doc/sql-spezifikation.md`, Abschnitt 7.4): Lesen mit Filter, Sortierung,
+    /// `INSERT`, `COMMIT WORK` und `ROLLBACK WORK` (Pufferlogik). Ohne `LIKE`, `UP TO`, Änderung und Löschen.
+    pub fn file() -> Capabilities {
+        Capabilities {
+            select: true,
+            single: true,
+            where_clause: true,
+            between: true,
+            in_list: true,
+            like: false,
+            and_or_not: true,
+            order_by: true,
+            limit: false,
+            insert: true,
+            update_by_key: false,
+            update_by_set: false,
+            delete: false,
+            delete_by_set: false,
+            modify: false,
+            commit: true,
+            rollback: true,
+            concurrent_cursors: false,
+        }
+    }
+
     /// Liest die Fähigkeiten aus einem JSON-Objekt. Fehlende oder nicht-boolesche Schlüssel gelten als `false`.
     pub fn from_json(value: &serde_json::Value) -> Capabilities {
         let flag = |name: &str| value.get(name).and_then(|v| v.as_bool()).unwrap_or(false);
@@ -352,6 +377,7 @@ mod tests {
             ir_version: IR_VERSION,
             line: 4,
             connection: "DEFAULT".into(),
+            layout: None,
             op,
         }
     }
@@ -573,6 +599,49 @@ mod tests {
         assert!(caps.insert && caps.delete_by_set);
         assert!(!caps.modify, "non-boolean flags count as missing");
         assert!(!caps.update_by_key);
+    }
+
+    #[test]
+    fn file_capabilities_accept_reads_and_insert_and_name_every_other_gap() {
+        let caps = Capabilities::file();
+        let read = request(select(
+            ResultMode::Table,
+            Some(compare(col("carrid"), text("LH"))),
+            true,
+            None,
+        ));
+        assert!(missing_capabilities(&caps, &read).is_empty());
+        let insert = request(SqlOp::Insert(InsertOp {
+            table: "ZFLUG".into(),
+            rows: row_source(RowMode::Single),
+            accepting_duplicate_keys: false,
+        }));
+        assert!(missing_capabilities(&caps, &insert).is_empty());
+        let limited = request(select(ResultMode::Table, None, false, Some(5)));
+        assert_eq!(missing_capabilities(&caps, &limited), vec!["limit"]);
+        let like = request(select(
+            ResultMode::Table,
+            Some(Expr::Like {
+                value: Box::new(col("carrid")),
+                pattern: Box::new(text("L%")),
+            }),
+            false,
+            None,
+        ));
+        assert_eq!(missing_capabilities(&caps, &like), vec!["like"]);
+        let by_set = request(update(
+            None,
+            Some(compare(col("carrid"), Expr::Param { index: 0 })),
+        ));
+        assert_eq!(missing_capabilities(&caps, &by_set), vec!["update_by_set"]);
+        let by_key = request(update(Some(row_source(RowMode::Single)), None));
+        assert_eq!(missing_capabilities(&caps, &by_key), vec!["update_by_key"]);
+        let modify = request(SqlOp::Modify(ModifyOp {
+            table: "ZFLUG".into(),
+            rows: row_source(RowMode::Single),
+        }));
+        assert_eq!(missing_capabilities(&caps, &modify), vec!["modify"]);
+        assert!(!caps.concurrent_cursors);
     }
 
     #[test]

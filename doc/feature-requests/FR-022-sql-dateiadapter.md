@@ -1,9 +1,9 @@
 # FR-022: SQL-Dateiadapter mit fester Satzdefinition (nur `SELECT` und `INSERT`)
 
-Status: offen (Plan, 2026-12-01)
+Status: umgesetzt (Stufe 1 und 2), Stand 2026-12-01. Stufe 3 (`INT4`, `DEC`) ist nicht umgesetzt.
 Beispiel: keines direkt. Ziel: kleine Dateien als Datenbank für Programme ohne Datenbankserver.
 Stelle im Beispiel: keine.
-Bezug: `doc/sql-spezifikation.md`, Abschnitte 6.1 (Adapter-Vertrag), 7 (Adapter), 8 (Fähigkeiten), 9 (Konfiguration).
+Bezug: `doc/sql-spezifikation.md`, Abschnitte 6.1 (Adapter-Vertrag), 7.4 (Dateiadapter), 8 (Fähigkeiten), 9 (Konfiguration), 18 (Abweichungen und Annahmen).
 
 ## Problem
 
@@ -13,81 +13,114 @@ Satzaufbau, die komplett im Speicher gehalten wird. Abfragen sind `SELECT`, Änd
 
 ## Festlegungen des Nutzers (2026-12-01)
 
-1. **Zeichen, nicht Bytes:** Die Feldbreiten zählen Zeichen. Die Datei ist UTF-8.
-2. **Zeilenende:** Jeder Satz endet mit LF. In einem Satz darf kein LF stehen. Keine Binärdaten in der Datei.
-3. **Kleine Dateien:** Die gesamte Datei wird beim Öffnen in den Speicher gelesen. Eine Obergrenze ist nötig (Vorschlag: 16 MB, konfigurierbar).
+1. **Zeichen, nicht Bytes:** Die Feldbreiten zählen Zeichen. Die Datei ist UTF-8. Umgesetzt.
+2. **Zeilenende:** Jeder Satz endet mit LF. Steuerzeichen außer LF sind nicht erlaubt, also auch kein CR und kein TAB.
+   Keine Binärdaten. Eine letzte Zeile ohne LF ist ein Fehler. Umgesetzt.
+3. **Kleine Dateien:** Die Datei wird beim ersten Zugriff gelesen und im Speicher gehalten. Obergrenze 16 MiB,
+   in der Konfiguration mit `max_bytes` überschreibbar. Umgesetzt.
+4. **Fehlende Datei:** `SELECT` ist ein Laufzeitfehler mit Pfad. `INSERT` legt die Datei an. Projektfestlegung (kein
+   ABAP-Standard). Umgesetzt mit dem Zusatz, dass `INSERT` die Datei beim `COMMIT WORK` anlegt, nicht schon beim ersten
+   `INSERT`. Das Elternverzeichnis muss existieren.
+5. **Größe:** 16 MiB Standard, je Verbindung mit `max_bytes` änderbar. Die Größe wird vor dem Lesen per Metadaten geprüft.
+   Überschreitung ist ein Laufzeitfehler mit Pfad. Umgesetzt.
+6. **Pufferung:** `INSERT` geht in einen Puffer je Verbindung bis `COMMIT WORK`. `ROLLBACK WORK` verwirft ihn. Der
+   Puffer ist in derselben LUW sichtbar. Ein Programmende ohne `COMMIT` verwirft ihn. `COMMIT WORK` prüft die Datei
+   erneut, hängt die Sätze an und ruft `sync_all` auf. Keine Pufferbegrenzung in Stufe 1 (siehe offene Punkte).
+   Umgesetzt.
+7. **Nicht im Umfang:** `UPDATE`, `DELETE`, `MODIFY`, `JOIN`, Aggregate, `LIKE`, `UP TO`. Die Fähigkeiten stehen in
+   `Capabilities::file()`. Die Übersetzungsprüfung meldet fehlende Fähigkeiten als Übersetzungsfehler. Umgesetzt.
+8. **Konfiguration:** Form siehe Abschnitt „Abweichungen“. Schlüssel für Dubletten kommen aus dem Layout (`KEYFLAG`).
+   Umgesetzt.
+9. **Lesen (Stufe 1):** `SELECT SINGLE`, `SELECT … ENDSELECT` (Cursor), `SELECT … INTO TABLE`, `WHERE` mit `=`, `<>`,
+   `<`, `>`, `<=`, `>=`, `BETWEEN`, `IN`, `AND`, `OR`, `NOT`, `ORDER BY` aufsteigend und absteigend. Umgesetzt.
+10. **Schreiben (Stufe 2):** `INSERT` einzeln und `INSERT FROM TABLE`. Dublette wie im SQLite-Adapter (Spezifikation,
+    Abschnitt 18.1): Einzelsatz `SY-SUBRC` 4 ohne Ausnahme, `FROM TABLE` ohne `ACCEPTING` Laufzeitfehler `duplicate key`,
+    mit `ACCEPTING` `SY-SUBRC` 4. Umgesetzt.
+11. **Stufe 3** (`INT4`, `DEC`) nicht umsetzen. Nicht umgesetzt.
 
 ## Satzdefinition
 
-- Die Felder und ihre Reihenfolge kommen aus der DDIC-Tabelle (`TABL`). Der Adapter bildet sie nicht selbst ab.
-- Feldbreite in Zeichen = Länge des DDIC-Feldes (`CHAR n` → n Zeichen, `NUMC n` → n Ziffern, `DATS` → 8, `TIMS` → 6).
-- Jeder Satz hat genau die Summe der Feldbreiten in Zeichen. Ein Satz mit mehr oder weniger Zeichen ist ein Fehler
-  beim Lesen (mit Zeilennummer).
-- Zeichenfelder sind rechts mit Leerzeichen aufgefüllt (wie in ABAP). `NUMC` ist links mit `0` aufgefüllt.
-- Andere Typen (`INT4`, `DEC`, `FLTP`, `CURR`) sind in Stufe 1 nicht im Umfang. Übersetzungsfehler.
-- Schlüssel: Die Schlüsselfelder der Tabelle (`KEY`) werden für das Duplikat-Prüfen beim `INSERT` genutzt.
+- Felder und Reihenfolge stehen in der DDIC-Tabelle (`TABL`). Der Übersetzungslauf gibt sie zusammen mit den
+  Schlüsselfeldern (`KEYFLAG`) als `layout` in die SQL-IR. Die Laufzeit übernimmt es und prüft die Datei dagegen.
+- Breite in Zeichen: `C` = Länge, `N` = Ziffern, `D` = 8, `T` = 6.
+- Jeder Satz hat genau die Summe der Breiten. Abweichende Längen sind ein Laufzeitfehler mit Zeilennummer.
+- Auffüllung: `C` rechts mit Leerzeichen, `N` links mit `0`, `D` und `T` links mit `0`. Leer ist bei `D` `00000000`,
+  bei `T` `000000`. Leer bei `N` und Nicht-Ziffern sind Fehler.
+- Typen außer `C`, `N`, `D`, `T` (also `INT4`, `DEC`, `FLTP`, `STRG`) verhindern das Layout. Eine Anweisung auf
+  diese Tabelle ist dann ein Übersetzungsfehler.
 
 ## Datei-Prüfung (Binärdaten ausschließen)
 
-Beim Öffnen wird die gesamte Datei geprüft. Fehler sind Laufzeitfehler mit Pfad und Zeilennummer:
+Beim ersten Zugriff und vor jedem `COMMIT WORK` wird die gesamte Datei geprüft. Fehler sind Laufzeitfehler mit Pfad und
+Zeilennummer:
 
 - Keine gültige UTF-8-Kodierung.
-- Steuerzeichen U+0000 bis U+001F außer LF, sowie U+007F. Also auch CR und TAB.
-- Falsche Zeichenzahl je Satz.
-- Datei größer als die Obergrenze.
+- Steuerzeichen U+0000 bis U+001F außer LF, sowie U+007F.
+- Falsche Zeichenzahl je Satz. Eine letzte Zeile ohne LF.
+- Datei größer als `max_bytes`.
+- Nicht-Ziffern in `N`, `D`, `T` (Festlegung, siehe Spezifikation, Abschnitt 18.1).
 
-Diese Prüfung läuft auch vor dem Schreiben nach dem Puffern, damit beim `INSERT` kein ungültiger Satz entsteht.
+## Abweichungen von der Skizze (Festlegungen der Umsetzung)
 
-## Umfang
+- **Konfiguration (Festlegung 8):** Die Konfiguration kennt bereits `connections` und `tables`. Deshalb statt
+  `[[db.file]]`:
 
-- `SELECT SINGLE` (Schlüssel vollständig angegeben oder nicht), `SELECT … ENDSELECT` als Cursor über den
-  Adapter-Vertrag (Abschnitt 6.2), `SELECT … INTO TABLE`.
-- `WHERE` mit `=`, `<>`, `<`, `>`, `<=`, `>=`, `BETWEEN`, `IN`, `AND`, `OR`, `NOT`. Vergleiche wie in ABAP
-  (Zeichenfelder mit Leerzeichen-Auffüllung).
-- `ORDER BY` für Spalten der Tabelle, aufsteigend und absteigend.
-- `INSERT` einzeln und `INSERT FROM TABLE`. Duplikat: `SY-SUBRC` 4 bei `ACCEPTING DUPLICATE KEYS`, sonst Laufzeitfehler
-  (wie SQLite-Adapter, Abschnitt 18.1).
+  ```toml
+  [connections.ZFLUGDATEI]
+  adapter = "file"
+  path = "data/zflug.txt"
+  max_bytes = 16777216        # optional
 
-**Nicht im Umfang:** `UPDATE`, `DELETE`, `MODIFY` (Übersetzungsfehler, weil die Fähigkeit fehlt), `JOIN`,
-Aggregate, `GROUP BY`, Unterabfragen, `LIKE`-Escape.
+  [tables.ZFLUG]
+  connection = "ZFLUGDATEI"   # target entfällt bei file
+  ```
+
+  Eine Datei-Verbindung bedient genau eine Tabelle. Mehr ist ein Konfigurationsfehler beim Laden.
+- **Layout-Übergabe:** Der Compiler liefert das Layout in der IR. Die Laufzeit hat keine eigene Layoutdatei und keine
+  zweite Definition der Tabelle.
+- **Zusätzliche Festlegungen:** Das Schlüssel-Kennzeichen gilt auch für Felder eines `.INCLUDE`. `CLNT`, `LANG`, `CUKY`
+  und `UNIT` zählen als `C`, weil der Compiler sie als Zeichenfelder führt. Der Compiler prüft das Layout
+  zur Übersetzungszeit (mit `--db-config`). Die Laufzeit prüft die Datei beim ersten Zugriff gegen das Layout.
 
 ## Transaktionen (LUW)
 
 - `INSERT` schreibt in einen Puffer je Verbindung.
-- `SELECT` in derselben LUW sieht den Puffer (Lesen eigener Schreibvorgänge).
-- `COMMIT WORK`: Puffer wird an die Datei angehängt und mit `fsync` gesichert, dann geleert.
+- `SELECT` in derselben LUW sieht den Puffer (Lesen eigener Schreibvorgänge). Die Sätze des Puffers kommen nach den
+  Dateisätzen.
+- `COMMIT WORK`: Puffer wird an die Datei angehängt und mit `sync_all` gesichert, dann geleert.
 - `ROLLBACK WORK`: Puffer wird verworfen.
-- Ein Programmende ohne `COMMIT` verwirft den Puffer. Das folgt Abschnitt 18.2 der SQL-Spezifikation.
+- Ein Programmende ohne `COMMIT` verwirft den Puffer (Spezifikation, Abschnitt 18.2).
 - Die Fähigkeit `rollback` ist „ja“ (Pufferlogik), `concurrent_cursors` ist „nein“.
-
-## Konfiguration und Schnittstelle
-
-- Neue Adapterart `file` in `flug.toml`, je Tabelle ein Pfad. Beispiel: `[[db.file]] table = "ZKUNDE" path = "data/zkunde.txt"`.
-- Die Satzdefinition kommt aus dem Übersetzungslauf (DDIC-Layout). Beim Start prüft die Laufzeit, ob die Datei
-  dazu passt.
-- Die Datei darf nicht existieren, wenn sie gelesen wird. `INSERT` legt eine leere Datei an (Vorschlag). Ob das
-  der Standard-Fall sein soll, ist offen.
-- Umsetzung: Rust in `abap-rt/src/sql/file.rs`, Verbindung über den Adapter-Vertrag (Abschnitt 6.1). Kein externer Prozess.
 
 ## Stufen
 
-- **Stufe 1:** Lesen (`SELECT SINGLE`, `SELECT … ENDSELECT`, `SELECT … INTO TABLE`, `WHERE`, `ORDER BY`), Layout, Prüfung.
-- **Stufe 2:** `INSERT` mit Pufferlogik und `COMMIT`/`ROLLBACK`.
-- **Stufe 3:** Typen `INT4`, `DEC` (Form aus `TABL`).
+- **Stufe 1 (umgesetzt):** Lesen (`SELECT SINGLE`, `SELECT … ENDSELECT`, `SELECT … INTO TABLE`, `WHERE`, `ORDER BY`),
+  Layout, Prüfung.
+- **Stufe 2 (umgesetzt):** `INSERT` mit Pufferlogik und `COMMIT`/`ROLLBACK`.
+- **Stufe 3 (offen):** Typen `INT4`, `DEC` (Form aus `TABL`).
 
-## Auswirkung
+## Umsetzung
 
-- `abap-rt/src/sql/file.rs` (neu), `abap-rt/src/sql/config.rs` (Adapterart), `abap-rt/src/sql/mod.rs`.
-- `abap-compiler/src/sqlcheck.rs` und `lower/sql.rs` (Fähigkeitsprüfung, Layout aus `TABL`).
-- `doc/sql-spezifikation.md`: Abschnitt 7.4 (Dateiadapter), Abschnitt 8 (Fähigkeiten), Abschnitt 18.1 (Abweichungen).
-- Akzeptanzfälle (Präfix `m41_`, Zahl vorläufig): `m41_file_select_single`, `m41_file_select_loop`,
-  `m41_file_insert_commit`, `m41_file_insert_rollback`, `m41_file_select_sees_own_insert`,
-  `m41_error_file_update_not_supported` (Übersetzungsfehler), `m41_error_file_binary_content` (Laufzeitfehler),
-  `m41_error_file_record_length` (Laufzeitfehler), `m41_error_file_duplicate_key`.
-- Unit-Tests für Satzaufteilung, Zeichenprüfung und Auffüllung.
+- Laufzeit: `abap-rt/src/sql/file.rs` (neu, `FileAdapter`), `abap-rt/src/sql/config.rs` (Adapterart `file`, `path`,
+  `max_bytes`, Regel eine Tabelle), `abap-rt/src/sql/adapter.rs` (`Capabilities::file()`), `abap-rt/src/sql/kernel.rs`
+  (Öffnen des Adapters), `abap-rt/src/sql/mod.rs` (Modul).
+- IR: `abap-sql-ir/src/lib.rs` (`SqlRequest::layout`, `TableLayout`, `LayoutField`). `IR_VERSION` bleibt 1, die Änderung
+  ist additiv.
+- Compiler: `abap-compiler/src/ddic.rs` (`KEYFLAG`, Schlüssel je Struktur), `abap-compiler/src/lower/mod.rs` und
+  `lower/sql.rs` (Layout an DDIC-Tabellen, nicht an reine TYPES-Tabellen), `abap-compiler/src/sqlcheck.rs` (Fähigkeiten je
+  Adapterart, Layoutprüfung), `abap-compiler/src/main.rs` (übergibt die Fähigkeiten).
+- Akzeptanzfälle: `tests/acceptance/m41_*` (neun Fälle). Die DDIC-Quelle liegt je Fall in `ddic/`, die Ausgangsdatei in
+  `data/`, die Konfiguration in `db-config.toml`. Der Runner (`abap-compiler/tests/acceptance.rs`) kopiert `data/` und
+  `db-config.toml` bei jedem Lauf in das Arbeitsverzeichnis des Falls. Der Lauf schreibt nie in den Fallordner.
+- Unit-Tests: `abap-rt/src/sql/file.rs` (Satzaufteilung, Zeichenzählung, Steuerzeichen, LF, Längen, Auffüllung, Dubletten,
+  Puffer, COMMIT und Prüfung beim COMMIT), `abap-rt/src/sql/config.rs`, `abap-rt/src/sql/adapter.rs`,
+  `abap-sql-ir/src/lib.rs`, `abap-compiler/src/ddic.rs`, `abap-compiler/src/lower/sql.rs`, `abap-compiler/src/sqlcheck.rs`.
 
 ## Offene Punkte
 
-- Verhalten bei fehlender Datei beim `SELECT` (Vorschlag: Laufzeitfehler mit Pfad).
-- Obergrenze der Dateigröße (Vorschlag 16 MB) und Angabe in der Konfiguration.
-- Ob der Puffer bei sehr vielen INSERTs in einer LUW begrenzt werden muss.
+- Pufferbegrenzung bei sehr vielen `INSERT` in einer LUW: nicht umgesetzt (Stufe 1).
+- Keine Sperre. Gleichzeitige Schreiber sind nur durch die erneute Prüfung beim `COMMIT` abgefangen. Ein Teilschreiben
+  bei einem Plattenfehler wird nicht erkannt (Spezifikation, Abschnitt 18.3).
+- Surrogatpaare am Feldende: nicht geklärt (Spezifikation, Abschnitt 18.3).
+- Stufe 3 (`INT4`, `DEC`).
+- Erledigt: Verhalten bei fehlender Datei (Laufzeitfehler mit Pfad). Obergrenze der Dateigröße (16 MiB, `max_bytes`).

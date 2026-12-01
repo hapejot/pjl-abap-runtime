@@ -1,0 +1,1 @@
+Datei-Adapter (FR-022): Sichtbarkeit des Puffers in derselben LUW ist Projektfestlegung (Spezifikation 18.2).

@@ -758,6 +758,7 @@ mod tests {
             ir_version: IR_VERSION,
             line: 3,
             connection: "DEFAULT".into(),
+            layout: None,
             op: SqlOp::Select(SelectOp {
                 table: "ZFLUG".into(),
                 columns: standard_columns(),
@@ -1301,6 +1302,7 @@ mod tests {
             ir_version: IR_VERSION,
             line: 3,
             connection: "DEFAULT".into(),
+            layout: None,
             op,
         }
     }

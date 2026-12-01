@@ -2,25 +2,45 @@
 //! Spezifikation: `doc/sql-spezifikation.md`, Abschnitte 8 und 9.
 //!
 //! Jede Anfrage des Programms wird der Tabelle und ihrer Verbindung zugeordnet. Fehlt die Tabelle in der
-//! Konfiguration, fehlt eine Fähigkeit des SQLite-Adapters oder ist der Adapter in dieser Version nicht
-//! umgesetzt, ist das ein Übersetzungsfehler mit der Zeile der Anweisung. Eine Verbindung vom Typ `extern`
-//! wird nicht geprüft: ihre Fähigkeiten kommen aus dem Adapterprozess und werden zur Laufzeit geprüft.
+//! Konfiguration, fehlt eine Fähigkeit des Adapters oder ist der Adapter in dieser Version nicht
+//! umgesetzt, ist das ein Übersetzungsfehler mit der Zeile der Anweisung. Eine Verbindung vom Typ `file`
+//! braucht außerdem das Satzlayout aus der DDIC (`doc/sql-spezifikation.md`, Abschnitt 7.4). Eine Verbindung vom Typ
+//! `extern` wird nicht geprüft: ihre Fähigkeiten kommen aus dem Adapterprozess und werden zur Laufzeit geprüft.
 
 use crate::ast::CompileError;
 use abap_rt::sql::adapter::{missing_capabilities, table_of, Capabilities};
 use abap_rt::sql::config::{AdapterKind, Config};
 use abap_sql_ir::SqlRequest;
 
-/// Prüft alle Anfragen gegen die Konfiguration. `sqlite` sind die Fähigkeiten des SQLite-Adapters (für
-/// Verbindungen vom Typ `sqlite`). Liefert alle Fehler in der Reihenfolge der Anfragen.
+/// Fähigkeiten je Adapterart für die Prüfung zur Übersetzungszeit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdapterCapabilities {
+    /// Fähigkeiten des SQLite-Adapters (Verbindungen vom Typ `sqlite`)
+    pub sqlite: Capabilities,
+    /// Fähigkeiten des Datei-Adapters (Verbindungen vom Typ `file`)
+    pub file: Capabilities,
+}
+
+impl AdapterCapabilities {
+    /// Die Fähigkeiten, die die Laufzeit in dieser Version mitbringt.
+    pub fn builtin() -> AdapterCapabilities {
+        AdapterCapabilities {
+            sqlite: Capabilities::sqlite(),
+            file: Capabilities::file(),
+        }
+    }
+}
+
+/// Prüft alle Anfragen gegen die Konfiguration. `caps` sind die Fähigkeiten je Adapterart. Liefert alle Fehler
+/// in der Reihenfolge der Anfragen.
 pub fn check_requests(
     config: &Config,
     requests: &[SqlRequest],
-    sqlite: &Capabilities,
+    caps: &AdapterCapabilities,
 ) -> Vec<CompileError> {
     requests
         .iter()
-        .filter_map(|request| check_request(config, request, sqlite).err())
+        .filter_map(|request| check_request(config, request, caps).err())
         .collect()
 }
 
@@ -28,7 +48,7 @@ pub fn check_requests(
 fn check_request(
     config: &Config,
     request: &SqlRequest,
-    sqlite: &Capabilities,
+    caps: &AdapterCapabilities,
 ) -> Result<(), CompileError> {
     let Some(table) = table_of(request) else {
         return Ok(());
@@ -48,19 +68,18 @@ fn check_request(
         });
     };
     match connection_config.kind {
-        AdapterKind::Sqlite => {
-            let missing = missing_capabilities(sqlite, request);
-            if missing.is_empty() {
-                Ok(())
-            } else {
-                Err(CompileError {
+        AdapterKind::Sqlite => check_capabilities(&caps.sqlite, request, connection, table),
+        AdapterKind::File => {
+            check_capabilities(&caps.file, request, connection, table)?;
+            if request.layout.is_none() {
+                return Err(CompileError {
                     line,
                     message: format!(
-                        "capability missing (connection {connection}, table {table}): {}",
-                        missing.join(", ")
+                        "file adapter: table {table} has no DDIC layout (only DDIC tables whose fields are of type C, N, D or T have one)"
                     ),
-                })
+                });
             }
+            Ok(())
         }
         AdapterKind::External => Ok(()),
         kind @ (AdapterKind::Postgres | AdapterKind::Odata) => Err(CompileError {
@@ -70,6 +89,28 @@ fn check_request(
                 kind.as_str()
             ),
         }),
+    }
+}
+
+/// Prüft die Fähigkeiten eines Adapters für die Anfrage. Fehlt eine, ist das ein Übersetzungsfehler mit
+/// Verbindung, Tabelle und Zeile.
+fn check_capabilities(
+    caps: &Capabilities,
+    request: &SqlRequest,
+    connection: &str,
+    table: &str,
+) -> Result<(), CompileError> {
+    let missing = missing_capabilities(caps, request);
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(CompileError {
+            line: request.line as usize,
+            message: format!(
+                "capability missing (connection {connection}, table {table}): {}",
+                missing.join(", ")
+            ),
+        })
     }
 }
 
@@ -131,8 +172,16 @@ mod tests {
         errors.iter().map(|e| e.to_string()).collect()
     }
 
-    fn sqlite() -> Capabilities {
-        Capabilities::sqlite()
+    fn sqlite() -> AdapterCapabilities {
+        AdapterCapabilities::builtin()
+    }
+
+    /// Eingebaute Fähigkeiten, nur die SQLite-Fähigkeiten durch `sqlite` ersetzt.
+    fn with_sqlite(sqlite: Capabilities) -> AdapterCapabilities {
+        AdapterCapabilities {
+            sqlite,
+            ..AdapterCapabilities::builtin()
+        }
     }
 
     #[test]
@@ -159,7 +208,7 @@ mod tests {
         let errors = check_requests(
             &config(),
             &requests("UPDATE zflug SET seatsmax = 3 WHERE carrid = 'LH'."),
-            &caps,
+            &with_sqlite(caps),
         );
         assert_eq!(
             messages(&errors),
@@ -214,7 +263,7 @@ mod tests {
         let errors = check_requests(
             &config(),
             &requests("UPDATE zext SET seatsmax = 3 WHERE carrid = 'LH'."),
-            &caps,
+            &with_sqlite(caps),
         );
         assert!(errors.is_empty(), "{:?}", messages(&errors));
     }
@@ -231,7 +280,7 @@ mod tests {
                 "DELETE FROM zflug WHERE connid = '0400'.\n\
                  DELETE FROM zpg WHERE connid = '0400'.",
             ),
-            &caps,
+            &with_sqlite(caps),
         );
         assert_eq!(
             messages(&errors),
@@ -239,6 +288,127 @@ mod tests {
                 "Line 26: capability missing (connection DEFAULT, table ZFLUG): delete_by_set",
                 "Line 27: adapter postgres is not implemented in this version",
             ]
+        );
+    }
+
+    /// Konfiguration mit einer Datei-Verbindung für die DDIC-Tabelle ZFILE.
+    fn file_config() -> Config {
+        Config::from_toml(
+            "[connections.F]\nadapter = \"file\"\npath = \"zfile.txt\"\n[tables.ZFILE]\nconnection = \"F\"\n",
+            Path::new("."),
+        )
+        .expect("configuration parses")
+    }
+
+    /// DDIC-Tabelle ZFILE mit C, N und D; Schlüssel CARRID und CONNID.
+    fn file_ddic() -> crate::ddic::Ddic {
+        use crate::ddic::DdicType;
+        crate::ddic::Ddic {
+            structs: vec![(
+                "zfile".into(),
+                vec![
+                    ("carrid".into(), DdicType::Char(3)),
+                    ("connid".into(), DdicType::Numc(4)),
+                    ("fldate".into(), DdicType::Date),
+                ],
+            )],
+            keys: vec![("zfile".into(), vec!["carrid".into(), "connid".into()])],
+            elements: vec![],
+            conversions: vec![],
+            table_types: vec![],
+            skipped: vec![],
+        }
+    }
+
+    /// Anfragen auf ZFILE. Die Tabelle kommt aus der DDIC (`file_ddic`), damit das Layout entsteht.
+    fn file_requests(body: &str) -> Vec<SqlRequest> {
+        let src = format!("DATA ls_zfile TYPE zfile.\nSTART-OF-SELECTION.\n{body}\n");
+        crate::lower::parse_source_with(&src, &file_ddic())
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .sql_requests
+    }
+
+    #[test]
+    fn file_statements_with_ddic_layout_and_allowed_operations_pass() {
+        let errors = check_requests(
+            &file_config(),
+            &file_requests(
+                "SELECT SINGLE * FROM zfile INTO ls_zfile WHERE carrid = 'LH'.\n\
+                 INSERT INTO zfile VALUES ls_zfile.\n\
+                 COMMIT WORK.",
+            ),
+            &sqlite(),
+        );
+        assert!(errors.is_empty(), "{:?}", messages(&errors));
+    }
+
+    #[test]
+    fn file_table_update_is_a_capability_error_with_line() {
+        let errors = check_requests(
+            &file_config(),
+            &file_requests("UPDATE zfile SET fldate = '20261201' WHERE carrid = 'LH'."),
+            &sqlite(),
+        );
+        assert_eq!(
+            messages(&errors),
+            vec!["Line 3: capability missing (connection F, table ZFILE): update_by_set"]
+        );
+    }
+
+    #[test]
+    fn file_table_delete_by_key_is_a_capability_error() {
+        let errors = check_requests(
+            &file_config(),
+            &file_requests("DELETE FROM zfile WHERE carrid = 'LH'."),
+            &sqlite(),
+        );
+        assert_eq!(
+            messages(&errors),
+            vec!["Line 3: capability missing (connection F, table ZFILE): delete_by_set"]
+        );
+    }
+
+    #[test]
+    fn file_table_like_is_a_capability_error() {
+        let errors = check_requests(
+            &file_config(),
+            &file_requests("SELECT * FROM zfile INTO TABLE @DATA(lt) WHERE carrid LIKE 'L%'."),
+            &sqlite(),
+        );
+        assert_eq!(
+            messages(&errors),
+            vec!["Line 3: capability missing (connection F, table ZFILE): like"]
+        );
+    }
+
+    #[test]
+    fn file_table_without_ddic_layout_is_reported_with_line() {
+        // Die Tabelle steht nur per TYPES im Programm, also ohne DDIC-Layout.
+        let src = "TYPES: BEGIN OF zfile,\n  carrid TYPE c LENGTH 3,\nEND OF zfile.\n\
+                   DATA ls_zfile TYPE zfile.\nSTART-OF-SELECTION.\n\
+                   SELECT SINGLE * FROM zfile INTO ls_zfile WHERE carrid = 'LH'.\n";
+        let program = parse_source(src).unwrap_or_else(|e| panic!("{e:?}"));
+        let errors = check_requests(&file_config(), &program.sql_requests, &sqlite());
+        assert_eq!(
+            messages(&errors),
+            vec!["Line 6: file adapter: table ZFILE has no DDIC layout (only DDIC tables whose fields are of type C, N, D or T have one)"]
+        );
+    }
+
+    #[test]
+    fn file_table_with_int_field_has_no_layout_and_is_reported() {
+        // INT4 ist bekannt (kein Lowering-Fehler), aber Datei-Adapter unterstützen nur C, N, D, T in Stufe 1.
+        use crate::ddic::DdicType;
+        let mut ddic = file_ddic();
+        ddic.structs[0].1.push(("seatsmax".into(), DdicType::Int));
+        let src = "DATA ls_zfile TYPE zfile.\nSTART-OF-SELECTION.\n\
+                   SELECT SINGLE * FROM zfile INTO ls_zfile WHERE carrid = 'LH'.\n";
+        let program =
+            crate::lower::parse_source_with(src, &ddic).unwrap_or_else(|e| panic!("{e:?}"));
+        let errors = check_requests(&file_config(), &program.sql_requests, &sqlite());
+        assert_eq!(
+            messages(&errors),
+            vec!["Line 3: file adapter: table ZFILE has no DDIC layout (only DDIC tables whose fields are of type C, N, D or T have one)"]
         );
     }
 }

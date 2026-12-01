@@ -237,6 +237,7 @@ impl Lowerer {
             ir_version: sqlir::IR_VERSION,
             line: line as u32,
             connection: "DEFAULT".to_string(),
+            layout: None,
             op: sqlir::SqlOp::Select(op),
         });
         Ok(SelectPlan {
@@ -657,6 +658,7 @@ impl Lowerer {
                     ir_version: sqlir::IR_VERSION,
                     line: line as u32,
                     connection: "DEFAULT".to_string(),
+                    layout: None,
                     op: plan.op,
                 });
                 out.push(Stmt::SqlWrite {
@@ -2713,5 +2715,85 @@ mod tests {
             message.contains("SELECT list has 3 columns but the target structure has 2 components"),
             "{message}"
         );
+    }
+
+    /// DDIC-Tabelle ZFILE: CARRID c(3), CONNID n(4) (Schlüssel), FLDATE d, UZEIT t. Optional ein weiteres Feld.
+    fn file_ddic(extra: Option<(&str, crate::ddic::DdicType)>) -> crate::ddic::Ddic {
+        use crate::ddic::DdicType;
+        let mut fields = vec![
+            ("carrid".to_string(), DdicType::Char(3)),
+            ("connid".to_string(), DdicType::Numc(4)),
+            ("fldate".to_string(), DdicType::Date),
+            ("uzeit".to_string(), DdicType::Time),
+        ];
+        if let Some((name, ty)) = extra {
+            fields.push((name.to_string(), ty));
+        }
+        crate::ddic::Ddic {
+            structs: vec![("zfile".to_string(), fields)],
+            keys: vec![(
+                "zfile".to_string(),
+                vec!["carrid".to_string(), "connid".to_string()],
+            )],
+            elements: vec![],
+            conversions: vec![],
+            table_types: vec![],
+            skipped: vec![],
+        }
+    }
+
+    fn lower_with_ddic(body: &str, ddic: &crate::ddic::Ddic) -> Ir {
+        let src = format!("DATA ls_zfile TYPE zfile.\nSTART-OF-SELECTION.\n{body}\n");
+        crate::lower::parse_source_with(&src, ddic).unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    #[test]
+    fn ddic_table_request_carries_layout_with_widths_kinds_and_keys_in_field_order() {
+        let ir = lower_with_ddic(
+            "SELECT SINGLE * FROM zfile INTO ls_zfile WHERE carrid = 'LH'.",
+            &file_ddic(None),
+        );
+        let layout = ir.sql_requests[0].layout.as_ref().expect("layout");
+        assert_eq!(layout.table, "ZFILE");
+        let names: Vec<&str> = layout.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["carrid", "connid", "fldate", "uzeit"]);
+        let lengths: Vec<u32> = layout.fields.iter().map(|f| f.length).collect();
+        assert_eq!(lengths, vec![3, 4, 8, 6]);
+        let kinds: Vec<CharType> = layout.fields.iter().map(|f| f.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                CharType::Char,
+                CharType::Numc,
+                CharType::Dats,
+                CharType::Tims
+            ]
+        );
+        let keys: Vec<bool> = layout.fields.iter().map(|f| f.key).collect();
+        assert_eq!(keys, vec![true, true, false, false]);
+    }
+
+    #[test]
+    fn insert_into_ddic_table_carries_the_layout_too() {
+        let ir = lower_with_ddic("INSERT INTO zfile VALUES ls_zfile.", &file_ddic(None));
+        let layout = ir.sql_requests[0].layout.as_ref().expect("layout");
+        assert_eq!(layout.fields.len(), 4);
+        assert_eq!(layout.table, "ZFILE");
+    }
+
+    #[test]
+    fn table_defined_only_by_types_gets_no_layout() {
+        let ir = lower("SELECT SINGLE * FROM zflug INTO ls_flug WHERE carrid = 'LH'.");
+        assert_eq!(ir.sql_requests[0].layout, None);
+    }
+
+    #[test]
+    fn ddic_table_with_a_non_char_field_gets_no_layout() {
+        let ddic = file_ddic(Some(("seatsmax", crate::ddic::DdicType::Int)));
+        let ir = lower_with_ddic(
+            "SELECT SINGLE * FROM zfile INTO ls_zfile WHERE carrid = 'LH'.",
+            &ddic,
+        );
+        assert_eq!(ir.sql_requests[0].layout, None);
     }
 }

@@ -179,6 +179,9 @@ struct Lowerer {
     /// Nicht abbildbare DDIC-Typen (Kleinschreibung) mit der fertigen Fehlermeldung. Der Fehler kommt erst,
     /// wenn ein Programm den Typ benutzt (FR-007).
     ddic_unsupported: HashMap<String, String>,
+    /// Satzlayout der DDIC-Tabellen für den Datei-Adapter (Kleinschreibung) mit dem Strukturindex, unter dem die
+    /// Tabelle definiert ist. Eine lokale TYPES-Struktur mit gleichem Namen erhält kein Layout (`attach_layouts`).
+    ddic_layouts: HashMap<String, (usize, abap_sql_ir::TableLayout)>,
     /// MODULE-Blöcke des Programms
     modules: Vec<ModuleDef>,
     /// Verweise auf Dynpros und GUI-Status aus den Anweisungen
@@ -252,6 +255,7 @@ fn parse_l2_program(
         ddic_conversions: HashMap::new(),
         ddic_dynpro_types: HashMap::new(),
         ddic_unsupported: HashMap::new(),
+        ddic_layouts: HashMap::new(),
         variable_conversions: HashMap::new(),
         class_variables: Vec::new(),
         pending_class_conversions: Vec::new(),
@@ -607,10 +611,67 @@ fn parse_l2_program(
         struct_field_types: lw.struct_field_types,
         screen_refs: lw.screen_refs,
         screens: None,
-        sql_requests: lw.sql_requests,
+        sql_requests: attach_layouts(lw.sql_requests, &lw.ddic_layouts, &lw.names),
         controls: lw.controls,
         class_variables: lw.class_variables,
     })
+}
+
+/// Satzlayout einer DDIC-Tabelle für den Datei-Adapter (`doc/sql-spezifikation.md`, Abschnitt 7.4): die Felder in
+/// DDIC-Reihenfolge mit Breite in Zeichen, Typart und Schlüssel-Kennzeichen. `None`, wenn ein Feld nicht vom Typ
+/// C, N, D oder T ist oder eine Länge 0 hat. Die Typen `CLNT`, `LANG`, `CUKY` und `UNIT` sind im Ddic als Zeichenfeld
+/// `Char` abgebildet und zählen hier als C.
+fn table_layout(
+    name: &str,
+    fields: &[(String, DdicType)],
+    keys: &[(String, Vec<String>)],
+) -> Option<abap_sql_ir::TableLayout> {
+    let key_fields: &[String] = keys
+        .iter()
+        .find(|(table, _)| table == name)
+        .map(|(_, key)| key.as_slice())
+        .unwrap_or(&[]);
+    let mut layout = Vec::with_capacity(fields.len());
+    for (field, ty) in fields {
+        let (length, kind) = match ty {
+            DdicType::Char(n) if *n > 0 => (*n, abap_sql_ir::CharType::Char),
+            DdicType::Numc(n) if *n > 0 => (*n, abap_sql_ir::CharType::Numc),
+            DdicType::Date => (8, abap_sql_ir::CharType::Dats),
+            DdicType::Time => (6, abap_sql_ir::CharType::Tims),
+            _ => return None,
+        };
+        layout.push(abap_sql_ir::LayoutField {
+            name: field.clone(),
+            length: length as u32,
+            kind,
+            key: key_fields.contains(field),
+        });
+    }
+    Some(abap_sql_ir::TableLayout {
+        table: name.to_uppercase(),
+        fields: layout,
+    })
+}
+
+/// Setzt das Satzlayout an alle Anfragen auf DDIC-Tabellen. Eine Tabelle, die im Programm nur per TYPES steht
+/// oder deren Name lokal neu belegt ist, bekommt kein Layout (`layouts` führt den Strukturindex der DDIC-Definition).
+fn attach_layouts(
+    mut requests: Vec<abap_sql_ir::SqlRequest>,
+    layouts: &HashMap<String, (usize, abap_sql_ir::TableLayout)>,
+    names: &HashMap<String, Ty>,
+) -> Vec<abap_sql_ir::SqlRequest> {
+    for request in &mut requests {
+        let Some(table) = abap_rt::sql::adapter::table_of(request) else {
+            continue;
+        };
+        let key = table.to_lowercase();
+        if let Some((index, layout)) = layouts.get(&key) {
+            if matches!(names.get(&key), Some(Ty::Struct(i)) if i == index) {
+                request.layout = Some(layout.clone());
+            }
+        }
+    }
+    requests
 }
 
 impl Lowerer {
@@ -903,8 +964,12 @@ impl Lowerer {
                 self.ddic_unsupported.insert(name.clone(), msg);
                 continue;
             }
+            let layout = table_layout(name, fields, &ddic.keys);
             if let Ok(index) = self.define_struct(name, out, 0) {
                 self.names.insert(name.clone(), Ty::Struct(index));
+                if let Some(layout) = layout {
+                    self.ddic_layouts.insert(name.clone(), (index, layout));
+                }
             }
         }
         for (name, table) in &ddic.table_types {
@@ -1954,6 +2019,7 @@ INCLUDE zinc.
     fn alpha_ddic(routine: &str) -> crate::ddic::Ddic {
         crate::ddic::Ddic {
             structs: Vec::new(),
+            keys: Vec::new(),
             elements: vec![("zkonv_nr".into(), crate::ddic::DdicType::Char(18))],
             conversions: vec![("zkonv_nr".into(), routine.into())],
             table_types: Vec::new(),

@@ -26,6 +26,34 @@ pub struct SqlRequest {
     /// Verbindungsname; in Phase 1 immer `"DEFAULT"` (der Adapter wird über die Tabelle gewählt)
     pub connection: String,
     pub op: SqlOp,
+    /// Satzlayout der Tabelle für den Datei-Adapter (Spezifikation, Abschnitt 7.4). Der Compiler setzt es nur für
+    /// DDIC-Tabellen mit Feldern vom Typ C, N, D und T. Fehlt es, ist es `None`; ein Datei-Adapter meldet dann
+    /// einen Fehler. Andere Adapter lesen das Feld nicht.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<TableLayout>,
+}
+
+/// Satzlayout einer DDIC-Tabelle für den Datei-Adapter: die Felder in Satzreihenfolge (Reihenfolge der DDIC-Tabelle).
+/// Feldbreiten zählen Zeichen (Unicode-Skalarwerte), nicht Bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableLayout {
+    /// DDIC-Name der Tabelle in Großbuchstaben
+    pub table: String,
+    /// Felder in Satzreihenfolge
+    pub fields: Vec<LayoutField>,
+}
+
+/// Ein Feld des Satzlayouts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayoutField {
+    /// DDIC-Name der Spalte in Kleinbuchstaben
+    pub name: String,
+    /// Breite in Zeichen. Bei `c` die Länge, bei `n` die Anzahl Ziffern, bei `d` 8, bei `t` 6.
+    pub length: u32,
+    /// Typart: `Char` (c), `Numc` (n), `Dats` (d), `Tims` (t)
+    pub kind: CharType,
+    /// Schlüsselfeld der DDIC-Tabelle (`KEYFLAG`); der Datei-Adapter nutzt es für die Dublettenprüfung
+    pub key: bool,
 }
 
 /// Art der Anweisung. Phase 2: `SELECT`, die Schreibanweisungen und `COMMIT`/`ROLLBACK WORK`.
@@ -324,6 +352,7 @@ mod tests {
             ir_version: IR_VERSION,
             line: 7,
             connection: "DEFAULT".into(),
+            layout: None,
             op: SqlOp::Select(SelectOp {
                 table: "ZFLUG".into(),
                 columns: vec![ResultColumn {
@@ -389,6 +418,68 @@ mod tests {
             !text.to_uppercase().contains("SELECT "),
             "IR must not contain SQL text: {text}"
         );
+    }
+
+    fn sample_layout() -> TableLayout {
+        TableLayout {
+            table: "ZFLUG".into(),
+            fields: vec![
+                LayoutField {
+                    name: "carrid".into(),
+                    length: 3,
+                    kind: CharType::Char,
+                    key: true,
+                },
+                LayoutField {
+                    name: "connid".into(),
+                    length: 4,
+                    kind: CharType::Numc,
+                    key: true,
+                },
+                LayoutField {
+                    name: "fldate".into(),
+                    length: 8,
+                    kind: CharType::Dats,
+                    key: false,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn layout_round_trips_with_field_order_and_key_flags() {
+        let mut original = sample();
+        original.layout = Some(sample_layout());
+        let text = encode(&original);
+        let decoded = decode(&text).expect("decodes");
+        assert_eq!(decoded, original);
+        let layout = decoded.layout.expect("layout kept");
+        let names: Vec<&str> = layout.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["carrid", "connid", "fldate"]);
+        assert!(layout.fields[1].key && !layout.fields[2].key);
+    }
+
+    #[test]
+    fn layout_is_omitted_from_text_when_absent() {
+        let text = encode(&sample());
+        assert!(!text.contains("layout"), "{text}");
+    }
+
+    #[test]
+    fn request_without_layout_key_decodes_to_none() {
+        let text = encode(&sample());
+        assert!(!text.contains("\"layout\""));
+        let decoded = decode(&text).expect("decodes");
+        assert_eq!(decoded.layout, None);
+    }
+
+    #[test]
+    fn layout_text_uses_kind_tags_of_char_type() {
+        let mut request = sample();
+        request.layout = Some(sample_layout());
+        let text = encode(&request);
+        assert!(text.contains("\"kind\":\"numc\""), "{text}");
+        assert!(text.contains("\"kind\":\"dats\""), "{text}");
     }
 
     #[test]

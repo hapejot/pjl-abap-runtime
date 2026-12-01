@@ -23,6 +23,7 @@
 pub mod adapter;
 pub mod config;
 pub mod external;
+pub mod file;
 pub mod kernel;
 pub mod sqlite;
 pub mod value;
@@ -789,6 +790,7 @@ mod tests {
             ir_version: IR_VERSION,
             line: 12,
             connection: "DEFAULT".into(),
+            layout: None,
             op: SqlOp::Select(SelectOp {
                 table: "ZFLUG".into(),
                 columns: vec![
@@ -1178,6 +1180,7 @@ mod tests {
             ir_version: IR_VERSION,
             line,
             connection: "DEFAULT".into(),
+            layout: None,
             op,
         }
     }

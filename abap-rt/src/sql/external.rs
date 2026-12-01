@@ -425,6 +425,7 @@ mod tests {
             ir_version: IR_VERSION,
             line: 9,
             connection: "DEFAULT".into(),
+            layout: None,
             op: SqlOp::Select(SelectOp {
                 table: "ZFLUG".into(),
                 columns: vec![],

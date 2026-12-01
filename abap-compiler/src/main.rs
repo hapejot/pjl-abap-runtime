@@ -12,7 +12,6 @@ use abap_compiler::{
     lower::{lower_program_with_globals, parse_source_with_groups, Ir},
     project, sqlcheck,
 };
-use abap_rt::sql::adapter::Capabilities;
 use abap_rt::sql::config::Config;
 use clap::{Parser, Subcommand};
 use inkwell::context::Context;
@@ -104,7 +103,11 @@ struct Args {
 /// Zeile sortiert nach stderr; ein Fehler beendet den Lauf.
 fn check_database(ir: &Ir, path: &Path) {
     let config = Config::from_file(path).unwrap_or_else(|e| fail(e));
-    let errors = sqlcheck::check_requests(&config, &ir.sql_requests, &Capabilities::sqlite());
+    let errors = sqlcheck::check_requests(
+        &config,
+        &ir.sql_requests,
+        &sqlcheck::AdapterCapabilities::builtin(),
+    );
     if !errors.is_empty() {
         fail_all(errors);
     }

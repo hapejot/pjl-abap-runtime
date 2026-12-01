@@ -54,6 +54,10 @@ pub struct Ddic {
     /// Strukturen (Name in Kleinbuchstaben) mit ihren Feldern in Reihenfolge. INCLUDE ist aufgelöst.
     /// Ein nicht abbildbares Feld steht mit `DdicType::Unsupported` in der Liste.
     pub structs: Vec<(String, Vec<(String, DdicType)>)>,
+    /// Schlüsselfelder je Struktur (Name in Kleinbuchstaben), in der Feldreihenfolge der Struktur. Ein Feld ist
+    /// Schlüssel, wenn seine Zeile `KEYFLAG = X` hat. Das gilt auch für die Felder eines `.INCLUDE`, dessen Zeile
+    /// als Schlüssel markiert ist. Strukturen ohne Schlüssel fehlen in der Liste.
+    pub keys: Vec<(String, Vec<String>)>,
     /// Elementare Typen (Datenelemente) in Kleinbuchstaben
     pub elements: Vec<(String, DdicType)>,
     /// Konvertierungsroutinen (CONVEXIT der Domäne, FR-005): Datenelement in Kleinbuchstaben, Routine in
@@ -104,17 +108,19 @@ fn leng(block: &str) -> usize {
 /// Ein Feld oder ein `.INCLUDE` in der Reihenfolge der TABL-Datei, vor der Auflösung der Includes.
 #[derive(Debug, Clone)]
 enum RawComp {
-    Field(String, DdicType),
-    /// Name der eingebundenen Struktur (Kleinbuchstaben)
-    Include(String),
+    /// Feld mit Name, Typ und Schlüssel-Kennzeichen (`KEYFLAG`)
+    Field(String, DdicType, bool),
+    /// Name der eingebundenen Struktur (Kleinbuchstaben) und Schlüssel-Kennzeichen der Include-Zeile
+    Include(String, bool),
 }
 
 /// Ein Feldeintrag aus DD03P. Ein Include steht in `PRECFIELD` (Strukturname) und hat `FIELDNAME` `.INCLUDE`.
 fn raw_component(block: &str, elements: &BTreeMap<String, DdicType>) -> RawComp {
     let field = xml_value(block, "FIELDNAME").unwrap_or_default();
+    let key = xml_value(block, "KEYFLAG").as_deref() == Some("X");
     if field.starts_with('.') || xml_value(block, "COMPTYPE").as_deref() == Some("S") {
         let target = xml_value(block, "PRECFIELD").unwrap_or_default();
-        return RawComp::Include(target.to_lowercase());
+        return RawComp::Include(target.to_lowercase(), key);
     }
     let datatype = xml_value(block, "DATATYPE").unwrap_or_default();
     let ty = if datatype.is_empty() {
@@ -129,36 +135,43 @@ fn raw_component(block: &str, elements: &BTreeMap<String, DdicType>) -> RawComp 
     } else {
         base_type(block, &datatype)
     };
-    RawComp::Field(field.to_lowercase(), ty)
+    RawComp::Field(field.to_lowercase(), ty, key)
 }
 
 /// Löst die Komponenten einer Struktur auf. Ein Include wird an seiner Stelle flach eingefügt; Includes von
 /// Includes werden rekursiv aufgelöst. `stack` hält die gerade aufgelösten Strukturen (Zyklenprüfung).
+/// Jedes Feld trägt sein Schlüssel-Kennzeichen; die Felder eines als Schlüssel markierten Includes sind Schlüssel.
 fn flatten(
     name: &str,
     raw: &BTreeMap<String, Vec<RawComp>>,
     stack: &mut Vec<String>,
-) -> Vec<(String, DdicType)> {
+) -> Vec<(String, DdicType, bool)> {
     stack.push(name.to_string());
     let mut fields = Vec::new();
     for comp in raw.get(name).map(Vec::as_slice).unwrap_or_default() {
         match comp {
-            RawComp::Field(field, ty) => fields.push((field.clone(), ty.clone())),
-            RawComp::Include(inner) => {
+            RawComp::Field(field, ty, key) => fields.push((field.clone(), ty.clone(), *key)),
+            RawComp::Include(inner, key) => {
                 let upper = inner.to_uppercase();
                 if stack.contains(inner) {
                     fields.push((
                         inner.clone(),
                         DdicType::Unsupported(format!("includes {upper}, which includes itself")),
+                        *key,
                     ));
                 } else if raw.contains_key(inner) {
-                    fields.extend(flatten(inner, raw, stack));
+                    fields.extend(
+                        flatten(inner, raw, stack)
+                            .into_iter()
+                            .map(|(field, ty, inner_key)| (field, ty, inner_key || *key)),
+                    );
                 } else {
                     fields.push((
                         inner.clone(),
                         DdicType::Unsupported(format!(
                             "includes {upper}, which is not in the export"
                         )),
+                        *key,
                     ));
                 }
             }
@@ -235,9 +248,19 @@ pub fn from_files(files: &[(String, String)]) -> Ddic {
         raw_structs.insert(name, comps);
     }
     let mut structs = Vec::new();
+    let mut keys = Vec::new();
     for name in raw_structs.keys() {
-        let fields = flatten(name, &raw_structs, &mut Vec::new());
-        if !fields.is_empty() {
+        let flat = flatten(name, &raw_structs, &mut Vec::new());
+        if !flat.is_empty() {
+            let key_fields: Vec<String> = flat
+                .iter()
+                .filter(|(_, _, key)| *key)
+                .map(|(field, _, _)| field.clone())
+                .collect();
+            if !key_fields.is_empty() {
+                keys.push((name.clone(), key_fields));
+            }
+            let fields = flat.into_iter().map(|(field, ty, _)| (field, ty)).collect();
             structs.push((name.clone(), fields));
         }
     }
@@ -273,6 +296,7 @@ pub fn from_files(files: &[(String, String)]) -> Ddic {
 
     Ddic {
         structs,
+        keys,
         elements: elements.into_iter().collect(),
         conversions: conversions.into_iter().collect(),
         table_types,
@@ -651,5 +675,84 @@ mod tests {
     #[test]
     fn datum_is_a_supported_conversion_routine() {
         assert!(SUPPORTED_CONVERSION_ROUTINES.contains(&"DATUM"));
+    }
+
+    /// Feld mit `KEYFLAG = X` (Schlüsselfeld der DDIC-Tabelle).
+    fn key_field(name: &str, datatype: &str, leng: &str) -> String {
+        format!(
+            "<DD03P><FIELDNAME>{name}</FIELDNAME><KEYFLAG>X</KEYFLAG><DATATYPE>{datatype}</DATATYPE><LENG>{leng}</LENG></DD03P>"
+        )
+    }
+
+    #[test]
+    fn key_flag_marks_key_fields_in_structure_order() {
+        let rows = key_field("CARRID", "CHAR", "000003")
+            + &field("CONNID", "NUMC", "000004")
+            + &key_field("FLDATE", "DATS", "000008");
+        let d = from_files(&[tabl("ZFLUG", &rows)]);
+        assert_eq!(
+            d.keys,
+            vec![(
+                "zflug".to_string(),
+                vec!["carrid".to_string(), "fldate".to_string()]
+            )]
+        );
+        // Die Felder bleiben unverändert in der Reihenfolge der Struktur.
+        let names: Vec<String> = struct_fields(&d, "zflug")
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(names, vec!["carrid", "connid", "fldate"]);
+    }
+
+    #[test]
+    fn struct_without_key_flag_has_no_keys_entry() {
+        let d = from_files(&[tabl("ZINT", &field("A", "CHAR", "000002"))]);
+        assert!(d.keys.is_empty(), "{:?}", d.keys);
+    }
+
+    #[test]
+    fn key_flag_on_include_row_makes_all_included_fields_keys() {
+        let include_key = "<DD03P><FIELDNAME>.INCLUDE</FIELDNAME><KEYFLAG>X</KEYFLAG><PRECFIELD>ZINC</PRECFIELD><COMPTYPE>S</COMPTYPE></DD03P>";
+        let files = vec![
+            tabl(
+                "ZINC",
+                &(field("A", "CHAR", "000002") + &field("B", "CHAR", "000003")),
+            ),
+            tabl(
+                "ZA",
+                &(include_key.to_string() + &field("C", "CHAR", "000001")),
+            ),
+        ];
+        let d = from_files(&files);
+        assert_eq!(
+            d.keys,
+            vec![("za".to_string(), vec!["a".to_string(), "b".to_string()])]
+        );
+        let names: Vec<String> = struct_fields(&d, "za")
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(names, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn key_flag_inside_included_struct_is_kept_without_key_flag_on_include_row() {
+        let include = "<DD03P><FIELDNAME>.INCLUDE</FIELDNAME><PRECFIELD>ZINC</PRECFIELD><COMPTYPE>S</COMPTYPE></DD03P>";
+        let files = vec![
+            tabl(
+                "ZINC",
+                &(key_field("A", "CHAR", "000002") + &field("B", "CHAR", "000003")),
+            ),
+            tabl("ZA", &(include.to_string() + &field("C", "CHAR", "000001"))),
+        ];
+        let d = from_files(&files);
+        assert_eq!(
+            d.keys,
+            vec![
+                ("za".to_string(), vec!["a".to_string()]),
+                ("zinc".to_string(), vec!["a".to_string()]),
+            ]
+        );
     }
 }

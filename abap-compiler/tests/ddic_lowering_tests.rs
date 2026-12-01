@@ -12,6 +12,7 @@ fn ddic() -> Ddic {
                 ("menge".to_string(), DdicType::Int),
             ],
         )],
+        keys: vec![],
         elements: vec![("zmenge".to_string(), DdicType::Int)],
         conversions: vec![],
         table_types: vec![],
@@ -70,6 +71,7 @@ fn ddic_fr007() -> Ddic {
             ),
             ("zs".to_string(), vec![("kunnr".to_string(), DdicType::Int)]),
         ],
+        keys: vec![],
         elements: vec![
             (
                 "zfloat".to_string(),

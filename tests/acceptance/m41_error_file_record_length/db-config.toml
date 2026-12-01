@@ -1,0 +1,6 @@
+[connections.DEFAULT]
+adapter = "file"
+path = "data/zflug.txt"
+
+[tables.ZFLUG]
+connection = "DEFAULT"

@@ -1,0 +1,2 @@
+Datei-Adapter (FR-022): Die Ausgabe prüft die Zeilen nach COMMIT über den Adapter. Dass die Datei selbst
+geschrieben wurde, prüft der Fall nicht (Lauf schreibt nur in das Arbeitsverzeichnis); das belegen die Unit-Tests in file.rs.
