@@ -34,6 +34,7 @@ Nutzer. Der Compiler wird nicht still erweitert.
 | [FR-023](FR-023-remote-function-calls.md) | Remote Function Calls (`CALL FUNCTION … DESTINATION`) über den Wrapper `sapnwrfcsdk-rust` | keines direkt | offen (Plan; Lizenz vorhanden, Zielsystem anschließbar) |
 | [FR-024](FR-024-funktionsgruppe-als-klasse.md) | Funktionsgruppe wie eine Klasse mit statischen Methoden; TOP-Daten für alle Bausteine der Gruppe | keines direkt | umgesetzt (Stufe 1; schließt Abweichung 7 aus FR-021; Stufe 2 offen) |
 | [FR-025](FR-025-dynamischer-funktionsaufruf.md) | Dynamischer Funktionsaufruf `CALL FUNCTION lv_name` (geschlossene Welt, Laufzeitfehler bei unbekanntem Namen) | keines direkt | offen (Plan; baut auf FR-021 und FR-024 auf) |
+| [FR-026](FR-026-fugr-xml-schnittstelle.md) | Schnittstelle der Funktionsbausteine aus der FUGR-XML (`<gruppe>.fugr.xml`, Ausgabe von `fugrgen`) | keines direkt | umgesetzt (Stufe 1; `TABLES` wartet auf FR-021 Stufe 2) |
 
 Reihenfolge der Umsetzung (festgelegt vom Nutzer, 2026-11-28): FR-002, FR-003, FR-001, FR-004, FR-005.
 FR-006 ist noch nicht eingeordnet; die Reihenfolge entscheidet der Nutzer.

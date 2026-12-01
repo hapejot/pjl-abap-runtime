@@ -5,6 +5,7 @@ pub mod ast;
 pub mod codegen;
 pub mod ddic;
 pub mod dynpro;
+pub mod fugr_xml;
 pub mod inspect;
 pub mod library;
 pub mod lower;

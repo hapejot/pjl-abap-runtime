@@ -18,6 +18,7 @@ use tracing::info;
 use zip::ZipArchive;
 
 use crate::ddic::{self, Ddic};
+use crate::fugr_xml;
 use crate::inspect::abap::{
     parse_l1, ClassDef, ClassKind, FunctionGroup, Item, Kind, Program, Statement, TopItem,
 };
@@ -41,14 +42,19 @@ pub fn load_programs(zip_path: &Path) -> Result<BTreeMap<String, Program>, Strin
 }
 
 /// Funktionsgruppen (FUGR) eines ZIP-Exports (FR-021, FR-024): je Gruppe das TOP-Include und die Bausteine.
+/// Die Schnittstellen aus den `<gruppe>.fugr.xml`-Dateien werden angewendet (FR-026).
 pub fn load_function_groups(zip_path: &Path) -> Result<Vec<FunctionGroup>, String> {
     let file = File::open(zip_path).map_err(|e| format!("{}: {e}", zip_path.display()))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP: {e}"))?;
-    collect_function_groups(read_abap_files(&mut archive))
+    let mut groups = collect_function_groups(read_abap_files(&mut archive))?;
+    let xml = fugr_xml_entries_zip(&mut archive)?;
+    fugr_xml::apply_interfaces(&mut groups, &xml)?;
+    Ok(groups)
 }
 
 /// Funktionsgruppen aus einem Quellverzeichnis (`--src`, FR-024). Gelesen werden die `.abap`-Dateien unmittelbar
-/// in `dir`, wie im abapGit-Format.
+/// in `dir`, wie im abapGit-Format. Die `<gruppe>.fugr.xml`-Dateien desselben Verzeichnisses liefern die
+/// Schnittstellen der Bausteine (FR-026).
 pub fn load_function_groups_dir(dir: &Path) -> Result<Vec<FunctionGroup>, String> {
     let mut files = Vec::new();
     for path in sorted_files_in(dir, |p| p.ends_with(".abap"))? {
@@ -60,7 +66,38 @@ pub fn load_function_groups_dir(dir: &Path) -> Result<Vec<FunctionGroup>, String
             .unwrap_or_default();
         files.push((file, text));
     }
-    collect_function_groups(files)
+    let mut groups = collect_function_groups(files)?;
+    let mut xml = Vec::new();
+    for path in sorted_files_in(dir, |p| p.ends_with(".fugr.xml"))? {
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let file = path
+            .file_name()
+            .map(|f| f.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let text = String::from_utf8(bytes).map_err(|_| format!("{file}: not valid UTF-8"))?;
+        xml.push((file, text));
+    }
+    fugr_xml::apply_interfaces(&mut groups, &xml)?;
+    Ok(groups)
+}
+
+/// Die `*.fugr.xml`-Dateien eines ZIP-Exports (FR-026): Eintragsname und Inhalt (UTF-8).
+fn fugr_xml_entries_zip(archive: &mut ZipArchive<File>) -> Result<Vec<(String, String)>, String> {
+    let names: Vec<String> = (0..archive.len())
+        .filter_map(|i| archive.by_index(i).ok().map(|e| e.name().to_string()))
+        .filter(|n| n.to_ascii_lowercase().ends_with(".fugr.xml"))
+        .collect();
+    let mut out = Vec::new();
+    for name in names {
+        let mut bytes = Vec::new();
+        let mut entry = archive.by_name(&name).map_err(|e| format!("{name}: {e}"))?;
+        entry
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("{name}: {e}"))?;
+        let text = String::from_utf8(bytes).map_err(|_| format!("{name}: not valid UTF-8"))?;
+        out.push((name, text));
+    }
+    Ok(out)
 }
 
 /// Ordnet `(Dateiname, Quelltext)`-Paare den Funktionsgruppen zu (FR-024). Die Gruppe ist das abapGit-Objekt
@@ -1299,5 +1336,45 @@ mod function_group_tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].top.len(), 1);
         assert_eq!(groups[0].functions.len(), 1);
+    }
+
+    /// Verzeichnis mit `zfg.fugr.xml` (mit `xml`-Inhalt), TOP-Include und einem Baustein `zf_a` mit leerem Kopf.
+    fn fugr_dir(name: &str, xml: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("abapc-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("zfg.fugr.xml"), xml).unwrap();
+        std::fs::write(dir.join("zfg.fugr.lzfgtop.abap"), "DATA gv TYPE i.\n").unwrap();
+        std::fs::write(
+            dir.join("zfg.fugr.zf_a.abap"),
+            "FUNCTION zf_a .\nENDFUNCTION.\n",
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn directory_loader_applies_the_interface_of_the_fugr_xml_with_bom() {
+        // Mit BOM, wie ein Editor die Datei schreiben kann (FR-026)
+        let xml = "\u{feff}<abapGit><asx:abap><asx:values><FUNCTIONS><item><FUNCNAME>ZF_A</FUNCNAME><IMPORT><RSIMP><PARAMETER>A</PARAMETER><TYP>I</TYP></RSIMP></IMPORT></item></FUNCTIONS></asx:values></asx:abap></abapGit>";
+        let dir = fugr_dir("fugr-xml-bom", xml);
+        let groups = load_function_groups_dir(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let groups = groups.expect("the interface is applied");
+        let TopItem::Routine { head, .. } = &groups[0].functions[0] else {
+            panic!("a FUNCTION block");
+        };
+        assert!(
+            head.tokens.iter().any(|t| t.is_word("IMPORTING")),
+            "the header takes the parameter from the XML"
+        );
+    }
+
+    #[test]
+    fn directory_loader_reports_a_broken_fugr_xml_with_file_and_line() {
+        let dir = fugr_dir("fugr-xml-broken", "<a>\n</b>");
+        let err = load_function_groups_dir(&dir).expect_err("broken XML must fail");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(err.starts_with("zfg.fugr.xml:2: "), "{err}");
     }
 }

@@ -819,7 +819,7 @@ Projektfestlegungen und Abweichungen:
 | Zugehörigkeit | Die Gruppe ist das abapGit-Objekt der Datei `<gruppe>.fugr.<include>.abap` (ZIP und `--src`). Eine `FUNCTION-POOL <gruppe>.`-Anweisung in einer Datei der Gruppe muss denselben Namen nennen, sonst Fehler beim Laden. |
 | TOP-Include | Datei `<gruppe>.fugr.l<gruppe>top.abap`. Ein zweites TOP-Include derselben Gruppe ist ein Fehler. Die übrigen Includes liefern nur ihre `FUNCTION`-Blöcke. Andere Anweisungen dort (z. B. `FORM`, `DATA` außerhalb des TOP-Includes) werden nicht übernommen. |
 | Reihenfolge | Das TOP-Include wird vor den Bausteinköpfen übersetzt, unabhängig von der Reihenfolge der Dateien im Export. |
-| Zulässige Anweisungen im TOP-Include | `DATA`, `TYPES`, `CONSTANTS`. Andere Anweisungen sind Übersetzungsfehler, ebenso `DATA BEGIN OF` (nicht umgesetzt). |
+| Zulässige Anweisungen im TOP-Include | `DATA`, `TYPES`, `CONSTANTS` und die Zeile `FUNCTION-POOL <gruppe>.` (FR-026). Andere Anweisungen sind Übersetzungsfehler, ebenso `DATA BEGIN OF` (nicht umgesetzt). |
 | `VALUE` in `DATA` | Übersetzungsfehler im TOP-Include. Der Startwert ist der Initialwert des Typs (FR-020). Im Hauptprogramm wird `VALUE` bei `DATA` heute ohne Meldung ignoriert; das ist bestehendes Verhalten und nicht Teil von FR-024. |
 | Attribute | Statisch, wie `klasse=>attr`, unter dem internen Namen `fugr:<gruppe>`. Der Name ist im Quelltext nicht ansprechbar; `zfg=>attr` ist ein Fehler. Startwert: Initialwert des Typs. |
 | Sichtbarkeit im Baustein | Unqualifizierter Zugriff auf alle Attribute der eigenen Gruppe. Parameter und lokale Daten verdecken sie. |
@@ -844,6 +844,69 @@ Nicht umgesetzt: Zugriff auf Attribute fremder Gruppen (Stufe 2), `DATA BEGIN OF
 `TABLES`-Parameter (FR-021 Stufe 2), Dynamischer Aufruf (FR-025).
 
 ---
+
+## 5o. Schnittstelle aus der FUGR-XML (FR-026, Stufe 1)
+
+ABAP-Seite: In einem abapGit-Export steht die Schnittstelle eines Bausteins in der Gruppen-Datei `<gruppe>.fugr.xml`
+(Abschnitt `FUNCTIONS`). Die Bausteindatei `<gruppe>.fugr.<baustein>.abap` hat dann nur die Zeile `FUNCTION name .` und
+den Rumpf.
+
+Nicht belegt: Die Zuordnung der XML-Elemente (`IMPORT/RSIMP`, `EXPORT/RSEXP`, `CHANGING/RSCHA`, `TABLES/RSTBL`,
+`EXCEPTION/RSEXC`) folgt dem Format, das `fugrgen` schreibt, und dem abapGit-Format. Kein SAP-System geprüft (`sap-adt`
+war nicht erreichbar). Grundlage ist FR-026, Festlegungen 1 bis 7 (vom Nutzer bestätigt bzw. übernommen).
+
+Quelle der Gruppen-Dateien: Die Ausgabe von `fugrgen` ist die Quelle für `<gruppe>.fugr.xml`, das TOP-Include und die
+Bausteindateien (Werkzeug im Verzeichnis `fugrgen/`, Beschreibung in `fugrgen/README.md`). Die Akzeptanzfälle `m45_*`
+nutzen diese Ausgabe; die Bausteinrümpfe sind von Hand ergänzt, wie der Entwickler es täte.
+
+Umsetzung: `abap-compiler/src/fugr_xml.rs` liest die XML (eigener Leser, keine neue Abhängigkeit). Aus den Einträgen
+entsteht eine Kopfzeile `FUNCTION name IMPORTING ... EXCEPTIONS ... .`, die der bestehende Kopfparser
+(`parse_function_header`) übersetzt. Die Typen laufen durch dieselbe Auflösung wie in der FUNCTION-Zeile. Die Ladefunktionen
+in `project.rs` (ZIP und `--src`) wenden die Schnittstellen an.
+
+Regeln je Baustein:
+
+| Fall | Verhalten |
+|---|---|
+| a) Kopfzeile ohne Parameter, Eintrag in der XML | Schnittstelle aus der XML |
+| b) Kopfzeile mit Parametern, kein Eintrag | wie bisher (Altform; `m40_*` und `m43_*` unverändert) |
+| c) Kopfzeile mit Parametern und Eintrag | Übersetzungsfehler: `Function module '...' has parameters in its FUNCTION line and an interface in the XML; keep only one of them` |
+| d) weder noch | leere Schnittstelle wie bisher |
+| e) Eintrag ohne Quelldatei des Bausteins | Übersetzungsfehler: `Function module '...' is in the XML, but function group '...' has no source for it` |
+| `TABLES` in der XML | Übersetzungsfehler: `TABLES parameter '...' of function module '...' is not supported yet (FR-021 stage 2)` |
+| keine XML | kein Fehler, alles wie bisher |
+| XML ohne `FUNCTIONS` | gültig, keine Schnittstelle |
+| zwei XML-Dateien für dieselbe Gruppe | Fehler |
+
+Projektfestlegungen und Abweichungen:
+
+| Thema | Festlegung |
+|---|---|
+| Fehler im XML | Ladefehler mit Datei und Zeile, z. B. `zfg.fugr.xml:3: Invalid type name 'I TYPE'`. Der Leser versteht Elemente, Text, Entities (`&amp; &lt; &gt; &quot; &apos;`, Zeichenreferenzen), Kommentare, Processing Instructions und ein BOM. `DOCTYPE` und `CDATA` sind nicht unterstützt. |
+| Zeile der Kopfzeile | Die Meldungen der Übersetzung zeigen auf die FUNCTION-Zeile im Quelltext des Bausteins. |
+| Namen | Buchstaben, Ziffern, `_` und `/`. Andere Zeichen sind ein Fehler im XML. |
+| Unbekannte Elemente | Kurztexte und andere Elemente der Bausteine werden übergangen. `DEFAULT` mit Inhalt ist ein Fehler (wie in der FUNCTION-Zeile). `OPTIONAL` mit einem anderen Wert als `X` oder bei einem anderen Parameter als IMPORTING ist ein Fehler. |
+| `REFERENCE` | Ohne Wirkung (Parameter werden ohnehin per Referenz übergeben). |
+| Nur `EXCEPTIONS` in der FUNCTION-Zeile | Gilt als Altform (keine Parameter), wie in FR-026, Annahme A1. |
+| `FUNCTION-POOL` im TOP-Include | Jetzt zulässig. abapGit und `fugrgen` schreiben die Zeile `FUNCTION-POOL <gruppe>.` in das TOP-Include. Bisher war sie ein Übersetzungsfehler (Abschnitt 5n). Der Name ist beim Laden geprüft wie bisher; die Zeile ist keine Deklaration. |
+| Reihenfolge der Parameter | Wie in der XML. Die Kopfzeile wiederholt das Schlüsselwort je Parameter. |
+
+Akzeptanzfälle: `m45_fugr_xml_interface` (Import, Export, Changing, Ausnahme mit `RAISE` und `EXCEPTIONS`, Aufruf mit
+Ausgabe; Erwartung aus dem Standard: Die Ausnahme setzt `SY-SUBRC` auf die Zahl der Liste, hier 4, Abschnitt 5m; nach der
+Ausnahme wird kein Aktualparameter gelesen), `m45_error_fugr_xml_and_header` (Regel c), `m45_error_fugr_xml_tables`
+(`TABLES`, Regel 4). Die XML des Falls `m45_error_fugr_xml_tables` ist von Hand um `TABLES` ergänzt, weil `fugrgen` keine
+Tabellenparameter schreibt.
+
+Unit-Tests: `abap-compiler/src/fugr_xml.rs` (Leser, Fehler mit Zeile, Kopfzeile, Regeln a bis e, `TABLES`, Zuordnung der
+Dateien), `abap-compiler/src/project.rs` (Modul `function_group_tests`: Verzeichnis mit BOM, fehlerhafte XML mit Zeile),
+`abap-compiler/src/lower/function.rs` (`function_pool_line_in_top_include_is_accepted_and_is_not_an_attribute`).
+
+Geprüft: Der ZIP-Pfad mit einem Export aus denselben Dateien (Programm, `zfg.fugr.xml`, Gruppendateien im Wurzelverzeichnis)
+liefert dieselbe Ausgabe wie der Lauf über `--src`. Kein Akzeptanzfall für den ZIP-Pfad, weil die Akzeptanzläufe mit `--src`
+arbeiten.
+
+Nicht umgesetzt: `TABLES` (FR-021 Stufe 2), `DEFAULT` und `LIKE` in der XML, Kurztexte und Dokumentation der Bausteine,
+Zugriff auf Attribute fremder Gruppen (FR-024 Stufe 2).
 
 ## 6. Ausgabe
 

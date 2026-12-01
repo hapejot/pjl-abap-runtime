@@ -1,0 +1,4 @@
+sum ok
+changing ok
+not found ok
+inc ok

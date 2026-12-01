@@ -147,6 +147,11 @@ impl Lowerer {
                 );
             };
             let keyword = s.keyword();
+            // `FUNCTION-POOL <gruppe>.` steht in jedem TOP-Include (abapGit, Ausgabe von fugrgen). Der Name ist beim
+            // Laden geprüft (project.rs, FR-024), hier ist die Zeile keine Deklaration.
+            if keyword == "FUNCTION-POOL" {
+                continue;
+            }
             let kind = match keyword.as_str() {
                 "DATA" => MemberKind::Data,
                 "TYPES" => MemberKind::Types,
@@ -614,6 +619,22 @@ mod tests {
             .collect();
         assert_eq!(names, ["gv_count", "gv_name"]);
         assert!(!ir.functions[0].body.is_empty());
+    }
+
+    #[test]
+    fn function_pool_line_in_top_include_is_accepted_and_is_not_an_attribute() {
+        let ir = parse_with_top(
+            "FUNCTION-POOL zfg.\nDATA gv_count TYPE i.\n",
+            "FUNCTION zf_inc.\n  gv_count = gv_count + 1.\nENDFUNCTION.\n",
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        let group = ir.functions[0].group.expect("the function knows its group");
+        let names: Vec<&str> = ir.classes[group]
+            .static_fields
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(names, ["gv_count"]);
     }
 
     #[test]
