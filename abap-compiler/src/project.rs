@@ -19,7 +19,7 @@ use zip::ZipArchive;
 
 use crate::ddic::{self, Ddic};
 use crate::inspect::abap::{
-    parse_l1, ClassDef, ClassKind, Item, Kind, Program, Statement, TopItem,
+    parse_l1, ClassDef, ClassKind, FunctionGroup, Item, Kind, Program, Statement, TopItem,
 };
 use crate::inspect::cli::read_abap_files;
 use crate::inspect::objects::object_key;
@@ -40,21 +40,92 @@ pub fn load_programs(zip_path: &Path) -> Result<BTreeMap<String, Program>, Strin
     Ok(programs)
 }
 
-/// `FUNCTION`-Blöcke aller Funktionsgruppen (`*.fugr.*.abap`) eines ZIP-Exports (FR-021). Sie werden an das
-/// Hauptprogramm gehängt, damit `CALL FUNCTION` sie findet. Globale Daten der Gruppe (TOP-Include) gehören nicht
-/// dazu und sind in den Bausteinen nicht sichtbar.
-pub fn load_function_groups(zip_path: &Path) -> Result<Vec<TopItem>, String> {
+/// Funktionsgruppen (FUGR) eines ZIP-Exports (FR-021, FR-024): je Gruppe das TOP-Include und die Bausteine.
+pub fn load_function_groups(zip_path: &Path) -> Result<Vec<FunctionGroup>, String> {
     let file = File::open(zip_path).map_err(|e| format!("{}: {e}", zip_path.display()))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid ZIP: {e}"))?;
-    let mut functions = Vec::new();
-    for (path, src) in read_abap_files(&mut archive) {
-        if matches!(object_key(&path), Some((obj_type, _)) if obj_type == "FUGR") {
-            functions.extend(parse_l1(&src).items.into_iter().filter(
+    collect_function_groups(read_abap_files(&mut archive))
+}
+
+/// Funktionsgruppen aus einem Quellverzeichnis (`--src`, FR-024). Gelesen werden die `.abap`-Dateien unmittelbar
+/// in `dir`, wie im abapGit-Format.
+pub fn load_function_groups_dir(dir: &Path) -> Result<Vec<FunctionGroup>, String> {
+    let mut files = Vec::new();
+    for path in sorted_files_in(dir, |p| p.ends_with(".abap"))? {
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let file = path
+            .file_name()
+            .map(|f| f.to_string_lossy().to_string())
+            .unwrap_or_default();
+        files.push((file, text));
+    }
+    collect_function_groups(files)
+}
+
+/// Ordnet `(Dateiname, Quelltext)`-Paare den Funktionsgruppen zu (FR-024). Die Gruppe ist das abapGit-Objekt
+/// (`<gruppe>.fugr.<include>.abap`). Das TOP-Include `l<gruppe>top` liefert die gruppenweiten Anweisungen, die
+/// `FUNCTION`-Blöcke aller anderen Includes die Bausteine. Eine `FUNCTION-POOL`-Anweisung muss die Gruppe nennen,
+/// ein zweites TOP-Include derselben Gruppe ist ein Fehler. Andere Anweisungen der übrigen Includes (z.B. im
+/// Hauptinclude `saplgruppe`) werden nicht übernommen.
+fn collect_function_groups(files: Vec<(String, String)>) -> Result<Vec<FunctionGroup>, String> {
+    let mut groups: BTreeMap<String, FunctionGroup> = BTreeMap::new();
+    let mut with_top: BTreeSet<String> = BTreeSet::new();
+    for (path, src) in files {
+        let Some((obj_type, name)) = object_key(&path) else {
+            continue;
+        };
+        if obj_type != "FUGR" {
+            continue;
+        }
+        let items = parse_l1(&src).items;
+        for item in &items {
+            let TopItem::Statement(s) = item else {
+                continue;
+            };
+            if s.keyword() == "FUNCTION-POOL" {
+                let declared = s.tokens.get(1).map(|t| t.text.to_lowercase());
+                if declared.as_deref() != Some(name.as_str()) {
+                    return Err(format!(
+                        "{path}: FUNCTION-POOL '{}' does not match function group '{name}'",
+                        declared.unwrap_or_default()
+                    ));
+                }
+            }
+        }
+        let include = fugr_include(&path);
+        let short = name.rsplit('/').next().unwrap_or(&name).to_string();
+        let group = groups.entry(name.clone()).or_insert_with(|| FunctionGroup {
+            name: name.clone(),
+            ..FunctionGroup::default()
+        });
+        if include == format!("l{short}top") {
+            if !with_top.insert(name.clone()) {
+                return Err(format!(
+                    "{path}: function group '{name}' has more than one TOP include"
+                ));
+            }
+            group.top.extend(items);
+        } else {
+            group.functions.extend(items.into_iter().filter(
                 |item| matches!(item, TopItem::Routine { kind, .. } if kind == "FUNCTION"),
             ));
         }
     }
-    Ok(functions)
+    Ok(groups.into_values().collect())
+}
+
+/// Include-Name eines FUGR-Dateinamens in Kleinschreibung, ohne Namensraum (`zfg.fugr.lzfgtop.abap` -> `lzfgtop`,
+/// `zfg.fugr.#ns#lfgtop.abap` -> `lfgtop`).
+fn fugr_include(path: &str) -> String {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let raw = file.split('.').nth(2).unwrap_or_default();
+    raw.replace('#', "/")
+        .to_lowercase()
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_string()
 }
 
 fn has_report(prog: &Program) -> bool {
@@ -466,24 +537,33 @@ fn definition_value_words(c: &ClassDef, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Wörter des Hauptprogramms (nach Auflösung der INCLUDEs).
+/// Wörter des Hauptprogramms (nach Auflösung der INCLUDEs), einschließlich der Funktionsgruppen (FR-024), deren
+/// Bausteine und TOP-Anweisungen das Programm mitbenutzt.
 pub fn program_words(prog: &Program) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    for item in &prog.items {
-        match item {
-            TopItem::Statement(s) => statement_words(s, &mut out),
-            TopItem::Block { head, body } => {
-                statement_words(head, &mut out);
-                items_words(body, &mut out);
-            }
-            TopItem::Routine { head, body, .. } => {
-                statement_words(head, &mut out);
-                items_words(body, &mut out);
-            }
-            TopItem::Class(c) => class_words(c, &mut out),
-        }
+    let group_items = prog
+        .function_groups
+        .iter()
+        .flat_map(|group| group.top.iter().chain(group.functions.iter()));
+    for item in prog.items.iter().chain(group_items) {
+        top_item_words(item, &mut out);
     }
     out
+}
+
+fn top_item_words(item: &TopItem, out: &mut BTreeSet<String>) {
+    match item {
+        TopItem::Statement(s) => statement_words(s, out),
+        TopItem::Block { head, body } => {
+            statement_words(head, out);
+            items_words(body, out);
+        }
+        TopItem::Routine { head, body, .. } => {
+            statement_words(head, out);
+            items_words(body, out);
+        }
+        TopItem::Class(c) => class_words(c, out),
+    }
 }
 
 /// Wählt die globalen Definitionen aus, die das Programm erreicht: direkt über ein Wort im Programm oder
@@ -1129,5 +1209,95 @@ mod source_merge_tests {
         let missing = std::env::temp_dir().join("abapc-source-missing-does-not-exist");
         let err = SourceParts::read(&missing).expect_err("missing source");
         assert!(err.contains("abapc-source-missing-does-not-exist"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod function_group_tests {
+    use super::*;
+
+    fn files(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter()
+            .map(|(p, s)| (p.to_string(), s.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn top_include_and_functions_are_split_by_include_file() {
+        let groups = collect_function_groups(files(&[
+            (
+                "zfg.fugr.saplzfg.abap",
+                "FUNCTION-POOL zfg.\nINCLUDE lzfgtop.\n",
+            ),
+            ("zfg.fugr.lzfgtop.abap", "DATA gv_count TYPE i.\n"),
+            ("zfg.fugr.zfg_fm.abap", "FUNCTION zf_a.\nENDFUNCTION.\n"),
+        ]))
+        .expect("groups");
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "zfg");
+        assert_eq!(groups[0].top.len(), 1);
+        assert_eq!(groups[0].functions.len(), 1);
+    }
+
+    #[test]
+    fn function_pool_naming_another_group_is_an_error() {
+        let err =
+            collect_function_groups(files(&[("zfg.fugr.saplzfg.abap", "FUNCTION-POOL zab.\n")]))
+                .expect_err("FUNCTION-POOL must name the group");
+        assert!(err.contains("does not match function group 'zfg'"), "{err}");
+    }
+
+    #[test]
+    fn second_top_include_of_a_group_is_an_error() {
+        let err = collect_function_groups(files(&[
+            ("a/zfg.fugr.lzfgtop.abap", "DATA a TYPE i.\n"),
+            ("b/zfg.fugr.lzfgtop.abap", "DATA b TYPE i.\n"),
+        ]))
+        .expect_err("two TOP includes of one group");
+        assert!(err.contains("more than one TOP include"), "{err}");
+    }
+
+    #[test]
+    fn namespaced_group_finds_its_top_include() {
+        let groups = collect_function_groups(files(&[
+            ("#ns#fg.fugr.#ns#lfgtop.abap", "DATA gv TYPE i.\n"),
+            (
+                "#ns#fg.fugr.#ns#fg_fm.abap",
+                "FUNCTION zf_a.\nENDFUNCTION.\n",
+            ),
+        ]))
+        .expect("groups");
+        assert_eq!(groups[0].name, "/ns/fg");
+        assert_eq!(groups[0].top.len(), 1);
+        assert_eq!(groups[0].functions.len(), 1);
+    }
+
+    #[test]
+    fn program_words_include_the_functions_of_its_groups() {
+        let mut prog = parse_l1("");
+        prog.function_groups = vec![FunctionGroup {
+            name: "zfg".into(),
+            top: Vec::new(),
+            functions: parse_l1("FUNCTION zf_a.\n  zcl_x=>run( ).\nENDFUNCTION.\n").items,
+        }];
+        assert!(program_words(&prog).contains("zcl_x"));
+    }
+
+    #[test]
+    fn directory_loader_reads_function_groups_of_the_source_directory() {
+        let dir = std::env::temp_dir().join(format!("abapc-fugr-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("zfg.fugr.lzfgtop.abap"), "DATA gv_count TYPE i.\n").unwrap();
+        std::fs::write(
+            dir.join("zfg.fugr.zfg_fm.abap"),
+            "FUNCTION zf_a.\nENDFUNCTION.\n",
+        )
+        .unwrap();
+        let groups = load_function_groups_dir(&dir).expect("directory readable");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].top.len(), 1);
+        assert_eq!(groups[0].functions.len(), 1);
     }
 }

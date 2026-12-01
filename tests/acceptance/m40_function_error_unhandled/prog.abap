@@ -1,7 +1,4 @@
 REPORT ztest.
-FUNCTION zf_fail EXCEPTIONS kaputt.
-  RAISE kaputt.
-ENDFUNCTION.
 START-OF-SELECTION.
   WRITE / 'vor'.
   CALL FUNCTION 'ZF_FAIL'.

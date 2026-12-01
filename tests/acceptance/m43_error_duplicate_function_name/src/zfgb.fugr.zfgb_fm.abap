@@ -1,0 +1,2 @@
+FUNCTION zf_dup.
+ENDFUNCTION.

@@ -93,6 +93,8 @@ struct ClassInfo<'ctx> {
     implements: Vec<usize>,
     /// Globale Klasse aus dem Paket (FR-008): ihre Methoden werden nur erzeugt, wenn ein Aufruf sie erreicht
     global: bool,
+    /// Namen der statischen Attribute (`klasse=>name`), für Funktionsgruppen (FR-024) und CLASS-DATA
+    static_fields: Vec<String>,
 }
 
 /// Speicherlänge eines Datums `d` in Zeichen (FR-011).
@@ -929,6 +931,11 @@ impl<'ctx> Codegen<'ctx> {
                 is_abstract: c.is_abstract,
                 implements: Vec::new(),
                 global: c.global,
+                static_fields: c
+                    .static_fields
+                    .iter()
+                    .map(|(name, _)| name.clone())
+                    .collect(),
             });
         }
         // Methodentabellen (Interfaces): Offsets je Interface und Tabelle je Klasse

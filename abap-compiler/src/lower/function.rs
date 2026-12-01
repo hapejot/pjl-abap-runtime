@@ -6,6 +6,7 @@
 //! Kopfzeilen bekannt sind, ebenso wie die Typprüfung der Aktualparameter.
 
 use super::*;
+use crate::inspect::abap::{FunctionGroup, Member, MemberKind, Visibility};
 
 /// Schlüsselwörter, die einen Abschnitt eines Bausteinkopfs oder eines `CALL FUNCTION` eröffnen.
 const SECTION_KEYWORDS: [&str; 11] = [
@@ -97,7 +98,147 @@ fn parse_call_exceptions(body: &[Token], line: usize) -> Result<Vec<FuncExceptio
     Ok(out)
 }
 
+/// Ein `FUNCTION`-Block (FR-021).
+pub(super) fn is_function_item(item: &TopItem) -> bool {
+    matches!(item, TopItem::Routine { kind, .. } if kind == "FUNCTION")
+}
+
+/// Zeile eines Elements des TOP-Includes, für Fehlermeldungen.
+fn top_item_line(item: &TopItem) -> usize {
+    match item {
+        TopItem::Statement(s) => s.line,
+        TopItem::Block { head, .. } | TopItem::Routine { head, .. } => head.line,
+        TopItem::Class(c) => c.head.line,
+    }
+}
+
+/// Name der Funktionsgruppe als Klasse in der IR (FR-024). Das Präfix `fugr:` ist im ABAP-Quelltext kein gültiger
+/// Name. Ein Programm kann die Gruppe deshalb nicht wie eine Klasse ansprechen und es gibt keine Kollision mit
+/// Klassen.
+pub(super) fn function_group_class_name(group: &str) -> String {
+    format!("fugr:{group}")
+}
+
 impl Lowerer {
+    /// Funktionsgruppe (FR-024, Stufe 1): das TOP-Include wird zu statischen Attributen der Gruppe. Die Gruppe ist
+    /// als Klasse ohne Methoden und ohne Instanzen in `classes` eingetragen; der Codegen legt ihre Attribute als
+    /// `klasse=>attr` an, wie CLASS-DATA. Liefert den Index in `classes`.
+    pub(super) fn define_function_group(
+        &mut self,
+        group: &FunctionGroup,
+    ) -> Result<usize, CompileError> {
+        let line = group.top.first().map_or(0, top_item_line);
+        let cname = function_group_class_name(&group.name);
+        if self.names.contains_key(&cname) {
+            return err(
+                line,
+                format!("Function group '{}' is defined twice", group.name),
+            );
+        }
+        let mut members = Vec::new();
+        for item in &group.top {
+            let TopItem::Statement(s) = item else {
+                return err(
+                    top_item_line(item),
+                    format!(
+                        "Only declarations are supported in the TOP include of function group '{}'",
+                        group.name
+                    ),
+                );
+            };
+            let keyword = s.keyword();
+            let kind = match keyword.as_str() {
+                "DATA" => MemberKind::Data,
+                "TYPES" => MemberKind::Types,
+                "CONSTANTS" => MemberKind::Constants,
+                other => {
+                    return err(
+                        s.line,
+                        format!(
+                            "'{other}' is not supported in the TOP include of function group '{}'",
+                            group.name
+                        ),
+                    )
+                }
+            };
+            if matches!(kind, MemberKind::Data)
+                && s.tokens
+                    .get(1)
+                    .is_some_and(|t| t.is_word("BEGIN") || t.is_word("END"))
+            {
+                return err(
+                    s.line,
+                    format!(
+                        "Structured DATA in the TOP include of function group '{}' is not supported yet",
+                        group.name
+                    ),
+                );
+            }
+            if matches!(kind, MemberKind::Data) && s.tokens.iter().any(|t| t.is_word("VALUE")) {
+                return err(
+                    s.line,
+                    "VALUE in DATA is not supported yet; the attribute starts with the initial value of its type",
+                );
+            }
+            members.push(Member {
+                visibility: Visibility::Public,
+                kind,
+                statement: s.clone(),
+            });
+        }
+
+        let struct_idx = self.define_struct(&format!("class {cname}"), Vec::new(), line)?;
+        let idx = self.classes.len();
+        self.classes.push(ClassDef {
+            name: cname.clone(),
+            struct_idx,
+            parent: None,
+            interfaces: Vec::new(),
+            aliases: Vec::new(),
+            is_abstract: false,
+            static_fields: Vec::new(),
+            attr_visibility: Vec::new(),
+            methods: Vec::new(),
+            global: false,
+        });
+        self.sigs.push(HashMap::new());
+        self.class_reserved.push(false);
+        self.names.insert(cname.clone(), Ty::Ref(idx));
+
+        // Typen und Konstanten der Gruppe wie die eines Klassenkopfs: Namen qualifiziert mit der Gruppe
+        self.scope = Some(cname);
+        let statics = self.define_function_group_members(&members);
+        self.scope = None;
+        self.classes[idx].static_fields = statics?;
+        Ok(idx)
+    }
+
+    /// Typen, Konstanten und Attribute der Gruppe. Liefert die statischen Attribute in Deklarationsreihenfolge.
+    fn define_function_group_members(
+        &mut self,
+        members: &[Member],
+    ) -> Result<Vec<(String, Ty)>, CompileError> {
+        self.define_local_type_aliases(members)?;
+        self.define_local_data_types(members)?;
+        self.define_local_structures(members)?;
+        self.define_local_constants(members)?;
+        let mut statics: Vec<(String, Ty)> = Vec::new();
+        for member in members {
+            if !matches!(member.kind, MemberKind::Data) {
+                continue;
+            }
+            let (name, ty) = self.field(&member.statement)?;
+            if statics.iter().any(|(n, _)| *n == name) {
+                return err(
+                    member.statement.line,
+                    format!("Attribute '{name}' is defined twice in the function group"),
+                );
+            }
+            statics.push((name, ty));
+        }
+        Ok(statics)
+    }
+
     /// Formalparameter eines Abschnitts `IMPORTING`, `EXPORTING` oder `CHANGING` im Kopf (ohne Schlüsselwort).
     fn function_params(
         &mut self,
@@ -141,10 +282,12 @@ impl Lowerer {
     }
 
     /// Kopf `FUNCTION name IMPORTING ... EXPORTING ... CHANGING ... EXCEPTIONS ...` (FR-021 Stufe 1). Der Rumpf
-    /// wird hier nicht übersetzt; die Liste der Ausnahmen gilt für `RAISE` im Rumpf.
+    /// wird hier nicht übersetzt; die Liste der Ausnahmen gilt für `RAISE` im Rumpf. `group` ist die Funktionsgruppe
+    /// (Index in `classes`, FR-024). Der Aufrufer setzt den Gruppenkontext für die Typen des Kopfs.
     pub(super) fn parse_function_header(
         &mut self,
         head: &Statement,
+        group: Option<usize>,
     ) -> Result<FunctionDef, CompileError> {
         let line = head.line;
         let name = match head.tokens.get(1) {
@@ -216,6 +359,7 @@ impl Lowerer {
             exceptions,
             body: Vec::new(),
             line,
+            group,
         })
     }
 
@@ -313,10 +457,35 @@ impl Lowerer {
 
 #[cfg(test)]
 mod tests {
+    use crate::inspect::abap::{parse_l1, FunctionGroup, TopItem};
     use crate::lower::{parse_source, Stmt};
 
     fn parse(src: &str) -> crate::lower::Ir {
-        parse_source(src).unwrap_or_else(|e| panic!("{e:?}"))
+        parse_in_group(src).unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    /// Übersetzt den Quelltext, dessen `FUNCTION`-Blöcke in der Funktionsgruppe `zfg` liegen (FR-024).
+    fn parse_in_group(src: &str) -> Result<crate::lower::Ir, Vec<crate::lower::CompileError>> {
+        parse_with_top("", src)
+    }
+
+    /// Wie `parse_in_group`, mit einem TOP-Include (`top`) für die Gruppe `zfg`.
+    fn parse_with_top(
+        top: &str,
+        src: &str,
+    ) -> Result<crate::lower::Ir, Vec<crate::lower::CompileError>> {
+        let mut prog = parse_l1(src);
+        let (functions, items): (Vec<TopItem>, Vec<TopItem>) = prog
+            .items
+            .into_iter()
+            .partition(|item| matches!(item, TopItem::Routine { kind, .. } if kind == "FUNCTION"));
+        prog.items = items;
+        prog.function_groups = vec![FunctionGroup {
+            name: "zfg".into(),
+            top: parse_l1(top).items,
+            functions,
+        }];
+        crate::lower::lower_program(&prog)
     }
 
     #[test]
@@ -345,10 +514,9 @@ mod tests {
 
     #[test]
     fn exception_numbers_must_be_explicit_return_codes() {
-        let errors = crate::lower::parse_source(
-            "FUNCTION zf.\nENDFUNCTION.\nCALL FUNCTION 'ZF' EXCEPTIONS fehler.\n",
-        )
-        .expect_err("missing return code must fail");
+        let errors =
+            parse_in_group("FUNCTION zf.\nENDFUNCTION.\nCALL FUNCTION 'ZF' EXCEPTIONS fehler.\n")
+                .expect_err("missing return code must fail");
         assert!(
             errors
                 .iter()
@@ -369,10 +537,9 @@ mod tests {
 
     #[test]
     fn raise_of_undeclared_exception_in_function_is_a_translation_error() {
-        let errors = crate::lower::parse_source(
-            "FUNCTION zf EXCEPTIONS nicht_da.\n  RAISE anders.\nENDFUNCTION.\n",
-        )
-        .expect_err("undeclared exception must fail");
+        let errors =
+            parse_in_group("FUNCTION zf EXCEPTIONS nicht_da.\n  RAISE anders.\nENDFUNCTION.\n")
+                .expect_err("undeclared exception must fail");
         assert!(
             errors
                 .iter()
@@ -397,9 +564,8 @@ mod tests {
 
     #[test]
     fn assignment_to_importing_parameter_of_function_is_a_translation_error() {
-        let errors =
-            crate::lower::parse_source("FUNCTION zf IMPORTING a TYPE i.\n  a = 1.\nENDFUNCTION.\n")
-                .expect_err("IMPORTING is read-only");
+        let errors = parse_in_group("FUNCTION zf IMPORTING a TYPE i.\n  a = 1.\nENDFUNCTION.\n")
+            .expect_err("IMPORTING is read-only");
         assert!(
             errors
                 .iter()
@@ -410,12 +576,94 @@ mod tests {
 
     #[test]
     fn tables_parameters_are_rejected_until_stage_two() {
-        let errors = crate::lower::parse_source("FUNCTION zf TABLES t TYPE i.\nENDFUNCTION.\n")
+        let errors = parse_in_group("FUNCTION zf TABLES t TYPE i.\nENDFUNCTION.\n")
             .expect_err("TABLES is stage 2");
         assert!(
             errors
                 .iter()
                 .any(|e| e.message.contains("'TABLES'") || e.message.contains("TABLES")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn function_outside_a_function_group_is_a_translation_error() {
+        let errors = parse_source("FUNCTION zf.\nENDFUNCTION.\n")
+            .expect_err("a function without function group must fail");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("is not in a function group")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn top_declarations_become_static_attributes_of_the_group() {
+        let ir = parse_with_top(
+            "DATA gv_count TYPE i.\nDATA gv_name TYPE c LENGTH 3.\n",
+            "FUNCTION zf_inc.\n  gv_count = gv_count + 1.\nENDFUNCTION.\n",
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        let group = ir.functions[0].group.expect("the function knows its group");
+        assert_eq!(ir.classes[group].name, "fugr:zfg");
+        let names: Vec<&str> = ir.classes[group]
+            .static_fields
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(names, ["gv_count", "gv_name"]);
+        assert!(!ir.functions[0].body.is_empty());
+    }
+
+    #[test]
+    fn value_in_top_declaration_is_a_translation_error() {
+        let errors = parse_with_top(
+            "DATA gv_count TYPE i VALUE 5.\n",
+            "FUNCTION zf.\nENDFUNCTION.\n",
+        )
+        .expect_err("VALUE in a TOP declaration must fail");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("VALUE in DATA is not supported yet")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn form_in_top_include_is_a_translation_error() {
+        let errors = parse_with_top("FORM f.\nENDFORM.\n", "FUNCTION zf.\nENDFUNCTION.\n")
+            .expect_err("only declarations belong in the TOP include");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("Only declarations are supported")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn same_function_name_in_two_groups_is_a_translation_error() {
+        let mut prog = parse_l1("");
+        prog.function_groups = vec![
+            FunctionGroup {
+                name: "zfga".into(),
+                top: Vec::new(),
+                functions: parse_l1("FUNCTION zf_dup.\nENDFUNCTION.\n").items,
+            },
+            FunctionGroup {
+                name: "zfgb".into(),
+                top: Vec::new(),
+                functions: parse_l1("FUNCTION zf_dup.\nENDFUNCTION.\n").items,
+            },
+        ];
+        let errors = crate::lower::lower_program(&prog)
+            .expect_err("a function name must be unique across groups");
+        assert!(
+            errors.iter().any(|e| e
+                .message
+                .contains("Function module 'zf_dup' is already defined in function group 'zfga'")),
             "{errors:?}"
         );
     }

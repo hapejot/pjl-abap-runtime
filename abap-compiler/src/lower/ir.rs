@@ -570,6 +570,9 @@ pub struct FunctionDef {
     pub exceptions: Vec<String>,
     pub body: Vec<Stmt>,
     pub line: usize,
+    /// Funktionsgruppe des Bausteins als Index in `Ir::classes` (FR-024). Ihre statischen Attribute (TOP-Include)
+    /// sieht der Rumpf unqualifiziert.
+    pub group: Option<usize>,
 }
 
 /// Ereignis, das im Ziel nie ausgeführt wird (z.B. AT SELECTION-SCREEN ohne Selektionsmaske).

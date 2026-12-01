@@ -1,0 +1,3 @@
+FUNCTION zf_fail EXCEPTIONS kaputt.
+  RAISE kaputt.
+ENDFUNCTION.

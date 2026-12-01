@@ -19,8 +19,8 @@ use std::collections::{BTreeSet, HashMap};
 use crate::dynpro::{FieldType, Phase};
 
 use crate::inspect::abap::{
-    parse_l1, ClassDef as AbapClass, ClassKind, Item, Kind, MemberKind, Program, Statement, Token,
-    TopItem,
+    parse_l1, ClassDef as AbapClass, ClassKind, FunctionGroup, Item, Kind, MemberKind, Program,
+    Statement, Token, TopItem,
 };
 
 use crate::ast::{
@@ -61,6 +61,21 @@ pub fn parse_source_with_globals(
     for e in prog.errors.iter() {
         error!("L1 Error: {} {}", e.line, e.message);
     }
+    parse_l2_program(&prog, ddic, globals)
+}
+
+/// Wie `parse_source_with_globals`, zusätzlich mit den Funktionsgruppen eines Quellverzeichnisses (FR-024).
+pub fn parse_source_with_groups(
+    src: &str,
+    ddic: &Ddic,
+    globals: &[AbapClass],
+    groups: Vec<FunctionGroup>,
+) -> Result<Ir, Vec<CompileError>> {
+    let mut prog = parse_l1(src);
+    for e in prog.errors.iter() {
+        error!("L1 Error: {} {}", e.line, e.message);
+    }
+    prog.function_groups = groups;
     parse_l2_program(&prog, ddic, globals)
 }
 
@@ -194,6 +209,13 @@ struct MethodSig {
     is_static: bool,
 }
 
+/// Name der Funktionsgruppe für Meldungen, ohne das interne Präfix der Klasse (`fugr:`).
+fn group_name_of(lw: &Lowerer, group: Option<usize>) -> String {
+    group
+        .map(|g| lw.classes[g].name.trim_start_matches("fugr:").to_string())
+        .unwrap_or_default()
+}
+
 fn parse_l2_program(
     prog: &Program,
     ddic: &Ddic,
@@ -285,13 +307,18 @@ fn parse_l2_program(
             lw.mark_missing_global_methods(idx, def.head.line);
         }
     }
-    // Funktionsbausteine (FR-021): Namen vorab, Köpfe nach dem Programmteil, Rümpfe nach den FORMs
-    let function_items: Vec<&TopItem> = prog
+    // Funktionsbausteine (FR-021, FR-024): Namen vorab, Köpfe nach dem Programmteil, Rümpfe nach den FORMs.
+    // Bausteine ohne Gruppe stehen in `prog.items`, die der Funktionsgruppen in `prog.function_groups`.
+    let ungrouped_functions: Vec<&TopItem> = prog
         .items
         .iter()
-        .filter(|item| matches!(item, TopItem::Routine { kind, .. } if kind == "FUNCTION"))
+        .filter(|item| function::is_function_item(item))
         .collect();
-    for item in &function_items {
+    let grouped_functions = prog
+        .function_groups
+        .iter()
+        .flat_map(|group| group.functions.iter());
+    for item in ungrouped_functions.iter().copied().chain(grouped_functions) {
         if let TopItem::Routine { head, .. } = item {
             lw.function_names
                 .insert(head.tokens.get(1).map(word).unwrap_or_default());
@@ -392,27 +419,64 @@ fn parse_l2_program(
     if let Err(e) = lw.check_all_implemented() {
         lw.errors.push(e);
     }
+    // Funktionsgruppen (FR-024): das TOP-Include wird zu statischen Attributen der Gruppe. Eine Gruppe mit
+    // Fehler im TOP-Include übersetzt ihre Bausteine nicht.
+    let mut group_classes: Vec<Option<usize>> = Vec::new();
+    for group in &prog.function_groups {
+        match lw.define_function_group(group) {
+            Ok(index) => group_classes.push(Some(index)),
+            Err(e) => {
+                lw.errors.push(e);
+                group_classes.push(None);
+            }
+        }
+    }
     // Köpfe der Funktionsbausteine: nach dem Programmteil, damit LIKE/TYPE dessen Typen sehen. Ein doppelter
-    // Name ist ein Fehler; sein Rumpf wird nicht übersetzt.
-    let mut function_defs: Vec<(usize, &TopItem)> = Vec::new();
-    for item in function_items {
-        let TopItem::Routine { head, .. } = item else {
-            continue;
-        };
-        let name = head.tokens.get(1).map(word).unwrap_or_default();
-        if lw.functions.iter().any(|f| f.name == name) {
+    // Name ist ein Fehler, auch über Gruppen hinweg; sein Rumpf wird nicht übersetzt. Ein Baustein ohne Gruppe
+    // ist ein Fehler (FR-024).
+    let mut function_defs: Vec<(usize, &TopItem, usize)> = Vec::new();
+    for item in ungrouped_functions {
+        if let TopItem::Routine { head, .. } = item {
+            let name = head.tokens.get(1).map(word).unwrap_or_default();
             lw.errors.push(CompileError {
                 line: head.line,
-                message: format!("Function module '{name}' is already defined"),
+                message: format!(
+                    "Function module '{name}' is not in a function group; FUNCTION is only allowed in a function group (*.fugr.*)"
+                ),
             });
-            continue;
         }
-        match lw.parse_function_header(head) {
-            Ok(def) => {
-                function_defs.push((lw.functions.len(), item));
-                lw.functions.push(def);
+    }
+    for (group, class) in prog.function_groups.iter().zip(&group_classes) {
+        let Some(class) = *class else {
+            continue;
+        };
+        for item in &group.functions {
+            let TopItem::Routine { head, .. } = item else {
+                continue;
+            };
+            let name = head.tokens.get(1).map(word).unwrap_or_default();
+            if let Some(first) = lw.functions.iter().find(|f| f.name == name) {
+                let first_group = group_name_of(&lw, first.group);
+                lw.errors.push(CompileError {
+                    line: head.line,
+                    message: format!(
+                        "Function module '{name}' is already defined in function group '{first_group}', again in '{}'",
+                        group.name
+                    ),
+                });
+                continue;
             }
-            Err(e) => lw.errors.push(e),
+            // Typen des Kopfs (TYPE, LIKE) können Typen und Attribute der Gruppe nennen
+            lw.scope = Some(lw.classes[class].name.clone());
+            let header = lw.parse_function_header(head, Some(class));
+            lw.scope = None;
+            match header {
+                Ok(def) => {
+                    function_defs.push((lw.functions.len(), item, class));
+                    lw.functions.push(def);
+                }
+                Err(e) => lw.errors.push(e),
+            }
         }
     }
     // MODULE-Blöcke werden vor den Ereignissen übersetzt; die Verweise wieder in Quellreihenfolge bringen
@@ -453,22 +517,30 @@ fn parse_l2_program(
         });
     }
 
-    // Rümpfe der Funktionsbausteine: Parameter als Variablen wie bei FORM, RAISE prüft die Ausnahmen des Kopfs
-    for (index, item) in function_defs {
+    // Rümpfe der Funktionsbausteine: Parameter als Variablen wie bei FORM, RAISE prüft die Ausnahmen des Kopfs.
+    // Der Rumpf sieht die statischen Attribute seiner Gruppe (FR-024); Parameter verdecken sie.
+    for (index, item, class) in function_defs {
         let TopItem::Routine { body, .. } = item else {
             continue;
         };
         let params = lw.functions[index].params.clone();
-        let saved: Vec<(String, Option<Ty>)> = params
-            .iter()
-            .map(|p| (p.name.clone(), lw.data_types.insert(p.name.clone(), p.ty)))
+        let mut bindings: Vec<(String, Ty)> = lw.classes[class].static_fields.clone();
+        bindings.extend(params.iter().map(|p| (p.name.clone(), p.ty)));
+        let saved: Vec<(String, Option<Ty>)> = bindings
+            .into_iter()
+            .map(|(name, ty)| {
+                let previous = lw.data_types.insert(name.clone(), ty);
+                (name, previous)
+            })
             .collect();
+        lw.scope = Some(lw.classes[class].name.clone());
         lw.current_function = Some(index);
         let mut fbody = Vec::new();
         if let Err(e) = lw.lower_nodes(&nodes(body), &mut fbody) {
             lw.errors.push(e);
         }
         lw.current_function = None;
+        lw.scope = None;
         // IMPORTING ist schreibgeschützt, wie bei Methoden
         let formal: Vec<Param> = params
             .iter()
@@ -487,7 +559,8 @@ fn parse_l2_program(
                 ),
             });
         }
-        for (param, previous) in saved {
+        // Rückwärts, damit ein Parameter, der ein Attribut verdeckt, das Attribut wiederherstellt
+        for (param, previous) in saved.into_iter().rev() {
             match previous {
                 Some(ty) => lw.data_types.insert(param, ty),
                 None => lw.data_types.remove(&param),
@@ -886,7 +959,8 @@ impl Lowerer {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_source;
+    use super::{lower_program, parse_source};
+    use crate::inspect::abap::{parse_l1, FunctionGroup};
     use crate::lower::{ClassParent, Elem, InterfaceRef, Stmt, Target, Ty};
 
     #[test]
@@ -1743,10 +1817,14 @@ mod tests {
                 .contains("Function module 'docu_get' is not defined")),
             "{errors:?}"
         );
-        let ir = parse_source(
-            "FUNCTION docu_get IMPORTING id TYPE c.\nENDFUNCTION.\nCALL FUNCTION 'DOCU_GET' EXPORTING id = 'NA'.\n",
-        )
-        .unwrap();
+        // Der Baustein gehört zu einer Funktionsgruppe (FR-024); ohne Gruppe wäre er ein Fehler
+        let mut prog = parse_l1("CALL FUNCTION 'DOCU_GET' EXPORTING id = 'NA'.\n");
+        prog.function_groups = vec![FunctionGroup {
+            name: "zdocu".into(),
+            top: Vec::new(),
+            functions: parse_l1("FUNCTION docu_get IMPORTING id TYPE c.\nENDFUNCTION.\n").items,
+        }];
+        let ir = lower_program(&prog).unwrap_or_else(|e| panic!("{e:?}"));
         assert!(matches!(
             ir.stmts[0],
             crate::lower::Stmt::CallFunction { ref name, .. } if name == "docu_get"

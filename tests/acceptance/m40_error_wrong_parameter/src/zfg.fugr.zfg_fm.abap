@@ -1,0 +1,3 @@
+FUNCTION zf_add IMPORTING a TYPE i EXPORTING sum TYPE i.
+  sum = a.
+ENDFUNCTION.

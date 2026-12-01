@@ -9,7 +9,7 @@ use abap_compiler::{
     ast::CompileError,
     codegen::Codegen,
     dynpro, inspect, library,
-    lower::{lower_program_with_globals, parse_source_with_globals, Ir},
+    lower::{lower_program_with_globals, parse_source_with_groups, Ir},
     project, sqlcheck,
 };
 use abap_rt::sql::adapter::Capabilities;
@@ -274,6 +274,8 @@ fn lower_input(
         fail("--src is not used with a ZIP export (the export carries its own sources)");
     }
     let mut parts = Vec::new();
+    // Funktionsgruppen (FR-021, FR-024): Bausteine und TOP-Include aus dem Export oder dem Quellverzeichnis
+    let mut groups = Vec::new();
     // ZIP-Eingabe: Hauptprogramm aus dem Export, INCLUDEs aus demselben Export aufgelöst
     let zip_program = if is_zip {
         let mut programs = project::load_programs(input).unwrap_or_else(|e| fail(e));
@@ -282,9 +284,7 @@ fn lower_input(
             .remove(&name)
             .expect("main program is present in the export");
         project::expand_includes(&mut prog, &programs);
-        // Bausteine der Funktionsgruppen im Export (FR-021)
-        prog.items
-            .extend(project::load_function_groups(input).unwrap_or_else(|e| fail(e)));
+        groups = project::load_function_groups(input).unwrap_or_else(|e| fail(e));
         parts.push(project::SourceParts::read(input).unwrap_or_else(|e| fail(e)));
         Some(prog)
     } else {
@@ -293,6 +293,7 @@ fn lower_input(
         }
         if let Some(dir) = src {
             parts.push(project::SourceParts::src_dir(dir).unwrap_or_else(|e| fail(e)));
+            groups = project::load_function_groups_dir(dir).unwrap_or_else(|e| fail(e));
         }
         None
     };
@@ -305,6 +306,8 @@ fn lower_input(
     }
     if let Some(prog) = zip_program {
         info!("loading from zip");
+        let mut prog = prog;
+        prog.function_groups = groups;
         let globals = project::referenced_definitions(objects, &prog).unwrap_or_else(|e| fail(e));
 
         match lower_program_with_globals(&prog, &ddic, &globals) {
@@ -323,7 +326,7 @@ fn lower_input(
         };
         info!("globals: {:#?}", globals);
         info!("ddic: {:#?}", ddic);
-        match parse_source_with_globals(&text, &ddic, &globals) {
+        match parse_source_with_groups(&text, &ddic, &globals, groups) {
             Ok(ir) => ir,
             Err(errors) => fail_all(errors),
         }

@@ -415,9 +415,14 @@ impl<'ctx> Codegen<'ctx> {
                 let qualified = self
                     .self_ctx
                     .map(|(_, class)| format!("{}=>{}", self.classes[class].name, name));
-                if let Some(constant) = self
-                    .constants
-                    .get(&name.to_lowercase())
+                // Konstanten der Funktionsgruppe (FR-024) gehen vor den Programmkonstanten
+                let group_key = self
+                    .routine_class
+                    .map(|class| format!("{}=>{}", self.classes[class].name, name.to_lowercase()));
+                if let Some(constant) = group_key
+                    .as_ref()
+                    .and_then(|key| self.constants.get(key))
+                    .or_else(|| self.constants.get(&name.to_lowercase()))
                     .or_else(|| qualified.as_ref().and_then(|key| self.constants.get(key)))
                     .cloned()
                 {

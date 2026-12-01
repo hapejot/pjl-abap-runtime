@@ -80,8 +80,8 @@ Abweichungen von diesem Plan (Details in `doc/sprache.md`, Abschnitt 5m):
 - Festlegung 4 (Nummern nach Listenposition) ist geändert. Die Nummer aus `exc = n` steht in `SY-SUBRC`, wie im
   ABAP-Standard. Die Kurzform ohne Nummer ist ein Übersetzungsfehler.
 - `OTHERS = n` ist umgesetzt, obwohl der Plan es nicht nennt. Der Standard kennt es.
-- Der Baustein sieht die Programmdaten wie eine FORM. Die globalen Daten der Funktionsgruppe (TOP-Include) werden nicht
-  geladen.
+- Abweichung 7 (TOP-Include nicht geladen): behoben durch FR-024, Stufe 1. Der Baustein sieht die globalen Daten seiner
+  Funktionsgruppe als statische Attribute. Die Programmdaten sieht er weiterhin wie eine FORM (Abweichung bleibt).
 - Ein Ausgabeparameter, den der Baustein vor `RAISE` schreibt, ist beim Aufrufer schon sichtbar (Referenzübergabe).
 - Nicht belegt: Initialwert von `EXPORTING`-Parametern im Baustein.
 - Nicht umgesetzt (Stufe 2 und 3, `DESTINATION`, `TABLES`, `RAISING`): Übersetzungsfehler.

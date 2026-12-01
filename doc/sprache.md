@@ -774,8 +774,8 @@ Projektfestlegungen und Abweichungen:
 
 | Thema | Festlegung |
 |---|---|
-| Ort der Bausteine | Im Hauptprogramm selbst und in den Funktionsgruppen (`*.fugr.*.abap`) eines ZIP-Exports. Die globalen Daten der Gruppe (TOP-Include) werden nicht geladen. Ein Verzeichnis (`--src`, `--source`) liefert keine Bausteine. |
-| Sichtbarkeit | Ein Baustein sieht die Programmdaten wie eine FORM. Nach ABAP sieht er nur seine Parameter und die Daten seiner Gruppe. Abweichung. |
+| Ort der Bausteine | Nur in Funktionsgruppen (`*.fugr.*.abap`) eines ZIP-Exports oder eines Quellverzeichnisses (`--src`). Ein `FUNCTION` im Hauptprogramm ist ein Übersetzungsfehler (Abschnitt 5n). `--source` liefert keine Bausteine. |
+| Sichtbarkeit | Ein Baustein sieht die Daten seiner Gruppe (TOP-Include, Abschnitt 5n) und die Programmdaten wie eine FORM. Nach ABAP sieht er nur seine Parameter und die Daten seiner Gruppe. Abweichung: die Programmdaten bleiben sichtbar. |
 | Name | Ohne Unterschied zwischen Groß- und Kleinschreibung. Ein unbekannter Name ist ein Übersetzungsfehler `Function module '...' is not defined in the sources`, auch wenn der Aufruf vor dem Baustein steht. |
 | Ausnahmenummer | Die Nummer aus dem Aufruf (`exc = n`) steht in `SY-SUBRC`. Abweichung von FR-021, Festlegung 4 (Listenposition): der Standard hat Vorrang, die Listenposition trifft nur zu, wenn sie gleich der Nummer ist. |
 | Ausnahme nicht in der Liste | Laufzeitfehler `Runtime error: exception '...' raised by function module '...' is not handled`, Exit-Code 1. Ohne `OTHERS` gilt das auch dann, wenn die Liste fehlt. |
@@ -792,11 +792,58 @@ Akzeptanzfälle: `m40_function_basic` (Import, Export, Groß-/Kleinschreibung), 
 dem Aufruf, `OTHERS`, `SY-SUBRC` bei `RAISE`), `m40_function_changing` (Struktur und Skalar als `CHANGING`),
 `m40_function_error_unhandled` (Laufzeitfehler ohne Zuordnung, `expected_runtime_error.txt`),
 `m40_error_unknown_function` und `m40_error_wrong_parameter` (Übersetzungsfehler). Die Erwartungswerte sind
-Projektvorgaben, nicht gegen das SAP-System geprüft (`sap-adt` war nicht erreichbar).
+Projektvorgaben, nicht gegen das SAP-System geprüft (`sap-adt` war nicht erreichbar). Seit FR-024 liegen die
+Bausteine dieser Fälle im Verzeichnis `src/` (Funktionsgruppe `zfg`), weil ein `FUNCTION` im Hauptprogramm ein
+Übersetzungsfehler ist (Abschnitt 5n).
 
 Nicht umgesetzt: `TABLES` (FR-021 Stufe 2), Stufe 3 (mehrere Gruppen als Quelle), `DESTINATION` (FR-023),
 `STARTING NEW TASK`, `PERFORMING`, `CALLING`, `IN BACKGROUND TASK`, Update-Bausteine, `RAISING` mit
 Ausnahmeklassen. Jede dieser Formen ergibt einen Übersetzungsfehler.
+
+## 5n. Funktionsgruppe mit TOP-Include (FR-024, Stufe 1)
+
+ABAP-Seite: Eine Funktionsgruppe hat ein TOP-Include (`L<gruppe>TOP`) mit gruppenweiten Daten. Alle Bausteine der
+Gruppe sehen diese Daten unqualifiziert. Die Werte bleiben über die Programmlaufzeit erhalten. Bausteinnamen sind
+systemweit eindeutig.
+
+Nicht belegt: Die Sichtbarkeit und die Lebensdauer sind nicht gegen die Keyword-Doku oder ein SAP-System geprüft
+(`sap-adt` war nicht erreichbar). Grundlage ist FR-024, Festlegungen 1 und 2 (vom Nutzer bestätigt).
+
+Umsetzung: Die Gruppe ist intern eine Klasse ohne Methoden und ohne Instanzen. Ihre Attribute sind statische Attribute
+wie `CLASS-DATA` (`klasse=>attr`), die Werte liegen für die gesamte Programmlaufzeit im Speicher.
+
+Projektfestlegungen und Abweichungen:
+
+| Thema | Festlegung |
+|---|---|
+| Zugehörigkeit | Die Gruppe ist das abapGit-Objekt der Datei `<gruppe>.fugr.<include>.abap` (ZIP und `--src`). Eine `FUNCTION-POOL <gruppe>.`-Anweisung in einer Datei der Gruppe muss denselben Namen nennen, sonst Fehler beim Laden. |
+| TOP-Include | Datei `<gruppe>.fugr.l<gruppe>top.abap`. Ein zweites TOP-Include derselben Gruppe ist ein Fehler. Die übrigen Includes liefern nur ihre `FUNCTION`-Blöcke. Andere Anweisungen dort (z. B. `FORM`, `DATA` außerhalb des TOP-Includes) werden nicht übernommen. |
+| Reihenfolge | Das TOP-Include wird vor den Bausteinköpfen übersetzt, unabhängig von der Reihenfolge der Dateien im Export. |
+| Zulässige Anweisungen im TOP-Include | `DATA`, `TYPES`, `CONSTANTS`. Andere Anweisungen sind Übersetzungsfehler, ebenso `DATA BEGIN OF` (nicht umgesetzt). |
+| `VALUE` in `DATA` | Übersetzungsfehler im TOP-Include. Der Startwert ist der Initialwert des Typs (FR-020). Im Hauptprogramm wird `VALUE` bei `DATA` heute ohne Meldung ignoriert; das ist bestehendes Verhalten und nicht Teil von FR-024. |
+| Attribute | Statisch, wie `klasse=>attr`, unter dem internen Namen `fugr:<gruppe>`. Der Name ist im Quelltext nicht ansprechbar; `zfg=>attr` ist ein Fehler. Startwert: Initialwert des Typs. |
+| Sichtbarkeit im Baustein | Unqualifizierter Zugriff auf alle Attribute der eigenen Gruppe. Parameter und lokale Daten verdecken sie. |
+| Sichtbarkeit im Hauptprogramm | Keine. Ein Zugriff ist ein Übersetzungsfehler (`Field 'x' is not declared`, Akzeptanzfall `m43_error_top_not_visible_in_program`). Zugriff auf fremde Gruppen: Stufe 2, nicht umgesetzt. |
+| Typen und Konstanten des TOP-Includes | Gelten innerhalb der Gruppe, qualifiziert wie die Typen einer Klasse. Typen und Konstanten des Hauptprogramms bleiben in den Bausteinen sichtbar (bestehende Abweichung aus FR-021). |
+| Bausteinnamen | Systemweit eindeutig. Ein doppelter Name über Gruppen hinweg ist ein Übersetzungsfehler: `Function module '...' is already defined in function group '...', again in '...'`. |
+| Baustein ohne Gruppe | Übersetzungsfehler: `Function module '...' is not in a function group; FUNCTION is only allowed in a function group (*.fugr.*)`. Das gilt auch für ein Hauptprogramm mit `FUNCTION`. |
+| Gruppe mit Fehler | Ein Fehler im TOP-Include lässt die Bausteine dieser Gruppe ungeprüft. Es gibt keinen Folgefehler je Baustein. |
+| Quellverzeichnis | `--src` liefert zusätzlich die Funktionsgruppen des Verzeichnisses. `--source` liefert keine Bausteine. |
+
+Akzeptanzfälle: `m43_fugr_top_shared` (zwei Bausteine teilen ein Attribut; der Wert bleibt zwischen den Aufrufen
+erhalten), `m43_fugr_top_initial` (Startwerte aus dem Typ), `m43_error_duplicate_function_name` (Doppelung über zwei
+Gruppen), `m43_error_function_without_group` (Baustein ohne Gruppe), `m43_error_top_not_visible_in_program`
+(Attribut der Gruppe im Hauptprogramm). Unit-Tests: `abap-compiler/src/lower/function.rs` (Gruppe, TOP-Include,
+`VALUE`, `FORM`, Doppelung), `abap-compiler/src/project.rs` (Modul `function_group_tests`: Zuordnung der Dateien,
+`FUNCTION-POOL`, zweites TOP-Include, Namensraum, Quellverzeichnis). Der ZIP-Pfad wurde von Hand mit einem selbst
+gebauten Export geprüft (Programm, `zfg.fugr.saplzfg`, `zfg.fugr.lzfgtop`, `zfg.fugr.zfg_fm`): Ausgabe
+`zip zwei ok`, der Wert des TOP-Attributs bleibt über zwei Aufrufe erhalten. Kein Akzeptanzfall für den ZIP-Pfad,
+weil die Akzeptanzläufe einzelne Dateien übersetzen.
+
+Nicht umgesetzt: Zugriff auf Attribute fremder Gruppen (Stufe 2), `DATA BEGIN OF` und `VALUE` im TOP-Include,
+`TABLES`-Parameter (FR-021 Stufe 2), Dynamischer Aufruf (FR-025).
+
+---
 
 ## 6. Ausgabe
 

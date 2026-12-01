@@ -166,6 +166,18 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
 
+        // Statische Attribute der Funktionsgruppe (FR-024) sind Programmvariablen. Der Rumpf greift darauf über
+        // dieselbe Variable zu wie auf lokale Namen. Parameter verdecken sie, lokale Deklarationen auch.
+        if let (None, Some(class)) = (self_class, self.routine_class) {
+            let attributes = self.classes[class].static_fields.clone();
+            for name in attributes {
+                let qualified = format!("{}=>{}", self.classes[class].name, name);
+                if let Some(global) = self.globals.get(&qualified).cloned() {
+                    self.vars.entry(name).or_insert(global);
+                }
+            }
+        }
+
         self.hoist(body_stmts)?;
         self.builder.position_at_end(body);
         // Marke des Rumpfs: RETURN springt in den Austrittsblock, dort werden alle Zwischenwerte freigegeben

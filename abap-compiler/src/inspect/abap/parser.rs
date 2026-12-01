@@ -140,6 +140,19 @@ pub enum TopItem {
 pub struct Program {
     pub items: Vec<TopItem>,
     pub errors: Vec<ParseError>,
+    /// Funktionsgruppen aus dem Export oder dem Quellverzeichnis (FR-024). Ihre Bausteine stehen nicht in `items`.
+    pub function_groups: Vec<FunctionGroup>,
+}
+
+/// Funktionsgruppe (FUGR) mit ihrem TOP-Include (gruppenweite Daten, FR-024) und ihren Bausteinen.
+#[derive(Debug, Clone, Default)]
+pub struct FunctionGroup {
+    /// Name der Funktionsgruppe in Kleinschreibung (abapGit-Objektname)
+    pub name: String,
+    /// Anweisungen des TOP-Includes `L<gruppe>TOP`
+    pub top: Vec<TopItem>,
+    /// `FUNCTION`-Blöcke der Gruppe in Quellreihenfolge
+    pub functions: Vec<TopItem>,
 }
 
 struct Cursor {
@@ -529,5 +542,6 @@ pub fn parse_l1(src: &str) -> Program {
     Program {
         items,
         errors: c.errors,
+        function_groups: Vec::new(),
     }
 }

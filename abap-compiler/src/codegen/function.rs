@@ -29,14 +29,18 @@ impl<'ctx> Codegen<'ctx> {
                 importing: p.kw == FuncKw::Importing,
             })
             .collect();
-        self.emit_routine(
+        // Gruppenkontext (FR-024): der Rumpf sieht die statischen Attribute seiner Funktionsgruppe
+        self.routine_class = f.group;
+        let result = self.emit_routine(
             sig.f,
             &params,
             &f.body,
             f.line,
             None,
             Some((EXCEPTION_CODE_VAR, Ty::Int)),
-        )
+        );
+        self.routine_class = None;
+        result
     }
 
     /// `RAISE name` im Rumpf: Code setzen, Baustein verlassen (wie RETURN, offene Cursor werden geschlossen).

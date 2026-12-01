@@ -279,7 +279,7 @@ impl Lowerer {
         Ok(())
     }
 
-    fn define_local_data_types(
+    pub(super) fn define_local_data_types(
         &mut self,
         members: &[crate::inspect::abap::Member],
     ) -> Result<(), CompileError> {
@@ -802,7 +802,7 @@ impl Lowerer {
         Ok(self.structs.len() - 1)
     }
 
-    fn define_local_type_aliases(
+    pub(super) fn define_local_type_aliases(
         &mut self,
         members: &[crate::inspect::abap::Member],
     ) -> Result<(), CompileError> {
@@ -842,7 +842,7 @@ impl Lowerer {
         Ok(())
     }
 
-    fn define_local_constants(
+    pub(super) fn define_local_constants(
         &mut self,
         members: &[crate::inspect::abap::Member],
     ) -> Result<(), CompileError> {
@@ -895,7 +895,7 @@ impl Lowerer {
         Ok(())
     }
 
-    fn define_local_structures(
+    pub(super) fn define_local_structures(
         &mut self,
         members: &[crate::inspect::abap::Member],
     ) -> Result<(), CompileError> {
