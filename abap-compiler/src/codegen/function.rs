@@ -69,6 +69,8 @@ impl<'ctx> Codegen<'ctx> {
                 ty: p.ty,
                 changing: p.kw == FuncKw::Changing,
                 importing: p.kw == FuncKw::Importing,
+                exporting: p.kw == FuncKw::Exporting,
+                value: p.value,
             })
             .collect();
         // Gruppenkontext (FR-024): der Rumpf sieht die statischen Attribute seiner Funktionsgruppe
@@ -86,8 +88,9 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// `RAISE name` im Rumpf: Code setzen, Baustein verlassen (wie RETURN, offene Cursor werden geschlossen).
+    /// Die Ausnahme verlässt den Baustein: `VALUE`-Parameter werden nicht zurückkopiert (FR-028, P3).
     pub(super) fn emit_raise_function(&mut self, code: i32, line: usize) -> CResult<()> {
-        let Some(exit) = self.exit_fn else {
+        let Some(exit) = self.exception_exit_fn else {
             return err(line, "RAISE without function module");
         };
         let (slot, _) = self.data(EXCEPTION_CODE_VAR, line)?;

@@ -709,29 +709,19 @@ impl Lowerer {
             Some(p) => (&toks[..p], Some(&toks[p + 1..])),
             None => (toks, None),
         };
-        let mut mapped = Vec::new();
-        let mut index = 0;
-        while index < before.len() {
-            if before[index].is_word("VALUE")
-                && before
-                    .get(index + 1)
-                    .is_some_and(|token| token.is_punct("("))
-                && before
-                    .get(index + 2)
-                    .is_some_and(|token| token.kind == Kind::Word)
-                && before
-                    .get(index + 3)
-                    .is_some_and(|token| token.is_punct(")"))
-            {
-                mapped.push(before[index + 2].clone());
-                index += 4;
-                continue;
-            }
-            // IMPORTING und EXPORTING bleiben erhalten; `parse_params` kennt beide Abschnitte
-            mapped.push(before[index].clone());
-            index += 1;
+        // R4 (FR-028): RETURNING ist immer VALUE und steht nicht zusammen mit EXPORTING oder CHANGING.
+        if ret_pos.is_some()
+            && before
+                .iter()
+                .any(|t| t.is_word("EXPORTING") || t.is_word("CHANGING"))
+        {
+            return err(
+                line,
+                "RETURNING cannot be combined with EXPORTING or CHANGING",
+            );
         }
-        let params = self.parse_params(&mapped, line)?;
+        // `VALUE(name)` erkennt `parse_params` selbst (FR-028); IMPORTING und EXPORTING bleiben erhalten
+        let params = self.parse_params(before, line)?;
         let ret = match after {
             None => None,
             Some(rest) => {
@@ -1563,18 +1553,21 @@ impl Lowerer {
         let mut out: Vec<Param> = Vec::new();
         let mut changing = false;
         let mut importing = false;
+        let mut exporting = false;
         let mut i = 0;
         while i < toks.len() {
             let t = &toks[i];
             if t.is_word("USING") || t.is_word("IMPORTING") || t.is_word("EXPORTING") {
                 changing = false;
                 importing = t.is_word("IMPORTING");
+                exporting = t.is_word("EXPORTING");
                 i += 1;
                 continue;
             }
             if t.is_word("CHANGING") {
                 changing = true;
                 importing = false;
+                exporting = false;
                 i += 1;
                 continue;
             }
@@ -1621,15 +1614,32 @@ impl Lowerer {
                 };
                 continue;
             }
-            if t.kind != Kind::Word {
-                return err(
-                    line,
-                    format!("Unexpected token in FORM header: '{}'", t.text),
-                );
-            }
-            let name = word(t);
+            // `VALUE(name)` (FR-028): Parameter als Kopie. Ein Name `VALUE` mit TYPE/LIKE dahinter ist ein
+            // gewöhnlicher Parameter (`!VALUE`). Die Form ohne Klammern (`VALUE name`) ist ein Fehler (Festlegung P2).
+            let value_form = t.is_word("VALUE")
+                && !toks
+                    .get(i + 1)
+                    .is_some_and(|x| x.is_word("TYPE") || x.is_word("LIKE"));
+            let (name, name_end, value) = if value_form {
+                match (toks.get(i + 1), toks.get(i + 2), toks.get(i + 3)) {
+                    (Some(open), Some(n), Some(close))
+                        if open.is_punct("(") && n.kind == Kind::Word && close.is_punct(")") =>
+                    {
+                        (word(n), i + 4, true)
+                    }
+                    _ => return err(line, "VALUE expects the form VALUE(name) TYPE type"),
+                }
+            } else {
+                if t.kind != Kind::Word {
+                    return err(
+                        line,
+                        format!("Unexpected token in FORM header: '{}'", t.text),
+                    );
+                }
+                (word(t), i + 1, false)
+            };
             if !toks
-                .get(i + 1)
+                .get(name_end)
                 .is_some_and(|x| x.is_word("TYPE") || x.is_word("LIKE"))
             {
                 return err(
@@ -1637,8 +1647,8 @@ impl Lowerer {
                     format!("Parameter '{name}' without TYPE/LIKE is not supported"),
                 );
             }
-            // Typ reicht bis zum nächsten Parameter (name TYPE) oder USING/CHANGING
-            let start = i + 2;
+            // Typ reicht bis zum nächsten Parameter (name TYPE), bis VALUE(...) oder bis USING/CHANGING
+            let start = name_end + 1;
             let mut end = start;
             while end < toks.len() {
                 let x = &toks[end];
@@ -1654,7 +1664,8 @@ impl Lowerer {
                         | "RAISING"
                         | "EXCEPTIONS"
                         | "FOR"
-                );
+                ) || (x.is_word("VALUE")
+                    && toks.get(end + 1).is_some_and(|n| n.is_punct("(")));
                 let is_next_param = x.kind == Kind::Word
                     && toks
                         .get(end + 1)
@@ -1667,7 +1678,7 @@ impl Lowerer {
             if start >= end {
                 return err(line, format!("Type for parameter '{name}' missing"));
             }
-            let type_kind = &toks[i + 1];
+            let type_kind = &toks[name_end];
             let ty = if type_kind.is_word("LIKE") {
                 self.ty_of_like(&toks[start..end], line)?
             } else {
@@ -1681,6 +1692,8 @@ impl Lowerer {
                 ty,
                 changing,
                 importing,
+                exporting,
+                value,
             });
             i = end;
         }

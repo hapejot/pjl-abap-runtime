@@ -83,6 +83,8 @@ Abweichungen von diesem Plan (Details in `doc/sprache.md`, Abschnitt 5m):
 - Abweichung 7 (TOP-Include nicht geladen): behoben durch FR-024, Stufe 1. Der Baustein sieht die globalen Daten seiner
   Funktionsgruppe als statische Attribute. Die Programmdaten sieht er weiterhin wie eine FORM (Abweichung bleibt).
 - Ein Ausgabeparameter, den der Baustein vor `RAISE` schreibt, ist beim Aufrufer schon sichtbar (Referenzübergabe).
+  Abweichung 6 (FR-028): für FORM und Methoden behoben. Für Bausteine behoben, wenn der Parameter `VALUE(x)` in der
+  Altform trägt. Sonst offen (Standardübergabe der Bausteine ist nicht belegt, FR-028, P1).
 - Nicht belegt: Initialwert von `EXPORTING`-Parametern im Baustein.
 - Nicht umgesetzt (Stufe 3, `DESTINATION`, `RAISING`): Übersetzungsfehler. `TABLES` ist seit Stufe 2 umgesetzt.
 

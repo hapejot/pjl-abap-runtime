@@ -361,6 +361,9 @@ pub struct Codegen<'ctx> {
     exception_target: Option<BasicBlock<'ctx>>,
     /// Ziel von CHECK außerhalb von Schleifen (Ende des Programms)
     exit_fn: Option<BasicBlock<'ctx>>,
+    /// Austritt einer FORM, Methode oder eines Bausteins bei einer Ausnahme, die den Rumpf verlässt (FR-028).
+    /// Er kopiert keine `VALUE`-Parameter zurück; der normale Austritt `exit_fn` tut das.
+    exception_exit_fn: Option<BasicBlock<'ctx>>,
     body: Option<BasicBlock<'ctx>>,
     rt: Rt<'ctx>,
     /// Gesammelte Fehler; die Erzeugung läuft nach einem Fehler weiter.
@@ -892,6 +895,7 @@ impl<'ctx> Codegen<'ctx> {
             stmt_marks: Vec::new(),
             exception_target: None,
             exit_fn: None,
+            exception_exit_fn: None,
             body: None,
             rt,
             errors: Vec::new(),
@@ -1079,6 +1083,7 @@ impl<'ctx> Codegen<'ctx> {
         let exit = self.ctx.append_basic_block(main, "exit");
         self.body = Some(body);
         self.exit_fn = Some(exit);
+        self.exception_exit_fn = None;
         self.routine_exit = false;
 
         self.alloca.position_at_end(entry);

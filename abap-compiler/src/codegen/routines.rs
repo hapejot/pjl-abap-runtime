@@ -3,6 +3,12 @@
 use super::layout::same_ty_ignoring_char_kind;
 use super::*;
 
+/// Name, unter dem der Zeiger des Aufrufers zu einem `VALUE`-Parameter liegt (FR-028). ABAP-Namen enthalten kein `#`,
+/// der Name kann also nicht mit einer Variablen des Programms kollidieren.
+fn caller_alias(name: &str) -> String {
+    format!("{name}#caller")
+}
+
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn has_method(&self, class_idx: usize, method: &str) -> bool {
         let mut current = Some(class_idx);
@@ -75,6 +81,7 @@ impl<'ctx> Codegen<'ctx> {
         self.routine_exit = false;
         self.body = Some(body);
         self.exit_fn = Some(exit);
+        self.exception_exit_fn = None;
         self.self_ctx = None;
 
         self.alloca.position_at_end(entry);
@@ -115,6 +122,9 @@ impl<'ctx> Codegen<'ctx> {
         self.routine_exit = true;
         self.body = Some(body);
         self.exit_fn = Some(exit);
+        // Ausnahme, die den Rumpf verlässt: eigener Austritt ohne Rückkopie (FR-028, R1)
+        let exception_exit = self.ctx.append_basic_block(func, "exit_exception");
+        self.exception_exit_fn = Some(exception_exit);
         self.self_ctx = None;
 
         self.alloca.position_at_end(entry);
@@ -129,6 +139,8 @@ impl<'ctx> Codegen<'ctx> {
             self.self_ctx = Some((slot, ci));
             offset = 1;
         }
+        // VALUE-Parameter: (Name, Typ, zurückkopieren) (FR-028)
+        let mut value_params: Vec<(String, Ty, bool)> = Vec::new();
         for (i, p) in params.iter().enumerate() {
             let arg = match func.get_nth_param(i as u32 + offset) {
                 Some(a) => a.into_pointer_value(),
@@ -137,6 +149,31 @@ impl<'ctx> Codegen<'ctx> {
             // Parameter ist ein Zeiger auf den Speicher des Aufrufers; wie ein Feldsymbol abgelegt
             let slot = llvm(self.alloca.build_alloca(self.ptrt, &p.name))?;
             llvm(self.alloca.build_store(slot, arg))?;
+            if p.value {
+                // VALUE (FR-028): der Rumpf arbeitet auf einer lokalen Kopie. Der Zeiger des Aufrufers liegt unter
+                // einem Namen, den ABAP nicht kennt. Hinein- und Zurückkopieren sind Zuweisungen (Eintritt, normales Ende).
+                let local = self.alloca_slot(&p.name, p.ty)?;
+                self.vars.insert(
+                    caller_alias(&p.name),
+                    Var {
+                        slot,
+                        ty: p.ty,
+                        fs: true,
+                        tag: None,
+                    },
+                );
+                self.vars.insert(
+                    p.name.clone(),
+                    Var {
+                        slot: local,
+                        ty: p.ty,
+                        fs: false,
+                        tag: None,
+                    },
+                );
+                value_params.push((p.name.clone(), p.ty, p.changing || p.exporting));
+                continue;
+            }
             self.vars.insert(
                 p.name.clone(),
                 Var {
@@ -182,15 +219,38 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(body);
         // Marke des Rumpfs: RETURN springt in den Austrittsblock, dort werden alle Zwischenwerte freigegeben
         let routine_mark = self.call_int(self.rt.dec_mark, &[])?;
+        // VALUE-Parameter: beim Eintritt aus dem Aktualparameter in die lokale Kopie (FR-028)
+        for (name, _, _) in &value_params {
+            self.emit_stmt(&Stmt::Assign {
+                target: Target::Var(name.clone()),
+                value: Expr::Var(caller_alias(name)),
+                line,
+            })?;
+        }
         // Startwerte (VALUE) der lokalen Deklarationen: bei jedem Aufruf neu (FR-027)
         self.emit_pending_values()?;
         self.emit_block(body_stmts)?;
         self.br_if_open(exit)?;
 
         self.builder.position_at_end(exit);
+        // Normales Ende (RETURN und Rumpfende): EXPORTING und CHANGING mit VALUE zurück in den Aktualparameter (R1)
+        for (name, _, copy_back) in &value_params {
+            if *copy_back {
+                self.emit_stmt(&Stmt::Assign {
+                    target: Target::Var(caller_alias(name)),
+                    value: Expr::Var(name.clone()),
+                    line,
+                })?;
+            }
+        }
         self.release_to(routine_mark)?;
         llvm(self.builder.build_return(None))?;
         llvm(self.alloca.build_unconditional_branch(body))?;
+
+        // Ausnahme verlässt den Rumpf: nur freigeben, ohne Rückkopie (FR-028, R1)
+        self.builder.position_at_end(exception_exit);
+        self.release_to(routine_mark)?;
+        llvm(self.builder.build_return(None))?;
 
         self.in_form = false;
         self.vars.clear();

@@ -509,6 +509,10 @@ pub struct Param {
     pub changing: bool,
     /// `IMPORTING`-Parameter einer Methode: schreibgeschützt, Zuweisung im Rumpf ist ein Fehler.
     pub importing: bool,
+    /// `EXPORTING`-Parameter einer Methode (oder Baustein): wird mit `VALUE` beim normalen Ende zurückkopiert (FR-028).
+    pub exporting: bool,
+    /// `VALUE(x)`: der Rumpf arbeitet auf einer Kopie des Aktualparameters (FR-028, R1 und R2).
+    pub value: bool,
 }
 
 /// Aktualparameter eines PERFORM.
@@ -557,6 +561,8 @@ pub struct FuncParam {
     pub kw: FuncKw,
     /// `OPTIONAL`: darf beim Aufruf fehlen. Ohne Angabe ist der Parameter Pflicht.
     pub optional: bool,
+    /// `VALUE(x)` in der Kopfzeile (Altform, FR-028): der Rumpf arbeitet auf einer Kopie.
+    pub value: bool,
 }
 
 /// Aktualparameter eines `CALL FUNCTION`: Name (Kleinschreibung), Schlüsselwort des Aufrufs und Ausdruck.

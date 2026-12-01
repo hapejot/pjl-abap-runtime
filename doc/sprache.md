@@ -785,7 +785,7 @@ Projektfestlegungen und Abweichungen:
 | `DEFAULT` | Nicht umgesetzt, Übersetzungsfehler. |
 | Schreibschutz | Eine Zuweisung an einen `IMPORTING`-Parameter ist ein Übersetzungsfehler, wie bei Methoden (Abschnitt 7, Punkt 9). |
 | Aktualparameter | `IMPORTING`- und `CHANGING`-Aktualparameter müssen Variablen sein. Typprüfung wie bei Methoden. |
-| Ausgabe bei Ausnahme | Parameter werden per Referenz übergeben. Ein Wert, den der Baustein vor `RAISE` schreibt, ist beim Aufrufer schon sichtbar. Die Doku verlangt das Zurückkopieren nur bei fehlerfreiem Ende. Abweichung, nicht umgesetzt. |
+| Ausgabe bei Ausnahme | Behoben für Bausteine mit `VALUE(x)` in der Altform (FR-028, Abschnitt 5s): Ein Ausgabeparameter mit `VALUE` wird bei `RAISE` nicht zurückkopiert. Ohne `VALUE` bleibt die Übergabe per Referenz, der Wert ist beim Aufrufer sichtbar. Offen, bis die Standardübergabe von Bausteinen geklärt ist (FR-028, P1). |
 | `RAISE` außerhalb eines Bausteins | Unverändert: Exit-Code 78 (`abap_rt_external_call`). Die Klassenform `RAISE EXCEPTION` ist davon getrennt. |
 
 Akzeptanzfälle: `m40_function_basic` (Import, Export, Groß-/Kleinschreibung), `m40_function_exceptions` (Nummern aus
@@ -1108,6 +1108,80 @@ Offene Punkte:
    als Quelle gebraucht werden, ist mit dem Nutzer zu klären.
 4. `fugrgen` schreibt keine TABLES-Parameter. Das Werkzeug ist nicht geändert.
 5. Der dynamische Aufruf mit TABLES ist im Standard nicht belegt (P6).
+
+## 5s. VALUE(x) und REFERENCE(x) (FR-028, Stufe 1)
+
+Der Compiler übergab bisher alle Parameter per Referenz. Mit `VALUE(x)` arbeitet der Rumpf auf einer Kopie. Die Regeln
+stammen aus dem ABAP-Standard. Belegt sind R1 bis R4 (Bericht des sap-specialist, Doku-Auszüge, Suchtreffer). R5 ist
+nur teilweise belegt. Die Festlegungen P1 bis P4 sind Projektfestlegungen und nicht belegt.
+
+**Belegte Regeln:**
+
+| Regel | Inhalt |
+|---|---|
+| R1 | `VALUE` bei `EXPORTING` oder `CHANGING`: Kopie hinein. Zurückgeschrieben wird nur bei normalem Ende. Bei einer Ausnahme, die die Prozedur verlässt, bleibt der Aktualparameter unverändert. |
+| R2 | `VALUE` bei `IMPORTING`: Kopie hinein. Wirkung nur für Schreibzugriff. `IMPORTING` ist im Rumpf nicht schreibbar. |
+| R3 | Ohne `VALUE` bei Methoden: Übergabe per Referenz. `CHANGING` ohne `VALUE` wirkt sofort, auch bei Ausnahme. `IMPORTING` ohne `VALUE` darf im Rumpf nicht geschrieben werden. Festlegung des Nutzers: Schreibzugriff ist ein Übersetzungsfehler, keine Warnung. |
+| R4 | `RETURNING` ist immer `VALUE`. `RETURNING` steht nicht zusammen mit `EXPORTING` oder `CHANGING`. Ein Konstruktor hat nur `IMPORTING`. |
+| R5 | `TABLES`-Parameter in Bausteinen sind per Referenz. Für `VALUE` auf Tabellen gibt es keinen belegten Standard. |
+
+**Festlegungen (Projekt, nicht belegt):**
+
+- **P1: Funktionsbausteine ohne `VALUE` bleiben bei Referenz.** Die Standardübergabe von Bausteinen ist nicht belegt.
+  Nur ein ausdrückliches `VALUE(x)` in der Kopfzeile (Altform) wird mit Kopie umgesetzt.
+- **P2: `VALUE x` ohne Klammern ist ein Übersetzungsfehler** (`VALUE expects the form VALUE(name) TYPE type`). Der
+  Standard kennt in der Parameterdefinition nur `VALUE(x)`. Das ist nicht gegen die Doku geprüft. Der Auftrag nannte beide
+  Formen. Die Abweisung ist eine bewusste Abweichung vom Auftrag.
+- **P3: Ausnahme eines Bausteins** (`RAISE` mit einer Ausnahme des Bausteins) gilt wie eine Ausnahme, die die Prozedur
+  verlässt. Es wird nicht zurückgeschrieben.
+- **P4: `VALUE` bei Tabellen und Strukturen in FORM und Methoden** ist eine Kopie der ganzen Größe wie bei einer
+  Zuweisung. Nicht belegt, folgt aus R1 und R2. Der Fall `m48_form_value_table_struct` prüft die Rückkopie einer Tabelle
+  und einer Struktur in einer FORM. Für Methoden und für die Verschachtelung mit Strings gibt es keinen Fall.
+- **P5: `VALUE` bei `TABLES`** ist ein Übersetzungsfehler (R5), Meldung `VALUE is not supported for TABLES parameter
+  '...' of function module '...'`.
+
+**Umsetzung:**
+
+- Parser (`lower/decl.rs`, `parse_params`): `VALUE(x)` in FORM, Methoden und der Altform von Bausteinen. Der Name `VALUE`
+  mit `TYPE` oder `LIKE` dahinter bleibt ein gewöhnlicher Parameter (`!VALUE`). `RETURNING` mit `EXPORTING` oder
+  `CHANGING` ist ein Übersetzungsfehler (R4).
+- Codegen (`codegen/routines.rs`, `emit_routine`): Der Rumpf sieht den Parameter als lokale Variable. Am Eintritt wird
+  aus dem Aktualparameter kopiert. Am normalen Ende (RETURN und Rumpfende) wird bei `EXPORTING` und `CHANGING`
+  zurückkopiert. Die Ausnahme verlässt den Rumpf über einen eigenen Austritt (`exit_exception`) ohne Rückkopie. Das
+  gilt auch für das `RAISE` eines Bausteins (`codegen/function.rs`).
+- Schreibschutz (R2, R3): `importing_write` prüft `IMPORTING` mit und ohne `VALUE` für Methoden und Bausteine. Die
+  Meldung ist `Importing parameter '...' is read-only and cannot be changed`.
+
+**Abweichung von FR-021 (Abweichung 6, „Ausgabe bei Ausnahme“):** Für FORM und Methoden behoben. Für Bausteine
+behoben, wenn der Parameter in der Altform `VALUE(x)` trägt. Sonst bleibt sie offen (Standardübergabe, P1).
+
+**Akzeptanzfälle** (`tests/acceptance/m48_*`):
+
+| Fall | Prüft |
+|---|---|
+| `m48_form_value_using` | FORM `USING VALUE(x)`: Änderung im Rumpf, Aktualparameter unverändert (R1) |
+| `m48_form_value_changing` | FORM `CHANGING VALUE(x)`: Aktualparameter nach normalem Ende geändert (R1) |
+| `m48_method_value_exception` | Methode mit `EXPORTING VALUE` und `CHANGING VALUE`, Ausnahme: Aufrufer sieht den alten Wert (R1) |
+| `m48_method_reference_changing` | `CHANGING` ohne `VALUE`, Ausnahme: Aufrufer sieht die Änderung (R3) |
+| `m48_method_importing_value_read` | `IMPORTING VALUE(x)`: Lesen im Rumpf (R2) |
+| `m48_error_importing_write` | Schreibzugriff auf `IMPORTING` ohne `VALUE` (R3) |
+| `m48_form_value_table_struct` | FORM `CHANGING VALUE` mit Tabelle und Struktur: Rückkopie beim normalen Ende (R1, P4) |
+| `m48_error_importing_value_write` | Schreibzugriff auf `IMPORTING VALUE` (R2) |
+| `m48_error_value_tables` | `VALUE` bei `TABLES` (R5, P5) |
+| `m48_fm_value_header` | Baustein mit `VALUE(x)` in der Altform: Normales Ende kopiert zurück, `RAISE` nicht (P1, P3) |
+
+Unit-Tests: `lower/mod.rs` (`form_value_parameters_are_copies_with_their_kind`,
+`method_export_value_is_a_copy_and_bang_value_is_a_name`, `value_without_parentheses_is_a_translation_error`,
+`returning_together_with_exporting_is_a_translation_error`), `lower/function.rs`
+(`value_in_function_header_marks_the_parameter_as_copy`, `value_on_tables_parameter_of_function_is_a_translation_error`).
+
+**Offen:**
+
+- Standardübergabe von Funktionsbausteinen ohne `VALUE` (P1). Entscheidung des Nutzers.
+- Zielrelease: unbekannt. Der Compiler folgt dem Standard der Doku.
+- `REFERENCE(x)` und die Kommentarblöcke der Bausteine (`VALUE(...)`, `REFERENCE(...)`) lesen die Werkzeuge nicht. Die
+  XML (FR-026) trägt keine `VALUE`-Angabe.
+- Konstruktor nur mit `IMPORTING` (R4) ist nicht geprüft.
 
 ## 6. Ausgabe
 

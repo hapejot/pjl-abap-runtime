@@ -66,7 +66,8 @@ impl<'ctx> Codegen<'ctx> {
             llvm(self.builder.build_unconditional_branch(dispatch))?;
             return Ok(());
         }
-        if let (true, Some(exit)) = (self.routine_exit, self.exit_fn) {
+        // Ausnahme verlässt den Rumpf: Austritt ohne Rückkopie der VALUE-Parameter (FR-028, R1)
+        if let (true, Some(exit)) = (self.routine_exit, self.exception_exit_fn) {
             self.close_cursors(0)?;
             llvm(self.builder.build_unconditional_branch(exit))?;
             return Ok(());

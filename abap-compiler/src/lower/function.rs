@@ -346,6 +346,7 @@ impl Lowerer {
                 name: p.name,
                 ty: p.ty,
                 kw,
+                value: p.value,
             })
             .collect())
     }
@@ -385,6 +386,16 @@ impl Lowerer {
                     for p in self.function_params(body, kw, line)? {
                         // TABLES-Parameter sind interne Tabellen (FR-021 Stufe 2, Festlegung 1). Der Typ kommt aus
                         // der Typauflösung wie bei FORM (FR-002): ein Tabellentyp oder `STANDARD TABLE OF ...`.
+                        // VALUE bei TABLES ist ein Übersetzungsfehler, bis der Standard geklärt ist (FR-028, R5)
+                        if kw == FuncKw::Tables && p.value {
+                            return err(
+                                line,
+                                format!(
+                                    "VALUE is not supported for TABLES parameter '{}' of function module '{name}'",
+                                    p.name
+                                ),
+                            );
+                        }
                         if kw == FuncKw::Tables && !matches!(p.ty, Ty::Table(_)) {
                             return err(
                                 line,
@@ -850,6 +861,32 @@ mod tests {
             errors.iter().any(|e| e
                 .message
                 .contains("Function module 'zf_dup' is already defined in function group 'zfga'")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn value_in_function_header_marks_the_parameter_as_copy() {
+        let ir =
+            parse("FUNCTION zf IMPORTING VALUE(iv) TYPE i CHANGING cv TYPE i.\nENDFUNCTION.\n");
+        let params = &ir.functions[0].params;
+        let import = params.iter().find(|p| p.name == "iv").expect("iv");
+        assert!(import.value);
+        let change = params.iter().find(|p| p.name == "cv").expect("cv");
+        assert!(
+            !change.value,
+            "a parameter without VALUE stays by reference"
+        );
+    }
+
+    #[test]
+    fn value_on_tables_parameter_of_function_is_a_translation_error() {
+        let errors =
+            parse_in_group("FUNCTION zf TABLES VALUE(t) TYPE STANDARD TABLE OF i.\nENDFUNCTION.\n")
+                .expect_err("VALUE on TABLES is not supported yet");
+        assert!(
+            errors.iter().any(|e| e.message
+                == "VALUE is not supported for TABLES parameter 't' of function module 'zf'"),
             "{errors:?}"
         );
     }

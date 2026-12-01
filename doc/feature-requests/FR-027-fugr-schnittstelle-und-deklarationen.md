@@ -1,6 +1,6 @@
 # FR-027: Festlegungen zu Funktionsgruppen, MESSAGE-ID, Deklarationen (VALUE, LIKE, OCCURS) und Ladefehlern
 
-Status: umgesetzt (Stufe 1, 2026-12-01). Offen: Stufe 2 (`VALUE(x)` mit Kopie-Semantik). Abschnitt 5p in `doc/sprache.md`.
+Status: umgesetzt (Stufe 1, 2026-12-01). Stufe 2 (`VALUE(x)` mit Kopie-Semantik) ist in FR-028 übernommen. Abschnitt 5p in `doc/sprache.md`.
 Beispiel: keines direkt. Auslöser: Arbeit an FR-021 bis FR-026 und an der Ausgabe von `fugrgen`.
 Stelle im Beispiel: keine.
 Voraussetzung: FR-021 (Stufe 1), FR-024 (Stufe 1), FR-026 (Stufe 1). Korrigiert die Annahme A2 in FR-026.

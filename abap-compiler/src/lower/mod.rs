@@ -553,6 +553,8 @@ fn parse_l2_program(
                 ty: p.ty,
                 changing: p.kw == FuncKw::Changing,
                 importing: p.kw == FuncKw::Importing,
+                exporting: p.kw == FuncKw::Exporting,
+                value: p.value,
             })
             .collect();
         if let Some((param, line)) = decl::importing_write(&formal, &fbody) {
@@ -2162,5 +2164,96 @@ INCLUDE zinc.
              ENDCLASS.",
         );
         assert!(ir.is_ok(), "{:?}", ir.err());
+    }
+
+    /// Fehlermeldungen einer Übersetzung als ein Text (FR-028 Tests).
+    fn source_errors(src: &str) -> String {
+        match parse_source(src) {
+            Ok(_) => panic!("translation must fail: {src}"),
+            Err(errors) => errors
+                .iter()
+                .map(|e| e.message.clone())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
+
+    #[test]
+    fn form_value_parameters_are_copies_with_their_kind() {
+        let ir = parse_source(
+            "FORM using_value USING VALUE(x) TYPE i.\nENDFORM.\n\
+             FORM changing_value CHANGING VALUE(y) TYPE i.\nENDFORM.\n\
+             FORM by_reference USING z TYPE i.\nENDFORM.",
+        )
+        .unwrap();
+        let param = |form: &str| {
+            let f = ir.forms.iter().find(|f| f.name == form).expect("form");
+            f.params[0].clone()
+        };
+        let using = param("using_value");
+        assert_eq!(
+            (using.name.as_str(), using.value, using.changing),
+            ("x", true, false)
+        );
+        let changing = param("changing_value");
+        assert_eq!(
+            (changing.name.as_str(), changing.value, changing.changing),
+            ("y", true, true)
+        );
+        assert!(
+            !param("by_reference").value,
+            "a parameter without VALUE stays by reference"
+        );
+    }
+
+    #[test]
+    fn method_export_value_is_a_copy_and_bang_value_is_a_name() {
+        let ir = parse_source(
+            "CLASS lcl DEFINITION.\n\
+               PUBLIC SECTION.\n\
+                 METHODS run EXPORTING VALUE(ev) TYPE i IMPORTING !VALUE TYPE i.\n\
+             ENDCLASS.\n\
+             CLASS lcl IMPLEMENTATION.\n\
+               METHOD run.\n\
+               ENDMETHOD.\n\
+             ENDCLASS.",
+        )
+        .unwrap();
+        let params = &ir.classes[0].methods[0].params;
+        let export = params.iter().find(|p| p.name == "ev").expect("ev");
+        assert!(export.value && export.exporting && !export.importing);
+        // Namen sind in Kleinschreibung abgelegt (`word`), `!VALUE` ergibt also `value`
+        let import = params.iter().find(|p| p.name == "value").expect("!VALUE");
+        assert!(
+            !import.value && import.importing,
+            "`!VALUE TYPE i` is an ordinary parameter"
+        );
+    }
+
+    #[test]
+    fn value_without_parentheses_is_a_translation_error() {
+        let message = source_errors("FORM f USING VALUE x TYPE i.\nENDFORM.");
+        assert!(
+            message.contains("VALUE expects the form VALUE(name) TYPE type"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn returning_together_with_exporting_is_a_translation_error() {
+        let message = source_errors(
+            "CLASS lcl DEFINITION.\n\
+               PUBLIC SECTION.\n\
+                 METHODS run EXPORTING ev TYPE i RETURNING VALUE(r) TYPE i.\n\
+             ENDCLASS.\n\
+             CLASS lcl IMPLEMENTATION.\n\
+               METHOD run.\n\
+               ENDMETHOD.\n\
+             ENDCLASS.",
+        );
+        assert!(
+            message.contains("RETURNING cannot be combined with EXPORTING or CHANGING"),
+            "{message}"
+        );
     }
 }

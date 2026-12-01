@@ -1,0 +1,2 @@
+table copied back
+struct copied back
