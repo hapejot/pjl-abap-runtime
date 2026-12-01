@@ -15,10 +15,12 @@
 
 use std::io::{self, Write};
 
-/// Schlüsselwort des Parameters, wie es der Compiler kodiert: 0 IMPORTING, 1 EXPORTING, 2 CHANGING.
+/// Schlüsselwort des Parameters, wie es der Compiler kodiert: 0 IMPORTING, 1 EXPORTING, 2 CHANGING, 3 TABLES.
 pub const DIR_IMPORTING: i32 = 0;
 pub const DIR_EXPORTING: i32 = 1;
 pub const DIR_CHANGING: i32 = 2;
+/// TABLES (FR-021 Stufe 2): gleiche Richtung auf beiden Seiten, wie CHANGING.
+pub const DIR_TABLES: i32 = 3;
 
 /// Typdeskriptor: Art, Länge, Struktur-Id.
 pub type Desc = (i32, i32, i32);
@@ -104,16 +106,19 @@ fn dir_keyword(dir: i32) -> &'static str {
     match dir {
         DIR_IMPORTING => "IMPORTING",
         DIR_EXPORTING => "EXPORTING",
+        DIR_TABLES => "TABLES",
         _ => "CHANGING",
     }
 }
 
 /// Richtung, die der Formalparameter für einen Aktualparameter der Richtung `actual` haben muss: der Aufrufer
-/// `EXPORTING` gibt an den Baustein `IMPORTING` weiter und umgekehrt (wie bei CALL FUNCTION, FR-021).
+/// `EXPORTING` gibt an den Baustein `IMPORTING` weiter und umgekehrt (wie bei CALL FUNCTION, FR-021). `TABLES`
+/// bleibt `TABLES` (FR-021 Stufe 2).
 fn formal_dir_for(actual: i32) -> i32 {
     match actual {
         DIR_IMPORTING => DIR_EXPORTING,
         DIR_EXPORTING => DIR_IMPORTING,
+        DIR_TABLES => DIR_TABLES,
         _ => DIR_CHANGING,
     }
 }
@@ -516,5 +521,42 @@ mod tests {
     fn name_is_trimmed_and_lowercased_before_lookup() {
         assert_eq!(normalize_name("  ZF_Add   "), "zf_add");
         assert_eq!(normalize_name("zf_add\u{20}\u{20}"), "zf_add");
+    }
+
+    /// Tabelle mit Zeilentyp Ganzzahl (FR-021 Stufe 2): Deskriptor wie der Compiler ihn bildet (Art 100 + 1).
+    const TABLE_OF_INT: Desc = (101, 4, 0);
+
+    #[test]
+    fn tables_argument_binds_to_tables_formal_with_same_descriptor() {
+        let formals = [formal("t", DIR_TABLES, false, Some(TABLE_OF_INT))];
+        let actuals = [actual("t", DIR_TABLES, Some(TABLE_OF_INT))];
+        let bound = bind_arguments("zf", &formals, &actuals).expect("tables bind");
+        assert_eq!(bound, vec![Some(0)]);
+    }
+
+    #[test]
+    fn tables_argument_with_other_row_type_is_a_type_error() {
+        let formals = [formal("t", DIR_TABLES, false, Some(TABLE_OF_INT))];
+        let actuals = [actual("t", DIR_TABLES, Some((101, 8, 0)))];
+        let err = bind_arguments("zf", &formals, &actuals).expect_err("row type differs");
+        assert!(err.contains("CALL_FUNCTION_PARAM_TYPE"), "{err}");
+    }
+
+    #[test]
+    fn tables_argument_for_a_changing_formal_is_a_kind_error() {
+        let formals = [formal("t", DIR_CHANGING, false, Some(TABLE_OF_INT))];
+        let actuals = [actual("t", DIR_TABLES, Some(TABLE_OF_INT))];
+        let err = bind_arguments("zf", &formals, &actuals).expect_err("TABLES is not CHANGING");
+        assert!(
+            err.contains("declared CHANGING and cannot be passed with TABLES"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn missing_mandatory_tables_parameter_is_reported() {
+        let formals = [formal("t", DIR_TABLES, false, Some(TABLE_OF_INT))];
+        let err = bind_arguments("zf", &formals, &[]).expect_err("mandatory TABLES");
+        assert!(err.contains("CALL_FUNCTION_PARAM_MISSING"), "{err}");
     }
 }

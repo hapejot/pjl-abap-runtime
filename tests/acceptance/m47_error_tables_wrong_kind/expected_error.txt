@@ -1,0 +1,1 @@
+Parameter 'a' of function module 'zfg_kind' is declared IMPORTING and cannot be passed with TABLES

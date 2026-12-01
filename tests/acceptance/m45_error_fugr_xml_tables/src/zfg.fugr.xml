@@ -12,7 +12,6 @@
      <TABLES>
       <RSTBL>
        <PARAMETER>IT_T</PARAMETER>
-       <DBSTRUCT>ZKUNDE</DBSTRUCT>
       </RSTBL>
      </TABLES>
     </item>

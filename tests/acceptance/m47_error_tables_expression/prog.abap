@@ -1,0 +1,5 @@
+REPORT ztest.
+START-OF-SELECTION.
+  CALL FUNCTION 'ZFG_FILL'
+    TABLES
+      t = 1.

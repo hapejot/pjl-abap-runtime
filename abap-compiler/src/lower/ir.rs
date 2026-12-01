@@ -528,11 +528,13 @@ pub struct Form {
 
 /// Schlüsselwort einer Schnittstelle: im Kopf eines Bausteins (formal) oder beim `CALL FUNCTION` (aktual).
 /// Formal `IMPORTING` gehört zu aktual `EXPORTING`, formal `EXPORTING` zu aktual `IMPORTING` (FR-021).
+/// `TABLES` (FR-021 Stufe 2) gehört zu `TABLES` auf beiden Seiten.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FuncKw {
     Importing,
     Exporting,
     Changing,
+    Tables,
 }
 
 impl FuncKw {
@@ -542,6 +544,7 @@ impl FuncKw {
             FuncKw::Importing => "IMPORTING",
             FuncKw::Exporting => "EXPORTING",
             FuncKw::Changing => "CHANGING",
+            FuncKw::Tables => "TABLES",
         }
     }
 }

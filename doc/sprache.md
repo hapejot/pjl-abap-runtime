@@ -151,8 +151,8 @@ Ob ein Schlüsselwort ausführbar ist, hängt vom Fall ab. Unbekannte Anweisunge
 
 - `CALL FUNCTION` mit dynamischem Namen (`CALL FUNCTION lv_name`) ist seit FR-025 umgesetzt (Abschnitt 5q). Die
   Laufzeitfunktion `abap_rt_external_call` ist für andere Operationen weiterhin ein Platzhalter (Exit 78).
-  Bausteine mit literalem Namen sind umgesetzt (Abschnitt 5m). `DESTINATION` (FR-023) und `TABLES` (FR-021,
-  Stufe 2) sind nicht umgesetzt und ergeben einen Übersetzungsfehler.
+  Bausteine mit literalem Namen sind umgesetzt (Abschnitt 5m). `TABLES` ist seit FR-021 Stufe 2 umgesetzt (Abschnitt 5r).
+  `DESTINATION` (FR-023) ist nicht umgesetzt und ergibt einen Übersetzungsfehler.
 - `SUBMIT`, `EXPORT`/`IMPORT`, `RECEIVE`, `WAIT`,
   `AUTHORITY-CHECK`, `MESSAGE`, `CONVERT`, `FIND`/`SEARCH`/`SHIFT`/`SPLIT`/`CONDENSE`/`TRANSLATE`/`OVERLAY`,
   `REPLACE`, `COLLECT`, `DESCRIBE` (weitere Formen), `GET`: im Code erkannt, aber ohne
@@ -796,7 +796,8 @@ Projektvorgaben, nicht gegen das SAP-System geprüft (`sap-adt` war nicht erreic
 Bausteine dieser Fälle im Verzeichnis `src/` (Funktionsgruppe `zfg`), weil ein `FUNCTION` im Hauptprogramm ein
 Übersetzungsfehler ist (Abschnitt 5n).
 
-Nicht umgesetzt: `TABLES` (FR-021 Stufe 2), Stufe 3 (mehrere Gruppen als Quelle), `DESTINATION` (FR-023),
+Nicht umgesetzt: Stufe 3 (mehrere Gruppen als Quelle), `DESTINATION` (FR-023). `TABLES` ist seit Stufe 2 umgesetzt (Abschnitt 5r).
+Nicht umgesetzt weiter:
 `STARTING NEW TASK`, `PERFORMING`, `CALLING`, `IN BACKGROUND TASK`, Update-Bausteine, `RAISING` mit
 Ausnahmeklassen. Jede dieser Formen ergibt einen Übersetzungsfehler.
 
@@ -841,9 +842,9 @@ gebauten Export geprüft (Programm, `zfg.fugr.saplzfg`, `zfg.fugr.lzfgtop`, `zfg
 weil die Akzeptanzläufe einzelne Dateien übersetzen.
 
 Nicht umgesetzt: Zugriff auf Attribute fremder Gruppen (Stufe 2), `DATA BEGIN OF` im TOP-Include,
-`TABLES`-Parameter (FR-021 Stufe 2), Dynamischer Aufruf von Bausteinen aus dem SAP-System (FR-023). (`VALUE` im
-TOP-Include ist seit FR-027 umgesetzt. Der dynamische Aufruf von Bausteinen des Programms ist seit FR-025 umgesetzt,
-Abschnitt 5q.)
+Dynamischer Aufruf von Bausteinen aus dem SAP-System (FR-023). (`VALUE` im TOP-Include ist seit FR-027 umgesetzt. Der
+dynamische Aufruf von Bausteinen des Programms ist seit FR-025 umgesetzt, Abschnitt 5q. `TABLES` ist seit FR-021 Stufe 2
+umgesetzt, Abschnitt 5r.)
 
 ---
 
@@ -875,7 +876,7 @@ Regeln je Baustein:
 | c) Kopfzeile mit Parametern und Eintrag | Übersetzungsfehler: `Function module '...' has parameters in its FUNCTION line and an interface in the XML; keep only one of them` |
 | d) weder noch | leere Schnittstelle wie bisher |
 | e) Eintrag ohne Quelldatei des Bausteins | Übersetzungsfehler: `Function module '...' is in the XML, but function group '...' has no source for it` |
-| `TABLES` in der XML | Übersetzungsfehler: `TABLES parameter '...' of function module '...' is not supported yet (FR-021 stage 2)` |
+| `TABLES` in der XML | Seit FR-021 Stufe 2 umgesetzt (Abschnitt 5r). Ohne `DBSTRUCT` und `TYP`: `TABLES parameter '...' has neither DBSTRUCT nor TYP`. Mit beidem: `TABLES parameter '...' has both DBSTRUCT and TYP`. |
 | keine XML | kein Fehler, alles wie bisher |
 | XML ohne `FUNCTIONS` | gültig, keine Schnittstelle |
 | zwei XML-Dateien für dieselbe Gruppe | Fehler |
@@ -896,7 +897,8 @@ Projektfestlegungen und Abweichungen:
 Akzeptanzfälle: `m45_fugr_xml_interface` (Import, Export, Changing, Ausnahme mit `RAISE` und `EXCEPTIONS`, Aufruf mit
 Ausgabe; Erwartung aus dem Standard: Die Ausnahme setzt `SY-SUBRC` auf die Zahl der Liste, hier 4, Abschnitt 5m; nach der
 Ausnahme wird kein Aktualparameter gelesen), `m45_error_fugr_xml_and_header` (Regel c), `m45_error_fugr_xml_tables`
-(`TABLES`, Regel 4). Die XML des Falls `m45_error_fugr_xml_tables` ist von Hand um `TABLES` ergänzt, weil `fugrgen` keine
+(`TABLES` ohne Typ: Fehler `has neither DBSTRUCT nor TYP`; die frühere Regel 4 „TABLES ist ein Fehler“ ist mit FR-021
+Stufe 2 aufgehoben, Abschnitt 5r). Die XML des Falls ist von Hand um eine `TABLES`-Zeile ergänzt, weil `fugrgen` keine
 Tabellenparameter schreibt.
 
 Unit-Tests: `abap-compiler/src/fugr_xml.rs` (Leser, Fehler mit Zeile, Kopfzeile, Regeln a bis e, `TABLES`, Zuordnung der
@@ -907,7 +909,7 @@ Geprüft: Der ZIP-Pfad mit einem Export aus denselben Dateien (Programm, `zfg.fu
 liefert dieselbe Ausgabe wie der Lauf über `--src`. Kein Akzeptanzfall für den ZIP-Pfad, weil die Akzeptanzläufe mit `--src`
 arbeiten.
 
-Nicht umgesetzt: `TABLES` (FR-021 Stufe 2), `DEFAULT` und `LIKE` in der XML, Kurztexte und Dokumentation der Bausteine,
+Nicht umgesetzt: `DEFAULT` und `LIKE` in der XML, Kurztexte und Dokumentation der Bausteine,
 Zugriff auf Attribute fremder Gruppen (FR-024 Stufe 2).
 
 ---
@@ -1007,7 +1009,7 @@ FR-023 für SAP-Bausteine). Die Liste steht zur Übersetzungszeit fest; der Name
 | Namen in der Liste, die der Baustein nicht kennt | Ohne Wirkung. Beim statischen Aufruf ist das ein Übersetzungsfehler. Projektfestlegung für Stufe 1, nicht gegen die SAP-Doku belegt. |
 | Name als Zeichenkette (`string`) | Übersetzungsfehler (Stufe 1). |
 | `SY-SUBRC` | Wie beim statischen Aufruf: 0 bei Erfolg, sonst die Nummer aus der EXCEPTIONS-Liste des Aufrufers. |
-| `TABLES` | Bausteine mit `TABLES` werden schon beim Übersetzen abgewiesen (FR-021 Stufe 2 offen), daher ist kein dynamischer Aufruf möglich. |
+| `TABLES` | Unterstützt seit FR-021 Stufe 2 (Abschnitt 5r). Der Aktualparameter ist eine Variable. Die Richtung ist `TABLES` (Laufzeitrichtung 3). Der Deskriptor ist Art 100 + Art des Zeilentyps. Ein Zeilentyp, der nicht passt, ist ein Laufzeitfehler (`CALL_FUNCTION_PARAM_TYPE`). Ob der ABAP-Standard den dynamischen Aufruf mit `TABLES` vorsieht, ist nicht belegt (Festlegung 6 in 5r). |
 
 Umsetzung: Je Baustein erzeugt der Compiler einen Wrapper (`abap_dyn_<name>`). Er ruft die Prüfung
 `abap_rt_dyn_bind` (`abap-rt/src/function.rs`) auf, setzt fehlende optionale Parameter auf den Initialwert und ruft den
@@ -1023,6 +1025,89 @@ Akzeptanzfälle: `m44_dyn_call_basic` (Name aus Variable, Import und Export), `m
 
 Erwartungswerte: Die Ausgaben folgen aus der ABAP-Semantik des Aufrufs (Ausnahmen, `SY-SUBRC`, `OPTIONAL`). Die
 Laufzeitmeldungen sind Projektfestlegungen (siehe oben).
+
+## 5r. Tabellenparameter bei Funktionsbausteinen (FR-021, Stufe 2)
+
+Umfang: `TABLES` in der Kopfzeile (`FUNCTION name TABLES t TYPE ...`), in der FUGR-XML (`TABLES/RSTBL`) und im Aufruf
+`CALL FUNCTION 'NAME' TABLES t = var`, auch dynamisch (`CALL FUNCTION lv_name TABLES t = var`). Code:
+`abap-compiler/src/lower/function.rs`, `abap-compiler/src/codegen/function.rs`, `abap-compiler/src/fugr_xml.rs`,
+`abap-rt/src/function.rs` (Richtung 3). Nicht umgesetzt: `CHANGING`-TABLES, `RETURNING` und andere Formen, die nicht zu
+`TABLES` gehören.
+
+Befund am abapGit-Export (nur Struktur gelesen, keine Inhalte übernommen): In drei Funktionsgruppen haben 9 Bausteine
+zusammen 37 Einträge `TABLES/RSTBL`. Davon tragen 26 `DBSTRUCT` (DDIC-Struktur), 7 `TYP` (DDIC-Tabellentyp) und 4 keines
+von beiden (`EXTRACT` und `TOTAL` in zwei generierten Tabellenpflege-Bausteinen). `OPTIONAL X` steht bei 6 Einträgen.
+`TYP` kommt im Export nur als Tabellentyp vor, nicht als Zeilentyp. Die Einträge ohne Typ sind Übersetzungsfehler (P1).
+
+Festlegungen des Projekts (P-Nummern, keine Festlegungen des Standards):
+
+- **P1 Typ.** `DBSTRUCT` wird zur Standardtabelle des Zeilentyps (`STANDARD TABLE OF <struktur>`), `TYP` bleibt
+  DDIC-Tabellentyp. Beides läuft durch die bestehende Typauflösung wie bei FORM (FR-002). Ein Typ, der keine interne
+  Tabelle ist (Struktur, elementarer Typ), ist ein Übersetzungsfehler: `TABLES parameter '...' of function module '...'
+  needs an internal table type`. In der XML fehlt beides: `TABLES parameter '...' has neither DBSTRUCT nor TYP`. Beides
+  gesetzt: `has both DBSTRUCT and TYP`. Die Tabellenart prüft der DDIC-Lader: sortierte und Hash-Tabellentypen werden
+  abgewiesen (Fall `m25_error_ttyp_sorted`). Für im Quelltext definierte Tabellentypen ist das nicht untersucht.
+- **P2 Übergabe.** Per Referenz wie bei FORM (FR-002). Der Aktualparameter muss eine Variable sein. Ein Ausdruck, zum
+  Beispiel ein Literal, ist ein Übersetzungsfehler: `TABLES parameter 't' of function module '...' expects a variable`.
+  Der Zeilentyp muss gleich sein (wie in FR-002).
+- **P3 OPTIONAL.** Fehlt ein optionaler TABLES-Parameter, ist er im Rumpf eine leere Tabelle. Ein Pflicht-TABLES ohne
+  Angabe ist der bekannte Fehler `Mandatory parameter '...' ... is not passed`.
+- **P4 Kopfzeile (Abweichung vom Standard).** TABLES-Parameter sind Tabellen **ohne Kopfzeile**. Der Standard
+  legt für TABLES eine Kopfzeile fest (Teilbeleg, siehe unten). Hier greift der Rumpf nur über `APPEND`, `LOOP AT ...
+  INTO`, `READ TABLE`, `DESCRIBE` zu. `WITH HEADER LINE` bleibt ein Übersetzungsfehler (FR-027).
+- **P5 Aufruf.** Der Name muss in der Schnittstelle stehen: `Parameter 'x' is unknown for function module '...'`.
+  Die Richtung muss `TABLES` sein. `Parameter 'a' of function module '...' is declared IMPORTING and cannot be passed
+  with TABLES` ist der Fehler für die falsche Richtung. Damit ist eine Angabe `TABLES` nur bei einer Schnittstelle mit
+  `TABLES` zulässig. Doppelte Angabe ist ein Fehler (`is specified twice`).
+- **P6 Dynamischer Aufruf (FR-025).** Unterstützt. Die Laufzeitrichtung ist 3. Der Deskriptor einer Tabelle ist Art
+  100 + Art des Zeilentyps, mit Länge und Struktur-Id des Zeilentyps. Ein Zeilentyp, der nicht passt, ist ein
+  Laufzeitfehler (`CALL_FUNCTION_PARAM_TYPE`). Ob der ABAP-Standard den dynamischen Aufruf mit `TABLES` vorsieht, ist
+  nicht belegt. Die Umsetzung folgt dem Auftrag (Festlegung 6).
+- **P7 Keine Kopie.** Die Tabelle wird nicht kopiert, der Baustein ändert die Tabelle des Aufrufers.
+
+Belege:
+
+- Teilbelegt (sap-specialist, nur Suchtreffer und Zusammenfassungen, keine Seite vollständig gelesen): TABLES ist ein
+  veraltetes Sprachelement. Der Formalparameter ist eine Standardtabelle mit Standardschlüssel und Kopfzeile. Ohne
+  Kopfzeile am Aktualparameter legt das System eine lokale Kopfzeile an. Nur Standardtabellen sind zulässig. Die
+  Übergabe ist per Referenz. Quellen: help.sap.com (Interne Tabellen als Schnittstellenparameter, CALL FUNCTION,
+  Parameter) und die Spiegelseiten `eduardocopat.github.io/abap-docs` (7.31 bis 7.54). Die Spiegelseiten sind keine
+  SAP-Quelle.
+- Nicht belegt: Verträglichkeit der Zeilentypen zwischen Aktual- und Formaltabelle; Verhalten bei fehlendem optionalem
+  TABLES-Parameter (nur ein Hinweis); dynamischer Aufruf mit TABLES. Ein Abgleich mit dem SAP-System (sap-adt) fand nicht
+  statt, es wurde keine Destination ermittelt.
+- Vorbestehend, nicht Teil dieses Auftrags: Eine lokale DATA-Variable im Rumpf mit dem Namen einer Programmvariablen
+  meldet `Field '...' is already declared` (`codegen/decl.rs`, `check_new` prüft globale Namen). Aus dem Code abgeleitet,
+  nicht als Akzeptanzfall geprüft. Die m47-Fälle umgehen es mit anderen Namen.
+
+Akzeptanzfälle (Präfix `m47_`; Erwartungswerte aus der Semantik des Aufrufs, P-Festlegungen wirken nur über die Form):
+
+| Fall | Prüft |
+|---|---|
+| `m47_fugr_tables_basic` | Altform: TABLES in der FUNCTION-Zeile, Baustein hängt per APPEND an, Aufrufer zählt und summiert (`two rows`, `sum ok`, `done`) |
+| `m47_fugr_tables_xml` | Schnittstelle aus der FUGR-XML mit `DBSTRUCT` und `TYP` (`001`, `002`, `003`, `done`) |
+| `m47_fugr_tables_optional` | OPTIONAL-TABLES fehlt beim ersten Aufruf (leer), wird beim zweiten übergeben (`optional empty`, `passed table`) |
+| `m47_dyn_tables` | dynamischer Aufruf mit TABLES, Name aus Variable (`dyn sum ok`) |
+| `m47_error_tables_unknown` | Übersetzungsfehler: unbekannter Parametername |
+| `m47_error_tables_expression` | Übersetzungsfehler: Literal statt Variable |
+| `m47_error_tables_wrong_kind` | Übersetzungsfehler: IMPORTING-Parameter mit TABLES übergeben |
+| `m47_error_dyn_tables_type` | Laufzeitfehler: Zeilentyp passt nicht (`CALL_FUNCTION_PARAM_TYPE`) |
+| `m45_error_fugr_xml_tables` | geändert: TABLES ohne Typ in der XML (`has neither DBSTRUCT nor TYP`) |
+
+Unit-Tests: `lower::function::tests` (`tables_parameter_with_table_type_is_kept_as_table_with_optional_flag`,
+`tables_parameter_with_elementary_type_is_a_translation_error`, `call_function_with_tables_keeps_the_section_kind`),
+`fugr_xml::tests` (`tables_with_dbstruct_or_type_are_written_to_the_header_with_optional_flag`,
+`tables_without_dbstruct_or_type_is_an_error_naming_the_parameter`, `tables_with_dbstruct_and_type_is_an_error`),
+`abap-rt` (`function::tests::tables_argument_*`, `missing_mandatory_tables_parameter_is_reported`).
+
+Offene Punkte:
+
+1. Kopfzeile (P4): Der Standard ist nur teilweise belegt. Die Abweichung ist eine Festlegung des Projekts.
+2. Tabellenart: geprüft nur über den DDIC-Lader. Im Quelltext definierte Tabellentypen sind nicht untersucht.
+3. Die vier Einträge ohne Typ im Export machen die beiden Gruppen mit `EXTRACT`/`TOTAL` nicht ladbar. Ob diese Gruppen
+   als Quelle gebraucht werden, ist mit dem Nutzer zu klären.
+4. `fugrgen` schreibt keine TABLES-Parameter. Das Werkzeug ist nicht geändert.
+5. Der dynamische Aufruf mit TABLES ist im Standard nicht belegt (P6).
 
 ## 6. Ausgabe
 

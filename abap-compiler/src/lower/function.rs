@@ -98,7 +98,7 @@ fn parse_call_exceptions(body: &[Token], line: usize) -> Result<Vec<FuncExceptio
     Ok(out)
 }
 
-/// Abschnitte `EXPORTING`, `IMPORTING`, `CHANGING` und `EXCEPTIONS` eines `CALL FUNCTION` (FR-021, FR-025). `name`
+/// Abschnitte `EXPORTING`, `IMPORTING`, `CHANGING`, `TABLES` und `EXCEPTIONS` eines `CALL FUNCTION` (FR-021, FR-025). `name`
 /// ist der Name des Bausteins beim statischen Aufruf, `None` beim dynamischen (nur für Meldungen).
 fn lower_call_args(
     toks: &[Token],
@@ -119,6 +119,7 @@ fn lower_call_args(
             "EXPORTING" => FuncKw::Exporting,
             "IMPORTING" => FuncKw::Importing,
             "CHANGING" => FuncKw::Changing,
+            "TABLES" => FuncKw::Tables,
             "EXCEPTIONS" => {
                 exceptions = parse_call_exceptions(body, line)?;
                 continue;
@@ -374,13 +375,25 @@ impl Lowerer {
                         );
                     }
                 }
-                "IMPORTING" | "EXPORTING" | "CHANGING" => {
+                "IMPORTING" | "EXPORTING" | "CHANGING" | "TABLES" => {
                     let kw = match keyword.as_str() {
                         "IMPORTING" => FuncKw::Importing,
                         "EXPORTING" => FuncKw::Exporting,
+                        "TABLES" => FuncKw::Tables,
                         _ => FuncKw::Changing,
                     };
                     for p in self.function_params(body, kw, line)? {
+                        // TABLES-Parameter sind interne Tabellen (FR-021 Stufe 2, Festlegung 1). Der Typ kommt aus
+                        // der Typauflösung wie bei FORM (FR-002): ein Tabellentyp oder `STANDARD TABLE OF ...`.
+                        if kw == FuncKw::Tables && !matches!(p.ty, Ty::Table(_)) {
+                            return err(
+                                line,
+                                format!(
+                                    "TABLES parameter '{}' of function module '{name}' needs an internal table type",
+                                    p.name
+                                ),
+                            );
+                        }
                         if params.iter().any(|q| q.name == p.name) {
                             return err(
                                 line,
@@ -644,14 +657,48 @@ mod tests {
     }
 
     #[test]
-    fn tables_parameters_are_rejected_until_stage_two() {
-        let errors = parse_in_group("FUNCTION zf TABLES t TYPE i.\nENDFUNCTION.\n")
-            .expect_err("TABLES is stage 2");
+    fn tables_parameter_with_table_type_is_kept_as_table_with_optional_flag() {
+        // FR-021 Stufe 2: TABLES-Parameter sind interne Tabellen, OPTIONAL bleibt erhalten
+        let ir = parse_in_group(
+            "FUNCTION zf TABLES t TYPE STANDARD TABLE OF i OPTIONAL.\nENDFUNCTION.\n",
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        let params = &ir.functions[0].params;
+        assert_eq!(params.len(), 1);
+        assert_eq!(params[0].kw, crate::lower::FuncKw::Tables);
+        assert!(params[0].optional);
         assert!(
-            errors
-                .iter()
-                .any(|e| e.message.contains("'TABLES'") || e.message.contains("TABLES")),
+            matches!(params[0].ty, crate::lower::Ty::Table(_)),
+            "{params:?}"
+        );
+    }
+
+    #[test]
+    fn tables_parameter_with_elementary_type_is_a_translation_error() {
+        let errors = parse_in_group("FUNCTION zf TABLES t TYPE i.\nENDFUNCTION.\n")
+            .expect_err("TABLES needs an internal table type");
+        assert!(
+            errors.iter().any(|e| e.message.contains(
+                "TABLES parameter 't' of function module 'zf' needs an internal table type"
+            )),
             "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn call_function_with_tables_keeps_the_section_kind() {
+        let ir = parse_in_group(
+            "FUNCTION zf TABLES t TYPE STANDARD TABLE OF i.\nENDFUNCTION.\nCALL FUNCTION 'ZF' TABLES t = x.\n",
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(
+            ir.stmts.iter().any(|s| matches!(
+                s,
+                Stmt::CallFunction { params, .. }
+                    if params.len() == 1 && params[0].name == "t" && params[0].kw == crate::lower::FuncKw::Tables
+            )),
+            "{:?}",
+            ir.stmts
         );
     }
 

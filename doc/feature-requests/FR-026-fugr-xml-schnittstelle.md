@@ -1,9 +1,9 @@
 # FR-026: Schnittstelle der Funktionsbausteine aus der FUGR-XML (`<gruppe>.fugr.xml`)
 
-Status: umgesetzt (Stufe 1, 2026-12-01). Stand, Abweichungen und Akzeptanzfälle stehen unten und in `doc/sprache.md`, Abschnitt 5o.
+Status: umgesetzt (Stufe 1, 2026-12-01; Stufe 2 `TABLES` umgesetzt, siehe Nachtrag unten und FR-021, Stufe 2). Stand, Abweichungen und Akzeptanzfälle stehen unten und in `doc/sprache.md`, Abschnitt 5o und 5r.
 Beispiel: keines direkt. Werkzeug für die Gruppen-Dateien: `fugrgen/` (siehe `fugrgen/README.md`).
 Stelle im Beispiel: keine.
-Voraussetzung: FR-021 (Stufe 1), FR-024 (Stufe 1). Berührt FR-021 Stufe 2 (`TABLES`), das hier ausdrücklich nicht umgesetzt ist.
+Voraussetzung: FR-021 (Stufe 1), FR-024 (Stufe 1). Berührte FR-021 Stufe 2 (`TABLES`); Stufe 2 ist seit Nachtrag 2 umgesetzt.
 
 ## Problem
 
@@ -47,8 +47,10 @@ Festlegungen (vom Nutzer bestätigt bzw. Empfehlung übernommen):
    c) FUNCTION-Zeile mit Parametern UND XML-Eintrag für denselben Baustein: Übersetzungsfehler.
    d) Weder noch: leere Schnittstelle wie bisher.
    e) XML-Eintrag ohne Quelldatei des Bausteins: Übersetzungsfehler.
-4. `TABLES` in der XML: Übersetzungsfehler, weil FR-021 Stufe 2 nicht umgesetzt ist. Die Meldung nennt Baustein und
-   Parameter. `DBSTRUCT` gehört dazu.
+4. ~~`TABLES` in der XML: Übersetzungsfehler, weil FR-021 Stufe 2 nicht umgesetzt ist. Die Meldung nennt Baustein und
+   Parameter. `DBSTRUCT` gehört dazu.~~ **Aufgehoben (FR-021 Stufe 2, 2026-12-01).** `TABLES/RSTBL` ist ein Parameter.
+   Der Typ kommt aus `DBSTRUCT` (Standardtabelle des Zeilentyps) oder `TYP` (Tabellentyp). Ohne beides oder mit beidem
+   ist es ein Übersetzungsfehler.
 5. Fehlt die XML, bleibt alles wie heute. Eine XML ohne `FUNCTIONS` (nur Include-Liste) ist gültig und definiert keine
    Schnittstelle.
 6. Meldungen englisch, feste Texte. Doku-Kommentare deutsch.
@@ -74,14 +76,14 @@ Annahmen (vom Compiler getroffen, nicht vom Nutzer bestätigt):
 ## Abgrenzung
 
 - Kein Schreiben der XML. `fugrgen` ist das Werkzeug dafür (nicht geändert).
-- Kein `TABLES` (FR-021 Stufe 2), kein `DEFAULT`, kein `LIKE`-Typ aus der XML (abapGit schreibt `TYP`).
+- Kein `DEFAULT`, kein `LIKE`-Typ aus der XML (abapGit schreibt `TYP`). `TABLES` ist seit FR-021 Stufe 2 umgesetzt.
 - Kein Lesen der übrigen Elemente des abapGit-Exports (Kurztexte, Dokumentation, Quelltexte der Bausteine).
 
 ## Stufen
 
 - **Stufe 1:** XML lesen (`<gruppe>.fugr.xml`, ZIP und `--src`), Schnittstelle je Baustein nach den Regeln a) bis e),
   Fehler für `TABLES`, Akzeptanzfälle `m45_*`.
-- **Stufe 2:** `TABLES`-Parameter aus der XML, sobald FR-021 Stufe 2 umgesetzt ist.
+- **Stufe 2:** `TABLES`-Parameter aus der XML, sobald FR-021 Stufe 2 umgesetzt ist. Umgesetzt (siehe Nachtrag 2).
 
 ## Auswirkung
 
@@ -101,7 +103,7 @@ Annahmen (vom Compiler getroffen, nicht vom Nutzer bestätigt):
 - Fehler des XML-Lesers sind Ladefehler (wie bei `FUNCTION-POOL`), keine Fehler mit Zeilenbezug im Lowering. Sie nennen
   Datei und Zeile.
 - Ob Regel a) auch für eine Zeile mit `EXCEPTIONS` gelten soll (Annahme A1 sagt nein).
-- Stufe 2 (`TABLES`) wartet auf FR-021 Stufe 2.
+- Stufe 2 (`TABLES`) ist mit FR-021 Stufe 2 umgesetzt (Nachtrag 2).
 
 ## Stand der Umsetzung (Stufe 1)
 
@@ -123,8 +125,16 @@ Akzeptanzfälle: `m45_fugr_xml_interface`, `m45_error_fugr_xml_and_header`, `m45
 `fugr_xml::tests` (Leser, Kopfzeile, Regeln a bis e, `TABLES`), `project::function_group_tests` (Verzeichnis mit BOM,
 fehlerhafte XML), `lower::function::tests::function_pool_line_in_top_include_is_accepted_and_is_not_an_attribute`.
 
-Offen: Stufe 2 (`TABLES`, sobald FR-021 Stufe 2 umgesetzt ist).
+Offen: keine Punkte zu Stufe 2 (`TABLES` ist umgesetzt, siehe Nachtrag 2). `fugrgen` schreibt weiterhin keine TABLES-Parameter.
 
 Nachtrag 2026-12-01: Annahme A2 (OPTIONAL nur bei IMPORTING) ist korrigiert, siehe FR-027, Festlegung 1. Die XML-Regel
 ist entfernt; `OPTIONAL` bei CHANGING wird übernommen, bei EXPORTING ist es ohne Wirkung. Test: `optional_on_changing_parameter_is_kept`
 (`fugr_xml::tests`), Akzeptanzfall `m46_fugr_optional_changing`.
+
+Nachtrag 2 (2026-12-01, FR-021 Stufe 2): Regel 4 ist aufgehoben. `TABLES/RSTBL` wird als Parameter gelesen; die Kopfzeile
+zeigt `TYPE STANDARD TABLE OF <DBSTRUCT>` bzw. `TYPE <TYP>`. Die frühere Übersetzungsmeldung für `TABLES` entfällt. Ein
+`TABLES`-Eintrag ohne `DBSTRUCT` und `TYP` oder mit beidem ist ein Ladefehler mit Datei und Zeile. Akzeptanzfälle:
+`m47_fugr_tables_xml` (neu), `m45_error_fugr_xml_tables` (Fehler „has neither DBSTRUCT nor TYP“). Unit-Tests:
+`fugr_xml::tests::tables_with_dbstruct_or_type_are_written_to_the_header_with_optional_flag`,
+`tables_without_dbstruct_or_type_is_an_error_naming_the_parameter`, `tables_with_dbstruct_and_type_is_an_error`.
+Stand und Festlegungen: `doc/sprache.md`, Abschnitt 5r.

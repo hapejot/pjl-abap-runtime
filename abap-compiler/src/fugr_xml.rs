@@ -316,7 +316,7 @@ pub enum ParamKind {
     Importing,
     Exporting,
     Changing,
-    /// `TABLES`: nicht umgesetzt (FR-021 Stufe 2), die Übersetzung weist sie ab.
+    /// `TABLES` (FR-021 Stufe 2): interne Tabelle, Typ aus `DBSTRUCT` oder `TYP` (FR-026, Regel 4 aufgehoben).
     Tables,
 }
 
@@ -337,10 +337,11 @@ impl ParamKind {
 pub struct XmlParam {
     pub kind: ParamKind,
     pub name: String,
-    /// DDIC-Typ (`TYP`). Leer nur bei `TABLES`, wo er nicht gebraucht wird.
+    /// DDIC-Typ (`TYP`). Bei `TABLES` leer, wenn `DBSTRUCT` gesetzt ist.
     pub typ: String,
     pub optional: bool,
-    /// DDIC-Struktur der Tabelle (`DBSTRUCT`, nur bei `TABLES`).
+    /// DDIC-Struktur der Tabelle (`DBSTRUCT`, nur bei `TABLES`). Bei `TABLES` ist genau eines von `DBSTRUCT` und `TYP`
+    /// gesetzt (FR-027 nicht betroffen; FR-021 Stufe 2, Festlegung 1).
     pub dbstruct: String,
     /// Zeile des Elements in der XML.
     pub line: usize,
@@ -459,6 +460,27 @@ fn read_param(file: &str, el: &Element, kind: ParamKind) -> Result<XmlParam, Str
         Some(d) => checked_name(file, d, "DBSTRUCT name")?,
         None => String::new(),
     };
+    // TABLES braucht genau einen Typ: DBSTRUCT (Zeilentyp, Standardtabelle) oder TYP (Tabellentyp). Festlegung
+    // FR-021 Stufe 2, Festlegung 1. Die Angabe ohne beides lässt sich nicht übersetzen.
+    if kind == ParamKind::Tables {
+        match (typ.is_empty(), dbstruct.is_empty()) {
+            (true, true) => {
+                return Err(at(
+                    file,
+                    el.line,
+                    format!("TABLES parameter '{name}' has neither DBSTRUCT nor TYP"),
+                ))
+            }
+            (false, false) => {
+                return Err(at(
+                    file,
+                    el.line,
+                    format!("TABLES parameter '{name}' has both DBSTRUCT and TYP"),
+                ))
+            }
+            _ => {}
+        }
+    }
     Ok(XmlParam {
         kind,
         name,
@@ -486,11 +508,17 @@ fn checked_name(file: &str, el: &Element, what: &str) -> Result<String, String> 
 
 /// Kopfzeile eines Bausteins aus der Schnittstelle, ohne `ENDFUNCTION`: `FUNCTION name IMPORTING ... EXCEPTIONS ... .`
 /// Die Reihenfolge der Parameter bleibt wie in der XML. Jeder Parameter bekommt sein Schlüsselwort, so wie der
-/// Kopfparser es erwartet. `TABLES` wird vorher abgewiesen und steht hier nicht.
+/// Kopfparser es erwartet. Ein `TABLES`-Parameter mit `DBSTRUCT` wird als `TYPE STANDARD TABLE OF <struktur>` geschrieben,
+/// mit `TYP` als `TYPE <tabellentyp>` (FR-021 Stufe 2). Beide gehen durch die Typauflösung von `FUNCTION`.
 pub fn header_text(function: &XmlFunction) -> String {
     let mut out = format!("FUNCTION {}", function.name);
     for p in &function.params {
-        out += &format!(" {} {} TYPE {}", p.kind.keyword(), p.name, p.typ);
+        let typ = if p.dbstruct.is_empty() {
+            p.typ.clone()
+        } else {
+            format!("STANDARD TABLE OF {}", p.dbstruct)
+        };
+        out += &format!(" {} {} TYPE {}", p.kind.keyword(), p.name, typ);
         if p.optional {
             out += " OPTIONAL";
         }
@@ -538,7 +566,7 @@ fn function_key(head: &Statement) -> String {
 /// c) Kopfzeile mit Parametern und XML-Eintrag: Fehler, beide Quellen gelten nie gleichzeitig.
 /// d) Weder noch: unverändert, leere Schnittstelle.
 /// e) XML-Eintrag ohne Quelldatei des Bausteins: Fehler.
-/// Ein `TABLES`-Parameter in der XML ist ein Fehler (FR-021 Stufe 2 fehlt). Eine Gruppe darf nur eine XML-Datei haben.
+/// `TABLES`-Parameter werden wie die übrigen Parameter übernommen (FR-021 Stufe 2). Eine Gruppe darf nur eine XML-Datei haben.
 pub fn apply_interfaces(
     groups: &mut [FunctionGroup],
     xml_files: &[(String, String)],
@@ -620,16 +648,6 @@ fn apply_group(
                 format!(
                     "Function module '{}' has parameters in its FUNCTION line and an interface in the XML; keep only one of them",
                     function.name
-                ),
-            ));
-        }
-        if let Some(p) = function.params.iter().find(|p| p.kind == ParamKind::Tables) {
-            return Err(at(
-                file,
-                p.line,
-                format!(
-                    "TABLES parameter '{}' of function module '{}' is not supported yet (FR-021 stage 2)",
-                    p.name, function.name
                 ),
             ));
         }
@@ -1084,17 +1102,43 @@ mod tests {
     }
 
     #[test]
-    fn tables_parameter_is_a_translation_error_naming_function_and_parameter() {
-        let mut groups = vec![group("zfg", &["FUNCTION zf_t.\nENDFUNCTION.\n"])];
+    fn tables_with_dbstruct_or_type_are_written_to_the_header_with_optional_flag() {
+        // FR-021 Stufe 2: DBSTRUCT wird Standardtabelle über die Struktur, TYP bleibt Tabellentyp
         let xml = xml_with_item(
             "ZF_T",
-            "<TABLES><RSTBL><PARAMETER>IT_T</PARAMETER><DBSTRUCT>ZKUNDE</DBSTRUCT></RSTBL></TABLES>",
+            "<TABLES><RSTBL><PARAMETER>IT_T</PARAMETER><DBSTRUCT>ZKUNDE</DBSTRUCT><OPTIONAL>X</OPTIONAL></RSTBL>\
+             <RSTBL><PARAMETER>IT_R</PARAMETER><TYP>ZTT</TYP></RSTBL></TABLES>",
         );
-        let err = apply(&mut groups, &[("zfg.fugr.xml", &xml)]).expect_err("TABLES must fail");
+        let functions = read_functions("zfg.fugr.xml", &xml).expect("reads");
+        assert_eq!(
+            header_text(&functions[0]),
+            "FUNCTION ZF_T TABLES IT_T TYPE STANDARD TABLE OF ZKUNDE OPTIONAL TABLES IT_R TYPE ZTT."
+        );
+    }
+
+    #[test]
+    fn tables_without_dbstruct_or_type_is_an_error_naming_the_parameter() {
+        let xml = xml_with_item(
+            "ZF_T",
+            "<TABLES><RSTBL><PARAMETER>IT_T</PARAMETER></RSTBL></TABLES>",
+        );
+        let err = read_functions("zfg.fugr.xml", &xml).expect_err("no type");
         assert!(
-            err.contains(
-                "TABLES parameter 'IT_T' of function module 'ZF_T' is not supported yet (FR-021 stage 2)"
-            ),
+            err.contains("zfg.fugr.xml:")
+                && err.contains("TABLES parameter 'IT_T' has neither DBSTRUCT nor TYP"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn tables_with_dbstruct_and_type_is_an_error() {
+        let xml = xml_with_item(
+            "ZF_T",
+            "<TABLES><RSTBL><PARAMETER>IT_T</PARAMETER><DBSTRUCT>ZKUNDE</DBSTRUCT><TYP>ZTT</TYP></RSTBL></TABLES>",
+        );
+        let err = read_functions("zfg.fugr.xml", &xml).expect_err("both");
+        assert!(
+            err.contains("TABLES parameter 'IT_T' has both DBSTRUCT and TYP"),
             "{err}"
         );
     }

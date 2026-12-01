@@ -1,6 +1,6 @@
 # FR-025: Dynamischer Funktionsaufruf (`CALL FUNCTION lv_name`)
 
-Status: umgesetzt (Stufe 1, 2026-12-01). Stand, Abweichungen und Akzeptanzfälle stehen unten und in `doc/sprache.md`, Abschnitt 5q.
+Status: umgesetzt (Stufe 1, 2026-12-01; Stufe 2 `TABLES`, 2026-12-01, siehe unten). Stand, Abweichungen und Akzeptanzfälle stehen unten und in `doc/sprache.md`, Abschnitt 5q und 5r.
 Beispiel: keines direkt.
 Stelle im Beispiel: keine.
 Voraussetzung: FR-021 (umgesetzt), FR-024 (Funktionsgruppen als Klasse, für den Gruppenkontext).
@@ -52,14 +52,14 @@ nicht belegt. Die Festlegung 3 des Nutzers (Laufzeitfehler) ist die Projektentsc
 - Nur Bausteine des übersetzten Programms (geschlossene Welt). Bausteine aus dem SAP-System: FR-023, Dynamik dort
   später.
 - Keine Prüfung der Typen zur Übersetzungszeit. Die Zuordnung der Argumente bleibt eine Laufzeitprüfung.
-- `TABLES` (Stufe 2 aus FR-021) gehört in die Stufen dieses FR, erst nach Stufe 2 von FR-021.
+- `TABLES` (Stufe 2 aus FR-021) gehört in die Stufen dieses FR. Seit FR-021 Stufe 2 ist es umgesetzt (siehe Stufe 2 unten).
 - Keine Auflösung von Namen aus Konfigurationsdateien oder anderen Programmen.
 
 ## Stufen
 
 - **Stufe 1:** Dynamischer Name, Parameter wie beim statischen Aufruf (skalar und Struktur), Laufzeitfehler bei
   unbekanntem Namen und bei Typkonflikt, Ausnahmen über die Liste des Aufrufers.
-- **Stufe 2:** Tabellenparameter (`TABLES`), sobald FR-021 Stufe 2 umgesetzt ist.
+- **Stufe 2:** Tabellenparameter (`TABLES`), sobald FR-021 Stufe 2 umgesetzt ist. Umgesetzt, siehe unten.
 
 ## Auswirkung
 
@@ -85,6 +85,23 @@ Namen binär, prüft die Argumente im Wrapper über `abap_rt_dyn_bind` und bilde
 Aufrufers ab. Unbekannter Name, Parameterfehler und unbehandelte Ausnahme sind Laufzeitfehler mit Exit-Code 1.
 Akzeptanzfälle: `m44_dyn_call_*` (7) und `m44_error_dyn_*` (4), Abschnitt 5q in `doc/sprache.md`.
 
+## Stand der Umsetzung (Stufe 2, `TABLES`, 2026-12-01)
+
+Umgesetzt: `CALL FUNCTION lv_name TABLES t = var` mit einem Baustein, dessen Schnittstelle `TABLES` hat. Die Entscheidung
+aus dem Auftrag (Festlegung 6) ist also umgesetzt: TABLES wird im dynamischen Aufruf unterstützt, sobald der Baustein es
+verlangt. Die Übergabe ist wie beim statischen Aufruf per Referenz. Der Aktualparameter muss eine Variable sein.
+
+- Laufzeitrichtung 3 (`DIR_TABLES`, `abap-rt/src/function.rs`). Die Gegenrichtung ist `TABLES` selbst.
+- Der Typdeskriptor der Tabelle ist Art 100 + Art des Zeilentyps, mit Länge und Struktur-Id wie beim Zeilentyp
+  (`abap-compiler/src/codegen/function.rs`, `dyn_key`). Der Vergleich bleibt eine Gleichheit der Deskriptoren.
+- Ein Zeilentyp, der nicht passt, ist ein Laufzeitfehler (`CALL_FUNCTION_PARAM_TYPE`, Akzeptanzfall
+  `m47_error_dyn_tables_type`).
+- Akzeptanzfall `m47_dyn_tables` (Aufruf mit Summe über die Zeilen).
+
+Offen: Ob der ABAP-Standard den dynamischen Aufruf mit TABLES vorsieht, ist nicht belegt (Teilbeleg: sap-specialist,
+nur Suchtreffer). Die Umsetzung ist eine Projektfestlegung. Gleichheit des Zeilentyps wie in FR-025, Festlegung 4.
+Details: `doc/sprache.md`, Abschnitt 5r, P6.
+
 Abweichungen und Annahmen:
 
 1. Führende Leerzeichen im Namen werden ebenfalls entfernt. Der Auftrag nannte nur nachgestellte; die FR-Angabe
@@ -96,7 +113,8 @@ Abweichungen und Annahmen:
 4. Der Typvergleich zur Laufzeit ist ein Vergleich von Art, Länge und (bei Strukturen) dem Strukturtyp. Er ist
    strenger als die FR-Vorgabe „Typ und Länge“ nur bei Strukturen: gleiche Größe allein genügt nicht.
 5. Ein Name aus einer Zeichenkette (`string`) ist ein Übersetzungsfehler (Stufe 1).
-6. Gepackte Zahlen, Referenzen und Tabellen können nicht als dynamische Aktualparameter übergeben werden. Ein
+6. Gepackte Zahlen und Referenzen können nicht als dynamische Aktualparameter übergeben werden. Tabellen gehen seit
+   FR-021 Stufe 2 nur als `TABLES`-Parameter (siehe Stand Stufe 2 unten). Ein
    Variable dieses Typs ergibt beim Aufruf den Typfehler, ein Ausdruck ist ein Übersetzungsfehler.
 7. Die Prüfung der Argumente liegt in der Laufzeitfunktion `abap_rt_dyn_bind`, die der Wrapper aufruft. Der Wrapper
    selbst setzt nur die Initialwerte fehlender optionaler Parameter und ruft den Baustein auf.

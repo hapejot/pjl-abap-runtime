@@ -13,12 +13,13 @@ use crate::lower::{FuncActual, FuncException, FuncKw, FunctionDef};
 use super::*;
 
 /// Richtung eines Parameters für die Laufzeit (`DIR_*` in `abap-rt/src/function.rs`): 0 IMPORTING, 1 EXPORTING,
-/// 2 CHANGING.
+/// 2 CHANGING, 3 TABLES (FR-021 Stufe 2).
 fn dyn_dir(kw: FuncKw) -> u64 {
     match kw {
         FuncKw::Importing => 0,
         FuncKw::Exporting => 1,
         FuncKw::Changing => 2,
+        FuncKw::Tables => 3,
     }
 }
 
@@ -130,6 +131,7 @@ impl<'ctx> Codegen<'ctx> {
                 FuncKw::Exporting => FuncKw::Importing,
                 FuncKw::Importing => FuncKw::Exporting,
                 FuncKw::Changing => FuncKw::Changing,
+                FuncKw::Tables => FuncKw::Tables,
             };
             if formal != expected {
                 return err(
@@ -330,6 +332,11 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Str => Some((3, 0, 0)),
             Ty::Struct(index) => Some((4, self.size_of(ty), index as u64)),
             Ty::Date => Some((5, DATE_LEN as u64, 0)),
+            // Tabelle (FR-021 Stufe 2): Art 100 + Art des Zeilentyps, sonst wie der Zeilentyp. Ein Zeilentyp ohne
+            // Schlüssel (z. B. externer Typ) macht die Tabelle ebenfalls nicht passend.
+            Ty::Table(elem) => self
+                .dyn_key(elem.ty())
+                .map(|(kind, len, id)| (100 + kind, len, id)),
             _ => None,
         }
     }
@@ -598,11 +605,14 @@ impl<'ctx> Codegen<'ctx> {
             "dyn_args",
         ))?;
         for (i, actual) in actuals.iter().enumerate() {
-            if actual.kw == FuncKw::Changing && !matches!(actual.expr, Expr::Var(_)) {
+            if matches!(actual.kw, FuncKw::Changing | FuncKw::Tables)
+                && !matches!(actual.expr, Expr::Var(_))
+            {
                 return err(
                     line,
                     format!(
-                        "CHANGING parameter '{}' of a dynamic CALL FUNCTION expects a variable",
+                        "{} parameter '{}' of a dynamic CALL FUNCTION expects a variable",
+                        actual.kw.keyword(),
                         actual.name
                     ),
                 );

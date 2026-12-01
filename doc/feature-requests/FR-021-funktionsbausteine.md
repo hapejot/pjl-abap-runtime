@@ -1,6 +1,6 @@
 # FR-021: Funktionsbausteine definieren und lokal aufrufen (`FUNCTION` … `ENDFUNCTION`, `CALL FUNCTION`)
 
-Status: umgesetzt (Stufe 1, 2026-12-01). Stand, Abweichungen und Akzeptanzfälle stehen unten und in `doc/sprache.md`, Abschnitt 5m.
+Status: umgesetzt (Stufe 1, 2026-12-01; Stufe 2 `TABLES`, 2026-12-01, siehe „Stand der Umsetzung (Stufe 2)“). Stand, Abweichungen und Akzeptanzfälle stehen unten und in `doc/sprache.md`, Abschnitte 5m und 5r.
 Beispiel: keines direkt (allgemeine Sprachfunktion). Vorbereitung für FR-023 (Remote Function Calls).
 Stelle im Beispiel: keine.
 Befund: `CALL FUNCTION` ist heute im Code erkannt und endet zur Laufzeit mit Exit 78
@@ -49,7 +49,7 @@ und Laufzeitfehler ist eine Projektfestlegung, nicht belegt.
 
 - **Stufe 1:** `FUNCTION`/`ENDFUNCTION` in einer Funktionsgruppe, `CALL FUNCTION` mit `EXPORTING`, `IMPORTING`,
   `CHANGING`, `EXCEPTIONS`/`RAISE`. Nur skalare und Strukturparameter.
-- **Stufe 2:** `TABLES`-Parameter (wie FR-002, Tabellenparameter).
+- **Stufe 2:** `TABLES`-Parameter (wie FR-002, Tabellenparameter). Umgesetzt, siehe unten.
 - **Stufe 3:** Mehrere Funktionsgruppen als Quelle (wie FR-009).
 
 ## Auswirkung
@@ -84,7 +84,7 @@ Abweichungen von diesem Plan (Details in `doc/sprache.md`, Abschnitt 5m):
   Funktionsgruppe als statische Attribute. Die Programmdaten sieht er weiterhin wie eine FORM (Abweichung bleibt).
 - Ein Ausgabeparameter, den der Baustein vor `RAISE` schreibt, ist beim Aufrufer schon sichtbar (Referenzübergabe).
 - Nicht belegt: Initialwert von `EXPORTING`-Parametern im Baustein.
-- Nicht umgesetzt (Stufe 2 und 3, `DESTINATION`, `TABLES`, `RAISING`): Übersetzungsfehler.
+- Nicht umgesetzt (Stufe 3, `DESTINATION`, `RAISING`): Übersetzungsfehler. `TABLES` ist seit Stufe 2 umgesetzt.
 
 Akzeptanzfälle: `m40_function_basic`, `m40_function_exceptions`, `m40_function_changing`,
 `m40_function_error_unhandled` (Laufzeitfehler), `m40_error_unknown_function`, `m40_error_wrong_parameter`.
@@ -92,3 +92,34 @@ Unit-Tests: `abap-compiler/src/lower/function.rs` und `call_function_of_docu_get
 ZIP-Pfad mit Funktionsgruppe (`load_function_groups` in `abap-compiler/src/project.rs`): von Hand geprüft mit einem
 Export aus `zprog.prog.abap` und `zfg.fugr.lzfgf01.abap`; Ausgabe `fugr ok`. Kein Akzeptanzfall, weil die
 Akzeptanzläufe nur einzelne Dateien übersetzen.
+
+## Stand der Umsetzung (Stufe 2, `TABLES`)
+
+Umgesetzt: `TABLES` in der FUNCTION-Zeile (Altform), in der FUGR-XML (`TABLES/RSTBL`, FR-026) und im Aufruf
+`CALL FUNCTION 'NAME' TABLES tab = var`, auch dynamisch (FR-025). Die Typauflösung läuft über `ty_of` wie bei FORM
+(FR-002). Die Festlegungen 1 bis 8 gelten, mit diesen Präzisierungen (Details P1 bis P7 in `doc/sprache.md`, 5r):
+
+- **Typ (Festlegung 1):** `DBSTRUCT` wird zu `STANDARD TABLE OF <struktur>`, `TYP` bleibt Tabellentyp. Ein Typ, der
+  keine interne Tabelle ist, ist ein Übersetzungsfehler. Die Tabellenart prüft der DDIC-Lader (nur Standardtabellen).
+- **Übergabe (Festlegung 2):** per Referenz. Ausdrücke sind Übersetzungsfehler.
+- **OPTIONAL (Festlegung 3):** Fehlt der Parameter, ist er im Rumpf eine leere Tabelle.
+- **Kopfzeile (Festlegung 4): Abweichung vom Standard, als Festlegung markiert.** Der Standard setzt für TABLES eine
+  Kopfzeile voraus (Teilbeleg durch den sap-specialist, nur Suchtreffer). Umgesetzt ist die Variante ohne Kopfzeile:
+  Zugriff nur über APPEND, LOOP AT ... INTO, READ TABLE, DESCRIBE. `WITH HEADER LINE` bleibt ein Übersetzungsfehler.
+- **Aufruf (Festlegung 5):** Name und Richtung werden geprüft (`is unknown`, `declared IMPORTING and cannot be passed
+  with TABLES`). Doppelte Angabe ist ein Fehler.
+- **Dynamischer Aufruf (Festlegung 6): umgesetzt.** Laufzeitrichtung 3, Deskriptor Art 100 + Art des Zeilentyps.
+  Ob der Standard den dynamischen Aufruf mit TABLES vorsieht, ist nicht belegt.
+- **Festlegung 7 (XML):** `TABLES/RSTBL` wird gelesen, Regel 4 aus FR-026 ist aufgehoben.
+- **Festlegung 8:** `CHANGING`-TABLES, `RETURNING` und ähnliche Formen sind nicht umgesetzt.
+
+Belege: Teilbeleg aus Suchtreffern und Spiegelseiten (sap-specialist), keine Seite vollständig gelesen. Ein Abgleich mit
+dem SAP-System fand nicht statt. Export-Befund: 9 Bausteine mit 37 Einträgen in drei Gruppen. Davon haben 4 Einträge
+weder `DBSTRUCT` noch `TYP`; sie sind Übersetzungsfehler.
+
+Offen: Kopfzeile (Abweichung), Tabellenart lokaler Tabellentypen (nicht untersucht), die beiden Gruppen mit den
+untypisierten `EXTRACT`/`TOTAL`-Einträgen (Nutzerentscheidung), `fugrgen` schreibt keine TABLES-Parameter.
+
+Akzeptanzfälle (Präfix `m47_`): `m47_fugr_tables_basic`, `m47_fugr_tables_xml`, `m47_fugr_tables_optional`,
+`m47_dyn_tables`, `m47_error_tables_unknown`, `m47_error_tables_expression`, `m47_error_tables_wrong_kind`,
+`m47_error_dyn_tables_type` (Laufzeitfehler). Geändert: `m45_error_fugr_xml_tables` (TABLES ohne Typ).

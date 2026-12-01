@@ -1,1 +1,1 @@
-TABLES parameter 'IT_T' of function module 'ZF_T' is not supported yet (FR-021 stage 2)
+TABLES parameter 'IT_T' has neither DBSTRUCT nor TYP
