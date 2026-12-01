@@ -1,15 +1,16 @@
 REPORT ztest.
+TYPES: BEGIN OF ty_info,
+         rfcsysid TYPE c LENGTH 32,
+       END OF ty_info.
 START-OF-SELECTION.
-  DATA lv_datum TYPE d.
-  lv_datum = '20240229'.
-  CALL FUNCTION 'DATE_CHECK_PLAUSIBILITY' DESTINATION '@ABAPC_RFC_DESTINATION@'
-    EXPORTING
-      date = lv_datum
+  DATA ls_info TYPE ty_info.
+  CALL FUNCTION 'RFC_SYSTEM_INFO' DESTINATION '@ABAPC_RFC_DESTINATION@'
+    IMPORTING
+      rfcsi_export = ls_info
     EXCEPTIONS
-      plausibility_check_failed = 1
-      others = 2.
-  IF sy-subrc = 0.
-    WRITE / 'plausible'.
+      others = 1.
+  IF sy-subrc = 0 AND ls_info-rfcsysid IS NOT INITIAL.
+    WRITE / 'system info ok'.
   ELSE.
-    WRITE / 'not plausible'.
+    WRITE / 'system info failed'.
   ENDIF.

@@ -125,5 +125,8 @@ Nicht geprüft oder offen:
 
 Akzeptanzfälle:
 - `m42_error_rfc_unreachable` (ohne System, Übersetzungsfehler).
-- `m42_rfc_scalar`, `m42_rfc_exception` (mit Feature `rfc` und `ABAPC_RFC_DESTINATION`; sonst übersprungen). Der Baustein
-  `DATE_CHECK_PLAUSIBILITY` und seine Ausnahme sind nicht gegen das System belegt (`zu-pruefen.txt`).
+- `m42_rfc_scalar` (mit Feature `rfc` und `ABAPC_RFC_DESTINATION`; sonst übersprungen) nutzt `RFC_SYSTEM_INFO`. Auf `h20`
+  gemessen: `system info ok`. Die Länge von `RFCSYSID` im System ist nicht belegt (`zu-pruefen.txt`).
+- `m42_rfc_exception` ist noch der alte Fall mit `DATE_CHECK_PLAUSIBILITY` (nicht remote-fähig auf `h20`, R15). Er
+  bleibt offen: `RFC_FUNCTION_SEARCH` liefert das Ergebnis über den TABLES-Parameter `FUNCTIONS`, und TABLES ist
+  Stufe 2 (R17 in `doc/sprache.md`, 5v).

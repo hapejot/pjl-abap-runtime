@@ -1328,14 +1328,16 @@ gelaufen (keine Destination verfügbar).
 | Linken (R13) | Mit Feature `rfc` bindet `abapc` `sapnwrfc.lib` aus dem Verzeichnis, das beim Bau in `SAPNWRFCSDK` steht. `abapc` kopiert die fünf Laufzeit-DLLs des SDK (`sapnwrfc.dll`, `icudt57.dll`, `icuin57.dll`, `icuuc57.dll`, `libsapucum.dll`) aus `SAPNWRFCSDK\lib` neben das erzeugte Programm. Ein PATH-Eintrag ist dann nicht nötig. | Projektfestlegung. `RFC_PING` gegen die Destination `h20` lief lesend erfolgreich. |
 | Diagnose (R14) | Ist die Umgebungsvariable `ABAPC_RFC_TRACE` gesetzt, schreibt das Programm bei jedem fehlgeschlagenen Aufruf eine Zeile auf stderr: Baustein, Schritt (connect, function, set input, execute, get output), SDK-Code, Gruppe, Schlüssel, Meldungstext, ABAP-Meldung und das Ergebnis (SY-SUBRC bzw. Laufzeitfehler). Der Destination-Name steht nicht in der Zeile. Ohne die Variable ändert sich nichts. | Projektfestlegung. Probe gegen `h20`: siehe R15. |
 | Baustein nicht remote aufrufbar (R15) | Auf `h20` ist `DATE_CHECK_PLAUSIBILITY` nicht per RFC aufrufbar. Der Wrapper meldet im Schritt `execute` SDK-Code 3 (RFC_ABAP_RUNTIME_FAILURE), Gruppe 2 (ABAP_RUNTIME_FAILURE), Schlüssel `CALL_FUNCTION_NOT_REMOTE`, Meldung „cannot be called 'remotely'“. Die Parameterübergabe (Schritt `set input`) lief ohne Fehler. Nach R10 wird das SYSTEM_FAILURE, ohne Eintrag in EXCEPTIONS also SY-SUBRC 2 (OTHERS). | **Belegt** durch `ABAPC_RFC_TRACE`-Ausgabe der Probe. Ob der ABAP-Standard für diesen Fall SYSTEM_FAILURE liefert, ist **nicht belegt**. |
+| Standardbaustein `RFC_SYSTEM_INFO` (R16) | Auf `h20` remote aufrufbar. Export-Parameter `RFCSI_EXPORT` (ABAP `IMPORTING`), Typ STRUCTURE; die Komponente `RFCSYSID` wird befüllt übernommen. Der Übersetzer prüft nur die Komponentenart (CHAR), nicht die Länge gegen das System. Die Laufzeit schreibt in die lokale Länge (Kürzung). | **Belegt** durch Übersetzungsproben und einen Lauf gegen `h20` (Fall `m42_rfc_scalar`). Länge der Komponente im System **nicht belegt** (ADT ohne Destination). Ausnahmenliste ungeprüft, daher OTHERS. |
+| `RFC_FUNCTION_SEARCH` nicht nutzbar (R17) | Der Baustein liefert seine Treffer über den TABLES-Parameter `FUNCTIONS`. TABLES ist Stufe 2 und wird mit „not supported yet“ abgelehnt. Der Parameter `FUNCNAME` (EXPORTING, Länge 60) ist übersetzbar. | **Belegt** durch Übersetzungsprobe gegen `h20`. Der Fall `m42_rfc_exception` kann mit diesem Baustein erst nach Stufe 2 geschrieben werden. |
 
-Akzeptanzfälle (Präfix `m42_`): `m42_error_rfc_unreachable` (ohne System, Übersetzungsfehler). `m42_rfc_scalar` und
-`m42_rfc_exception` laufen nur mit Feature `rfc` und gesetzter Umgebungsvariable `ABAPC_RFC_DESTINATION`; die
-Destination wird über den Platzhalter `@ABAPC_RFC_DESTINATION@` eingesetzt. Ohne beides werden sie übersprungen
-(`requires.txt`). Beide Fälle erwarten, dass `DATE_CHECK_PLAUSIBILITY` remote aufrufbar ist. Auf `h20` ist das nicht
-der Fall (R15), daher schlagen sie dort fehl: `m42_rfc_scalar` liefert SY-SUBRC 2, `m42_rfc_exception` ebenfalls 2
-statt 0 bzw. 1. Die Erwartungen (`expected.txt`) bleiben unverändert, bis der Nutzer einen remote-fähigen Baustein
-oder eine andere Erwartung festlegt (`zu-pruefen.txt`).
+Akzeptanzfälle (Präfix `m42_`): `m42_error_rfc_unreachable` (ohne System, Übersetzungsfehler). `m42_rfc_scalar`
+(Baustein `RFC_SYSTEM_INFO`) und `m42_rfc_exception` laufen nur mit Feature `rfc` und gesetzter Umgebungsvariable
+`ABAPC_RFC_DESTINATION`; die Destination wird über den Platzhalter `@ABAPC_RFC_DESTINATION@` eingesetzt. Ohne beides
+werden sie übersprungen (`requires.txt`). `m42_rfc_scalar` gibt auf `h20` `system info ok` aus (gemessen; Erwartung aus der ABAP-Semantik:
+Struktur gefüllt, SY-SUBRC 0). `m42_rfc_exception` ist noch der alte Fall mit
+`DATE_CHECK_PLAUSIBILITY` (R15) und schlägt auf `h20` fehl (`other exception`, erwartet `plausibility check failed`),
+bis ein Baustein mit Ausnahme gewählt ist (R17). Die Festlegungen stehen in `zu-pruefen.txt`.
 
 Unit-Tests: `abap-compiler/src/rfc.rs` (Prüfregeln, Meldungen), `abap-compiler/src/lower/function.rs`
 (`call_function_destination_*`), `abap-rt/src/rfc.rs` (Fehlerzuordnung, Textfelder UTF-16).
