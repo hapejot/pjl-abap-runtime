@@ -1255,8 +1255,8 @@ Die Golden-Fixtures von `fugrgen` ändern sich, weil der Standard jetzt `REFEREN
 - Ob SAP den Block beim Speichern neu aus der Schnittstelle erzeugt und ihn als Quelle der Übergabe behandelt, ist nicht
   geprüft. Festlegung des Nutzers: der Block ist die Quelle.
 - Zielrelease S/4HANA 2025 (grob, nicht exakt): nicht gegen dieses Release geprüft.
-- Der Export `ZDPR_PREDACCOUNTING` ist nur strukturell gelesen (48 Zeilen `VALUE(...)`, 4 Zeilen `REFERENCE(...)`, kein
-  `TABLES`-Abschnitt). Ob er ohne Fehler lädt, ist nicht geprüft. Dazu muss der Export übersetzt werden.
+- Der Export ist nur strukturell gelesen (48 Zeilen `VALUE(...)`, 4 Zeilen `REFERENCE(...)`, fünf Bausteine mit
+  `*"  TABLES`-Abschnitt im Block, keiner mit `VALUE`). Ob er ohne Fehler lädt, ist nicht geprüft. Dazu muss der Export übersetzt werden.
 
 ## 6. Ausgabe
 

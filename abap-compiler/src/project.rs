@@ -1317,6 +1317,45 @@ mod function_group_tests {
     }
 
     #[test]
+    fn block_in_top_include_is_ignored() {
+        // Nur die Nicht-TOP-Includes liefern Kommentarblöcke der Bausteine (FR-028, Stufe 2)
+        let groups = collect_function_groups(files(&[
+            (
+                "zfg.fugr.saplzfg.abap",
+                "FUNCTION-POOL zfg.\nINCLUDE lzfgtop.\n",
+            ),
+            (
+                "zfg.fugr.lzfgtop.abap",
+                "FUNCTION zf_a EXPORTING EA TYPE i.\n*\"     VALUE(EA) TYPE  I\nENDFUNCTION.\n",
+            ),
+        ]))
+        .expect("groups");
+        assert!(groups[0].interface_marks.is_empty());
+    }
+
+    #[test]
+    fn block_after_statement_with_trailing_comment_is_taken_over() {
+        // Probefall F1 über den Dateiweg: Kommentar nach dem Punkt, VALUE bleibt VALUE
+        let groups = collect_function_groups(files(&[
+            (
+                "zfg.fugr.saplzfg.abap",
+                "FUNCTION-POOL zfg.\nINCLUDE lzfgtop.\n",
+            ),
+            (
+                "zfg.fugr.zfg_fm.abap",
+                "FUNCTION zf_a\n  EXPORTING EA TYPE i EB TYPE i. \"x\n*\"  EXPORTING\n*\"     VALUE(EA) TYPE  I\n*\"     REFERENCE(EB) TYPE  I\nENDFUNCTION.\n",
+            ),
+        ]))
+        .expect("groups");
+        let marks: Vec<(&str, bool, usize)> = groups[0].interface_marks["zf_a"]
+            .iter()
+            .map(|m| (m.name.as_str(), m.value, m.line))
+            .collect();
+        assert_eq!(marks, vec![("ea", true, 4), ("eb", false, 5)]);
+        assert_eq!(groups[0].functions.len(), 1);
+    }
+
+    #[test]
     fn program_words_include_the_functions_of_its_groups() {
         let mut prog = parse_l1("");
         prog.function_groups = vec![FunctionGroup {

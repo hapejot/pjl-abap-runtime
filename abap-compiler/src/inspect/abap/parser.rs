@@ -190,8 +190,10 @@ pub fn interface_marks(src: &str) -> Result<Vec<(String, Vec<InterfaceMark>)>, P
             continue;
         };
         let name = name.trim_end_matches('.').to_lowercase();
-        // Ende der Anweisung: die erste Zeile ab hier, deren Text mit `.` endet
-        let Some(end) = (start..lines.len()).find(|&i| lines[i].trim_end().ends_with('.')) else {
+        // Ende der Anweisung: die erste Zeile ab hier, deren Code (ohne Kommentar) mit `.` endet
+        let Some(end) =
+            (start..lines.len()).find(|&i| code_part(lines[i]).trim_end().ends_with('.'))
+        else {
             continue;
         };
         let mut marks = Vec::new();
@@ -236,6 +238,37 @@ pub fn interface_marks(src: &str) -> Result<Vec<(String, Vec<InterfaceMark>)>, P
         out.push((name, marks));
     }
     Ok(out)
+}
+
+/// Code einer Quellzeile für die Erkennung des Anweisungsendes (FR-028, F1): ohne Kommentar (`"` bis Zeilenende,
+/// außer innerhalb einer Zeichenkette) und ohne Inhalt von Zeichenketten (`'...'`, `` `...` ``), die durch ein
+/// leeres Paar ersetzt werden. Eine Zeile mit `*` in Spalte 1 ist ganz Kommentar und liefert leeren Text.
+/// Zeichenketten enden mit der Zeile; ein verdoppeltes `'` schließt und öffnet die Zeichenkette erneut.
+fn code_part(line: &str) -> String {
+    if line.starts_with('*') {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut quote: Option<char> = None;
+    for c in line.chars() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                    out.push(q);
+                }
+            }
+            None => match c {
+                '"' => break,
+                '\'' | '`' => {
+                    quote = Some(c);
+                    out.push(c);
+                }
+                _ => out.push(c),
+            },
+        }
+    }
+    out
 }
 
 struct Cursor {
@@ -682,5 +715,62 @@ mod tests {
             "{}",
             error.message
         );
+    }
+
+    #[test]
+    fn interface_marks_block_after_statement_with_trailing_comment() {
+        // Kommentar nach dem Punkt der FUNCTION-Anweisung darf den Block nicht verdecken (FR-028, F1)
+        let src = "FUNCTION zf EXPORTING EA TYPE i EB TYPE i EXCEPTIONS KLEIN. \"x\n*\"  EXPORTING\n*\"     VALUE(EA) TYPE  I\n*\"     REFERENCE(EB) TYPE  I\n\nENDFUNCTION.\n";
+        let marks = interface_marks(src).expect("well formed");
+        assert_eq!(marks.len(), 1);
+        let got: Vec<(&str, bool, usize)> = marks[0]
+            .1
+            .iter()
+            .map(|m| (m.name.as_str(), m.value, m.line))
+            .collect();
+        assert_eq!(got, vec![("ea", true, 3), ("eb", false, 4)]);
+    }
+
+    #[test]
+    fn interface_marks_comment_with_period_does_not_end_the_statement() {
+        // Ein Punkt im Kommentar ist kein Ende der Anweisung
+        let src = "FUNCTION zf EXPORTING EA TYPE i \"Wert.\n  EB TYPE i.\n*\"     VALUE(EA) TYPE  I\n\nENDFUNCTION.\n";
+        let marks = interface_marks(src).expect("well formed");
+        let got: Vec<(&str, bool, usize)> = marks[0]
+            .1
+            .iter()
+            .map(|m| (m.name.as_str(), m.value, m.line))
+            .collect();
+        assert_eq!(got, vec![("ea", true, 3)]);
+    }
+
+    #[test]
+    fn interface_marks_quote_and_period_inside_string_do_not_end_or_comment() {
+        // Das `"` in der Zeichenkette startet keinen Kommentar, der Punkt darin endet die Anweisung nicht
+        let src = "FUNCTION zf IMPORTING IV TYPE c DEFAULT 'x. \"y'\n  EXPORTING EA TYPE i.\n*\"     VALUE(EA) TYPE  I\n\nENDFUNCTION.\n";
+        let marks = interface_marks(src).expect("well formed");
+        let got: Vec<(&str, bool, usize)> = marks[0]
+            .1
+            .iter()
+            .map(|m| (m.name.as_str(), m.value, m.line))
+            .collect();
+        assert_eq!(got, vec![("ea", true, 3)]);
+    }
+
+    #[test]
+    fn interface_marks_trailing_spaces_after_the_period_are_allowed() {
+        let src = "FUNCTION zf EXPORTING EA TYPE i.   \n*\"     VALUE(EA) TYPE  I\n";
+        let marks = interface_marks(src).expect("well formed");
+        assert_eq!(marks[0].1.len(), 1);
+        assert_eq!(marks[0].1[0].line, 2);
+    }
+
+    #[test]
+    fn interface_marks_full_line_comment_with_period_does_not_end_the_statement() {
+        // Kommentarzeile in Spalte 1 mit Punkt ist keine Anweisungsende
+        let src = "FUNCTION zf\n* Hinweis.\n  EXPORTING EA TYPE i.\n*\"     VALUE(EA) TYPE  I\n";
+        let marks = interface_marks(src).expect("well formed");
+        assert_eq!(marks[0].1.len(), 1);
+        assert_eq!(marks[0].1[0].line, 4);
     }
 }
