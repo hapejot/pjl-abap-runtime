@@ -46,6 +46,7 @@ Build-Voraussetzungen: LLVM 21, der Pfad steht in `.cargo/config.toml` (`LLVM_SY
 ## Nicht anfassen und nicht einchecken
 
 - `libraries/` und `sample-archives/`: aus SAP-Systemen abgeleitete Daten. Inhalte nicht in Tests oder Code übernehmen.
+- Ausnahme: Die DDIC-Ordner des Projekts (`*/ddic/`, zum Beispiel `poc-crm/ddic`, `cbam/ddic`) sind Teil des Programms und werden eingecheckt. Erzeugte DDIC-XML kommt in den bestehenden DDIC-Ordner, kein neues Verzeichnis (Festlegung des Nutzers, FR-030).
 - `zabapgit_standalone.prog.abap`: abapGit-Quelltext, 5 MB, nur gezielt mit `grep` lesen.
 - Keine Passwörter, Zugangsdaten, API-Keys oder Zertifikate in Code, Tests oder Doku.
 - Das Repo hat viele unkommittierte Änderungen aus anderer Arbeit. Keine Dateien außerhalb des Auftrags anfassen. Kein `git checkout`, `git reset` oder `git stash`, um Stände zu ändern. Nicht committen, wenn es nicht verlangt ist.

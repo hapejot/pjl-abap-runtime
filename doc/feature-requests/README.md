@@ -38,6 +38,7 @@ Nutzer. Der Compiler wird nicht still erweitert.
 | [FR-027](FR-027-fugr-schnittstelle-und-deklarationen.md) | Festlegungen: OPTIONAL bei CHANGING, `MESSAGE-ID` im TOP-Include, `VALUE`/`LIKE`/`OCCURS` in Deklarationen, fehlendes UXX-Include, `others = 0` | keines direkt | umgesetzt (Stufe 1; Stufe 2 `VALUE(x)` mit Kopie-Semantik umgesetzt in FR-028) |
 | [FR-028](FR-028-value-kopie-semantik.md) | Kopie-Semantik von `VALUE(x)` bei FORM, Methoden und Funktionsbausteinen (Kopie hinein, Zurückschreiben nur bei normalem Ende) | keines direkt | umgesetzt (Stufe 1 und 2, Abschnitte 5s und 5t; Festlegungen Q1 bis Q8 nicht gegen SAP geprüft) |
 | [FR-029](FR-029-default-bei-funktionsbausteinen.md) | `DEFAULT` bei Parametern von Funktionsbausteinen (Altform und XML) | keines direkt | umgesetzt (Stufe 1, Literale, Abschnitt 5u; Konstanten und Namen offen; F4 `DEFAULT` ohne `OPTIONAL` ist Projektfestlegung, offen) |
+| [FR-030](FR-030-ddic-xml-als-quelle.md) | DDIC-XML (abapGit) als einzige Typquelle, Erzeugung aus einem Zielsystem bei Bedarf | alle mit DDIC-Ordner | offen (Plan; DDIC-Daten werden eingecheckt, im bestehenden DDIC-Ordner) |
 
 Reihenfolge der Umsetzung (festgelegt vom Nutzer, 2026-11-28): FR-002, FR-003, FR-001, FR-004, FR-005.
 FR-006 ist noch nicht eingeordnet; die Reihenfolge entscheidet der Nutzer.
