@@ -438,7 +438,7 @@ pub fn remote_interface(destination: &str, function: &str) -> Result<Vec<RemoteP
                         .into_iter()
                         .map(|f| RemoteComponent {
                             name: f.name.to_uppercase(),
-                            rfc_type: f.datatype,
+                            rfc_type: f.datatype.code(),
                             uc_length: f.uc_length,
                         })
                         .collect()
@@ -447,9 +447,9 @@ pub fn remote_interface(destination: &str, function: &str) -> Result<Vec<RemoteP
                 };
                 Ok(RemoteParam {
                     name: p.name.to_uppercase(),
-                    rfc_type: p.datatype,
+                    rfc_type: p.datatype.code(),
                     dir,
-                    length: p.length,
+                    length: p.uc_length as i32,
                     row,
                 })
             })
