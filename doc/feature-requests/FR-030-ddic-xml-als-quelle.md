@@ -63,3 +63,60 @@ Struktur wird an mehreren Stellen beschrieben.
 - `m51_ddic_dynamic_struct`: Laufzeit lädt eine Struktur nach Typname aus dem Ordner (Stufe 3).
 - `m51_error_ddic_missing`: fehlender Typ im Projekt, Übersetzungsfehler mit dem Typnamen.
 - `ddicfetch`: Test ohne System über ein Testdouble, Test mit System nur lesend und nur bei gesetzter Destination.
+
+## Messung Schritt 1 (2026-12-03)
+
+Lesend gegen die Destination aus `ABAPC_RFC_DESTINATION` (h20). Kein Schreibzugriff, nur die Bausteine
+`DDIF_FIELDINFO_GET` (Schnittstelle gelesen, ausgeführt mit `TABNAME = 'DFIES'`). Repo-Code nicht geändert. Die
+Übersetzungsproben liefen in einer Kopie des HEAD im Scratch-Ordner (siehe Befund 1).
+
+**Verfügbar: ja.** Der Baustein ist im System vorhanden und remote aufrufbar. Belegt durch:
+- Wrapper-Probe: Verbindung, Schnittstelle gelesen, `execute ok`, `DFIES_TAB rows: 49`.
+- abapc-Probe (`CALL FUNCTION 'DDIF_FIELDINFO_GET' DESTINATION` mit `EXPORTING tabname`, ohne `TABLES`, mit
+  `EXCEPTIONS`): übersetzt, Lauf mit `call ok`.
+
+Schnittstelle (aus dem Wrapper, Richtung aus Sicht des Bausteins):
+- IMPORTING: `TABNAME` CHAR 30 (Pflicht), `FIELDNAME` CHAR 30, `LANGU` CHAR 1, `LFIELDNAME` CHAR 132, `ALL_TYPES` CHAR 1,
+  `DO_NOT_WRITE` CHAR 1, `GROUP_NAMES` CHAR 1, `UCLEN` BYTE 1 (alle außer `TABNAME` optional).
+- EXPORTING: `DDOBJTYPE` CHAR 8, `DFIES_WA` STRUCTURE, `LINES_DESCR` TABLE.
+- TABLES: `DFIES_TAB` (Zeilentyp DFIES, optional), `FIXED_VALUES` (optional).
+- Ausnahmen: `INTERNAL_ERROR`, `NOT_FOUND`.
+
+Zeilentyp DFIES: 49 Komponenten (Länge in Zeichen).
+- CHAR (37): TABNAME 30, FIELDNAME 30, LANGU 1, DOMNAME 30, ROLLNAME 30, CHECKTABLE 30, DATATYPE 4, INTTYPE 1,
+  REFTABLE 30, REFFIELD 30, PRECFIELD 30, AUTHORID 3, MEMORYID 20, LOGFLAG 1, MASK 20, CONVEXIT 5, FIELDTEXT 60,
+  REPTEXT 55, SCRTEXT_S 10, SCRTEXT_M 20, SCRTEXT_L 40, KEYFLAG 1, LOWERCASE 1, MAC 1, GENKEY 1, NOFORKEY 1, VALEXI 1,
+  NOAUTHCH 1, SIGN 1, DYNPFLD 1, F4AVAILABL 1, COMPTYPE 1, LFIELDNAME 132, LTRFLDDIS 1, BIDICTRLC 1, NOHISTORY 1,
+  AMPMFORMAT 1.
+- NUM (12): POSITION 4, OFFSET 6, LENG 6, INTLEN 6, OUTPUTLEN 6, DECIMALS 6, MASKLEN 4, HEADLEN 2, SCRLEN1 2,
+  SCRLEN2 2, SCRLEN3 2, OUTPUTSTYLE 2.
+- Nicht vorhanden: DEC, DATS, TIMS, INT4.
+
+Meldungen des Übersetzers (wörtlich, abapc in der Kopie):
+- Zeilentyp nur mit `TABNAME`: `Component 'FIELDNAME' of TABLES parameter 'DFIES_TAB' is missing in the row type of the table (SAP components: TABNAME CHAR 30, FIELDNAME CHAR 30, LANGU CHAR 1, POSITION NUM (ucLength 8), OFFSET NUM (ucLength 12), DOMNAME CHAR 30, ROLLNAME CHAR 30, CHECKTABLE CHAR 30, LENG NUM (ucLength 12), INTLEN NUM (ucLength 12), OUTPUTLEN NUM (ucLength 12), DECIMALS NUM (ucLength 12), DATATYPE CHAR 4, INTTYPE CHAR 1, REFTABLE CHAR 30, REFFIELD CHAR 30, PRECFIELD CHAR 30, AUTHORID CHAR 3, MEMORYID CHAR 20, LOGFLAG CHAR 1, MASK CHAR 20, MASKLEN NUM (ucLength 8), CONVEXIT CHAR 5, HEADLEN NUM (ucLength 4), SCRLEN1 NUM (ucLength 4), SCRLEN2 NUM (ucLength 4), SCRLEN3 NUM (ucLength 4), FIELDTEXT CHAR 60, REPTEXT CHAR 55, SCRTEXT_S CHAR 10, SCRTEXT_M CHAR 20, SCRTEXT_L CHAR 40, KEYFLAG CHAR 1, LOWERCASE CHAR 1, MAC CHAR 1, GENKEY CHAR 1, NOFORKEY CHAR 1, VALEXI CHAR 1, NOAUTHCH CHAR 1, SIGN CHAR 1, DYNPFLD CHAR 1, F4AVAILABL CHAR 1, COMPTYPE CHAR 1, LFIELDNAME CHAR 132, LTRFLDDIS CHAR 1, BIDICTRLC CHAR 1, OUTPUTSTYLE NUM (ucLength 4), NOHISTORY CHAR 1, AMPMFORMAT CHAR 1)`
+- Zeilentyp mit `TABNAME`, `FIELDNAME`, `LANGU`, `POSITION` NUM 4: `Component 'POSITION' of TABLES parameter 'DFIES_TAB' has SAP type NUM, which is not supported in a remote table row yet (FR-023)`
+
+Typen (Schritt 3):
+- DFIES braucht nur CHAR und NUM. Fehlend ist NUM. DEC, DATS, TIMS und INT4 kommen im Zeilentyp nicht vor.
+- Typcodes im Compiler (`sap_type_name`) stimmen mit den Bindings des Wrappers überein (CHAR 0, DATS 1, BCD 2, TIMS 3,
+  BYTE 4, TABLE 5, NUM 6, FLOAT 7, INT4 8, INT2 9, INT1 10, STRUCTURE 17, STRING 29, XSTRING 30, INT8 31).
+- Wrapper (`src/field.rs`, `read_field` und `write_field`): liest und schreibt CHAR, NUM, DATS, TIMS, BYTE, INT1, INT2,
+  INT4, INT8, FLOAT, STRING, XSTRING und BCD. NUM und BCD gehen als Text. DECF16, DECF34 und unbekannte Typen sind
+  `UnsupportedType`. Gemessen: `POSITION` liest `0001`, `LENG` liest `000030`.
+- Der Compiler lehnt NUM ab: in TABLES-Zeilen (`check_table_argument`) und bei Ausgabe (`check_argument`, Meldung „the
+  RFC wrapper cannot read it yet“). Die Ausgabe-Ablehnung passt nicht mehr zum Wrapper, weil das Lesen gemessen ist.
+  Die Regel ist vor einer Änderung zu bestätigen.
+- `abap-rt/src/rfc_sap.rs` überträgt Zeilen als Text (`decode_row`, `encode_row`). NUM ist dort nicht gesondert
+  behandelt und nicht ausgeführt.
+
+Befunde und Abweichungen:
+1. **Build mit Feature `rfc` ist kaputt, unabhängig von dieser Messung.** `cargo build -p abap-compiler --features rfc`
+   meldet drei Fehler in `abap-compiler/src/rfc.rs`: Zeile 441 `rfc_type: f.datatype` (erwartet `i32`, gefunden
+   `RfcType`), Zeile 450 `rfc_type: p.datatype` (gleicher Fehler), Zeile 452 `no field length on type
+   &ParameterDescription`. Ursache: Der Wrapper liefert `datatype: RfcType` und `uc_length`/`nuc_length`. Vorschlag:
+   `f.datatype.code()`, `p.datatype.code()`, `p.uc_length as i32`. Im Repo nicht umgesetzt (Auftrag: nur lesen).
+   Für die Messung wurde die Änderung in einer Kopie angewendet.
+2. **Nur ein System gemessen.** Die Feldliste gilt für h20. Ob sie im Zielrelease (S/4HANA 2025, laut Projektnotiz) gleich
+   ist, ist nicht belegt.
+3. **Nicht Teil dieser Messung:** Datenelemente und Domänen (`DD04`/`DD01`-Lesezugriff), Ausnahmenummern des Aufrufs,
+   Verhalten bei unbekanntem `TABNAME`.
