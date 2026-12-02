@@ -723,9 +723,17 @@ impl<'ctx> Codegen<'ctx> {
                         Ok(fields) => fields,
                         Err(message) => return err(line, message),
                     };
+                // Art der Komponente für die Laufzeit: NUM (Ziffern, führende Nullen) oder CHAR (R23).
                 let components = fields
                     .into_iter()
-                    .map(|f| (f.name, crate::rfc::AbapKind::Char, f.len, f.offset))
+                    .map(|f| {
+                        let kind = if f.numeric {
+                            crate::rfc::AbapKind::Num
+                        } else {
+                            crate::rfc::AbapKind::Char
+                        };
+                        (f.name, kind, f.len, f.offset)
+                    })
                     .collect();
                 plans.push((
                     actual.kw,

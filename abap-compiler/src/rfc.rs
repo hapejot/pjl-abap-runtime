@@ -15,7 +15,8 @@
 //!
 //! TABLES (Stufe 2): Die Zeile des Zeilentyps kommt aus `ParameterDescription::fields`. Die lokale Zeile (Struktur)
 //! muss dieselben Komponenten haben, Namen ohne Unterschied zwischen Groß und Klein. Zeichenkomponenten (CHAR) sind
-//! gleich lang in Zeichen. Andere Typen sind Übersetzungsfehler, bis ihre Übergabe umgesetzt ist (FR-023, offen).
+//! gleich lang in Zeichen und vom lokalen Typ `c`. NUM-Komponenten sind gleich lang in Stellen und vom lokalen Typ
+//! `c` oder `n` (R23). Andere Typen sind Übersetzungsfehler, bis ihre Übergabe umgesetzt ist (FR-023, offen).
 //! Komponenten, die nur eine Seite hat, sind Übersetzungsfehler. Die Reihenfolge der Komponenten ist frei (Annahme,
 //! siehe `doc/sprache.md`, 5v, R22).
 
@@ -265,23 +266,31 @@ pub struct LocalComponent {
 }
 
 /// Komponente einer Remote-Zeile, abgebildet auf die lokale Zeile: Name (SAP), Versatz in Bytes und Länge in Zeichen.
-/// Die Laufzeit schreibt und liest die Zeile über diese Angaben.
+/// `numeric` ist wahr für NUM (Ziffernfolge, die Laufzeit füllt mit führenden Nullen auf). Die Laufzeit schreibt und
+/// liest die Zeile über diese Angaben.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowField {
     pub name: String,
     pub offset: usize,
     pub len: usize,
+    pub numeric: bool,
 }
 
-/// Länge einer Zeichenkomponente in Zeichen (`ucLength / 2`, siehe `sap_char_length`).
+/// Länge einer Zeichenkomponente in Zeichen (`ucLength / 2`, siehe `sap_char_length`). Bei NUM ist es die Anzahl der
+/// Stellen (`ucLength` 8 für `POSITION NUM 4`, gemessen in FR-030).
 fn component_chars(component: &RemoteComponent) -> usize {
     (component.uc_length / 2) as usize
 }
 
-/// Bezeichnung einer Remote-Komponente für Meldungen, etwa `FUNCNAME CHAR 30`.
+/// Bezeichnung einer Remote-Komponente für Meldungen, etwa `FUNCNAME CHAR 30` oder `POSITION NUM 4`.
 fn describe_remote_component(component: &RemoteComponent) -> String {
-    if component.rfc_type == 0 {
-        format!("{} CHAR {}", component.name, component_chars(component))
+    if component.rfc_type == 0 || component.rfc_type == 6 {
+        format!(
+            "{} {} {}",
+            component.name,
+            sap_type_name(component.rfc_type),
+            component_chars(component)
+        )
     } else {
         format!(
             "{} {} (ucLength {})",
@@ -331,16 +340,27 @@ pub fn check_table_argument(
                 component.name
             ));
         };
-        if component.rfc_type != 0 {
+        // Zulässig: CHAR gegen lokales `c`, NUM gegen lokales `c` oder `n` (R23). Andere SAP-Typen sind noch
+        // Übersetzungsfehler.
+        let (numeric, expected) = match component.rfc_type {
+            0 => (false, "CHAR"),
+            6 => (true, "NUM (c or n)"),
+            other => {
+                return Err(format!(
+                    "Component '{}' of TABLES parameter '{name}' has SAP type {}, which is not supported in a remote table row yet (FR-023)",
+                    component.name,
+                    sap_type_name(other)
+                ))
+            }
+        };
+        let kind_matches = match found.kind {
+            AbapKind::Char => true,
+            AbapKind::Num => numeric,
+            _ => false,
+        };
+        if !kind_matches {
             return Err(format!(
-                "Component '{}' of TABLES parameter '{name}' has SAP type {}, which is not supported in a remote table row yet (FR-023)",
-                component.name,
-                sap_type_name(component.rfc_type)
-            ));
-        }
-        if found.kind != AbapKind::Char {
-            return Err(format!(
-                "Component '{}' of the row type of TABLES parameter '{name}' has type {}, which does not match SAP type CHAR",
+                "Component '{}' of the row type of TABLES parameter '{name}' has type {}, which does not match SAP type {expected}",
                 component.name,
                 found.kind.describe()
             ));
@@ -356,6 +376,7 @@ pub fn check_table_argument(
             name: component.name.clone(),
             offset: found.offset,
             len: sap_chars,
+            numeric,
         });
     }
     if let Some(extra) = local.iter().find(|l| {
@@ -580,12 +601,14 @@ mod tests {
                 RowField {
                     name: "FUNCNAME".into(),
                     offset: 0,
-                    len: 30
+                    len: 30,
+                    numeric: false,
                 },
                 RowField {
                     name: "GROUPNAME".into(),
                     offset: 60,
-                    len: 26
+                    len: 26,
+                    numeric: false,
                 },
             ]
         );
@@ -635,12 +658,100 @@ mod tests {
     }
 
     #[test]
-    fn tables_row_with_a_non_char_sap_component_is_not_supported_yet() {
-        let p = table_param(vec![component("ANZAHL", 6, 8)]);
-        let locals = [local("ANZAHL", AbapKind::Num, 4, 0)];
+    fn tables_row_with_a_decimal_sap_component_is_not_supported_yet() {
+        // DEC (BCD) ist in Zeilen noch nicht umgesetzt; NUM ist es seit R23.
+        let p = table_param(vec![component("PREIS", 2, 16)]);
+        let locals = [local("PREIS", AbapKind::Other("p".into()), 8, 0)];
         let err = check_table_argument("H20_TEST", "Z_FM", &p, &locals).unwrap_err();
         assert!(
-            err.contains("'ANZAHL'") && err.contains("NUM") && err.contains("FR-023"),
+            err.contains("'PREIS'") && err.contains("BCD (DEC)") && err.contains("FR-023"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn tables_row_num_component_matches_a_local_n_of_the_same_digits() {
+        // POSITION NUM 4: ucLength 8 (gemessen, FR-030), also 4 Stellen.
+        let p = table_param(vec![component("POSITION", 6, 8)]);
+        let locals = [local("POSITION", AbapKind::Num, 4, 0)];
+        let fields = check_table_argument("H20_TEST", "DDIF_FIELDINFO_GET", &p, &locals)
+            .expect("n of the same digits");
+        assert_eq!(
+            fields,
+            vec![RowField {
+                name: "POSITION".into(),
+                offset: 0,
+                len: 4,
+                numeric: true,
+            }]
+        );
+    }
+
+    #[test]
+    fn tables_row_num_component_accepts_a_local_c_of_the_same_length() {
+        let p = table_param(vec![component("LENG", 6, 12)]);
+        let locals = [local("LENG", AbapKind::Char, 6, 4)];
+        let fields = check_table_argument("H20_TEST", "DDIF_FIELDINFO_GET", &p, &locals)
+            .expect("c of the same length");
+        assert_eq!(
+            fields,
+            vec![RowField {
+                name: "LENG".into(),
+                offset: 4,
+                len: 6,
+                numeric: true,
+            }]
+        );
+    }
+
+    #[test]
+    fn tables_row_num_component_with_another_digit_count_names_both_lengths() {
+        // POSITION NUM 4 gegen lokales n 6: Stellen weichen ab.
+        let p = table_param(vec![component("POSITION", 6, 8)]);
+        let locals = [local("POSITION", AbapKind::Num, 6, 0)];
+        let err = check_table_argument("H20_TEST", "DDIF_FIELDINFO_GET", &p, &locals).unwrap_err();
+        assert!(
+            err.contains("'POSITION'") && err.contains("length 4 in SAP and 6 in ABAP"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn tables_row_num_component_with_a_date_local_is_a_type_error() {
+        let p = table_param(vec![component("POSITION", 6, 8)]);
+        let locals = [local("POSITION", AbapKind::Date, 8, 0)];
+        let err = check_table_argument("H20_TEST", "DDIF_FIELDINFO_GET", &p, &locals).unwrap_err();
+        assert!(
+            err.contains("'POSITION'")
+                && err.contains("d (DATS)")
+                && err.contains("SAP type NUM (c or n)"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn char_component_does_not_accept_a_local_n() {
+        // Umgekehrt: CHAR in SAP verlangt lokal `c`, auch bei gleicher Länge.
+        let p = table_param(vec![component("TABNAME", 0, 60)]);
+        let locals = [local("TABNAME", AbapKind::Num, 30, 0)];
+        let err = check_table_argument("H20_TEST", "DDIF_FIELDINFO_GET", &p, &locals).unwrap_err();
+        assert!(
+            err.contains("'TABNAME'") && err.contains("n (NUMC)") && err.contains("SAP type CHAR"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn missing_num_component_lists_it_with_its_digit_count() {
+        let p = table_param(vec![
+            component("TABNAME", 0, 60),
+            component("POSITION", 6, 8),
+        ]);
+        let locals = [local("TABNAME", AbapKind::Char, 30, 0)];
+        let err = check_table_argument("H20_TEST", "DDIF_FIELDINFO_GET", &p, &locals).unwrap_err();
+        assert!(
+            err.contains("Component 'POSITION' of TABLES parameter 'FUNCTIONS' is missing")
+                && err.contains("POSITION NUM 4"),
             "{err}"
         );
     }

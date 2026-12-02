@@ -120,3 +120,17 @@ Befunde und Abweichungen:
    ist, ist nicht belegt.
 3. **Nicht Teil dieser Messung:** Datenelemente und Domänen (`DD04`/`DD01`-Lesezugriff), Ausnahmenummern des Aufrufs,
    Verhalten bei unbekanntem `TABNAME`.
+
+## Nachtrag (2026-12-03): NUM in Zeilen
+
+- Befund 1 (Build mit Feature `rfc`): Im Repo (Stand 67a98bc) baut `cargo build -p abap-compiler --features rfc` ohne
+  Fehler. Die Anpassung an den Wrapper ist im Repo (Commit 61631ad). Der Befund ist damit erledigt.
+- NUM in Zeilen ist umgesetzt (FR-023, R23 und R24 in `doc/sprache.md`, 5v). Der Übersetzer lehnt NUM in TABLES-Zeilen
+  nicht mehr ab. Die Ablehnung des Zeilentyps `DFIES` entfällt.
+- Gemessen gegen die Destination aus `ABAPC_RFC_DESTINATION` (h20), Fall `m42_rfc_ddic_row`: `DDIF_FIELDINFO_GET` mit
+  `TABNAME` `VBAK` liefert Rückgabe 0, 226 Zeilen. Die erste Zeile hat `TABNAME` `VBAK`, `FIELDNAME` `MANDT`, `POSITION`
+  `0001`.
+- Offen: NUM als Ausgabe eines Skalar-Parameters. `check_argument` lehnt sie noch mit „the RFC wrapper cannot read it
+  yet“ ab, obwohl der Wrapper NUM als Text liest (Messung oben). Die Regel ist vor einer Änderung zu bestätigen. Nicht
+  Teil dieses Umfangs.
+- Befund 2 (nur ein System) bleibt offen.

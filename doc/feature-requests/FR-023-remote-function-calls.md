@@ -1,6 +1,6 @@
 # FR-023: Remote Function Calls (`CALL FUNCTION … DESTINATION`) über den RFC-SDK-Wrapper
 
-Status: Stufe 1 und Stufe 2 für `TABLES` mit CHAR-Komponenten sind umgesetzt und gegen die Destination aus `ABAPC_RFC_DESTINATION` gemessen (Feature `rfc`). Offen: TABLES-Zeilen und Strukturen mit anderen Typen als CHAR (DEC, DATS, TIMS, INT4, NUM), Stufe 3, Pflichtparameter und Ausnahmenliste im Wrapper. Stand: „Stand der Umsetzung (Stufe 2 TABLES, 2026-12-02)“ unten und `doc/sprache.md`, Abschnitt 5v (R17 bis R22).
+Status: Stufe 1 und Stufe 2 für `TABLES` mit CHAR- und NUM-Komponenten sind umgesetzt und gegen die Destination aus `ABAPC_RFC_DESTINATION` gemessen (Feature `rfc`). Offen: TABLES-Zeilen und Strukturen mit anderen Typen als CHAR und NUM (DEC, DATS, TIMS, INT4), Stufe 3, Pflichtparameter und Ausnahmenliste im Wrapper. Stand: „Stand der Umsetzung (Stufe 2 NUM, 2026-12-03)“ unten, „Stand der Umsetzung (Stufe 2 TABLES, 2026-12-02)“ und `doc/sprache.md`, Abschnitt 5v (R17 bis R24).
 Beispiel: keines direkt. Ziel: Aufrufe von Bausteinen in einem angebundenen SAP-System.
 Stelle im Beispiel: keine.
 Voraussetzung: FR-021 (Schnittstellenmodell, `EXCEPTIONS`, `SY-SUBRC`).
@@ -185,3 +185,22 @@ Abweichungen vom Auftrag:
 - Längenprüfung bei Literalen: `EXPORTING funcname = 'RFC_PING'` gegen `CHAR 30` wird als „has length 30 in SAP and 8
   in ABAP“ abgelehnt. Das ist eine bestehende Regel für Ausdrücke. Ob ABAP ein kürzeres Zeichenliteral auffüllt, ist
   nicht belegt. Der Fall verwendet deshalb eine Variable. Nicht geändert, offen.
+
+## Stand der Umsetzung (Stufe 2 NUM, 2026-12-03)
+
+NUM-Komponenten in TABLES-Zeilen sind umgesetzt (R23, R24 in `doc/sprache.md`, 5v). Anlass ist der Zeilentyp
+`DFIES` von `DDIF_FIELDINFO_GET` (FR-030, Messung Schritt 1): 12 NUM-Komponenten, die vorher abgelehnt wurden.
+
+Umgesetzt:
+- Übersetzung (`abap-compiler/src/rfc.rs`, `check_table_argument`): NUM gegen lokales `n` gleicher Stellenzahl oder
+  lokales `c` gleicher Länge. Stellenzahl = `ucLength / 2`. Andere lokale Typen sind Übersetzungsfehler mit dem
+  Komponentennamen und dem SAP-Typ NUM. DEC, DATS, TIMS, INT4 bleiben Übersetzungsfehler.
+- Codegen (`abap-compiler/src/codegen/function.rs`): die Art NUM geht über `RemoteField.kind` an die Laufzeit.
+- Laufzeit (`abap-rt/src/rfc.rs`, `num_bytes`, `encode_row`; `abap-rt/src/rfc_sap.rs`): Eingabe unverändert als Text.
+  Ausgabe links mit Nullen auf die Stellenzahl. Leerer Wert ist 0...0. Zu lange oder nicht numerische Werte sind ein
+  Laufzeitfehler, kein Abschneiden.
+- Akzeptanzfall `m42_rfc_ddic_row` (Feature `rfc`, Destination aus `ABAPC_RFC_DESTINATION`): vollständiger Zeilentyp
+  `DFIES` (49 Komponenten). Gemessen: Rückgabe 0, 226 Zeilen, erste Zeile `VBAK`, `MANDT`, Position `0001`.
+
+Nicht umgesetzt (offen): NUM als Ausgabe eines Skalar-Parameters (`check_argument` lehnt sie noch ab, obwohl der Wrapper
+NUM lesen kann), DEC, DATS, TIMS, INT4 in Zeilen, Stufe 3, Pflichtparameter und Ausnahmenliste im Wrapper.

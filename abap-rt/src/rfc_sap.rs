@@ -112,6 +112,7 @@ unsafe fn field_specs(arg: &RemoteArg) -> Vec<FieldSpec> {
             name: text(f.name, f.name_len).to_uppercase(),
             offset: f.offset as usize,
             len: f.len as usize,
+            numeric: f.kind == KIND_NUM,
         })
         .collect()
 }
@@ -216,7 +217,9 @@ unsafe fn read_outputs(
                         "a row of parameter {name} is not a structure"
                     )));
                 };
-                encoded.push(encode_row(n, &fields, obj));
+                let bytes = encode_row(n, &fields, obj)
+                    .map_err(|e| Failure::Other(format!("row of parameter {name}: {e}")))?;
+                encoded.push(bytes);
             }
             Ok(vec![Store::Rows {
                 table: data as *mut RtTable,

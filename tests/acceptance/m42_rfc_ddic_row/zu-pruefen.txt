@@ -1,0 +1,4 @@
+Belegt (Probe gegen die Destination aus ABAPC_RFC_DESTINATION, Lauf mit RFC_INI auf das Verzeichnis gesetzt): DDIF_FIELDINFO_GET mit TABNAME VBAK liefert sy-subrc 0 und 226 Zeilen. Die erste Zeile hat TABNAME VBAK, FIELDNAME MANDT, POSITION 0001 (NUM als Text). Gemessene Ausgabe der Probe: 0, 226, VBAK, MANDT, 0001.
+Annahme: Die Zeilenzahl 226 gilt für h20 und den Stand der Messung. Der Fall prüft nur „größer als 0“ und die erste Zeile, nicht die genaue Zahl.
+Annahme: Die erste Zeile ist MANDT (Position 1). Das ist eine DDIC-Eigenschaft von VBAK, nicht vom Wrapper belegt; auf einem anderen Release ist es zu prüfen.
+Die Feldliste des Zeilentyps (49 Komponenten, NUM 12) ist gegen h20 gemessen (FR-030). Ein anderes Zielrelease (S/4HANA 2025) ist nicht geprüft.

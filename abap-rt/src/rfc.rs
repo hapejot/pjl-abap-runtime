@@ -7,7 +7,7 @@
 //!
 //! Kodierung (wie im Codegen):
 //! - Art (`kind`): 1 CHAR, 2 NUM, 3 DATS, 4 TIMS, 5 INT4, 6 Struktur (nur CHAR-Komponenten), 7 TABLE (Zeilen mit
-//!   CHAR-Komponenten, siehe `FieldSpec`).
+//!   CHAR- und NUM-Komponenten, siehe `FieldSpec`). Die Art einer Komponente steht im Feld `kind` von `RemoteField`.
 //! - Richtung (`dir`): 0 EXPORTING des Aufrufers (Wert wird an den Baustein gesetzt), 1 IMPORTING des Aufrufers
 //!   (Wert wird vom Baustein gelesen), 2 CHANGING und TABLES (beides).
 //! - Ausnahmen des Aufrufers: `DynException` aus `function.rs` (Name, Nummer; `OTHERS` fängt den Rest).
@@ -71,11 +71,13 @@ pub struct RemoteArg {
 }
 
 /// Komponente einer Zeile im Speicher, Rust-Seite: Name in Großbuchstaben, Versatz in Bytes, Länge in Zeichen.
+/// `numeric` ist wahr für NUM: der Wert ist eine Ziffernfolge aus `len` Stellen (R23).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldSpec {
     pub name: String,
     pub offset: usize,
     pub len: usize,
+    pub numeric: bool,
 }
 
 /// Zeichen eines CHAR-Feldes als UTF-16-Bytes (little endian): auf `n` Zeichen gekürzt, rechts mit Leerzeichen
@@ -84,6 +86,22 @@ pub fn chars_bytes(n: usize, text: &str) -> Vec<u8> {
     let mut units: Vec<u16> = text.encode_utf16().take(n).collect();
     units.resize(n, b' ' as u16);
     units.iter().flat_map(|unit| unit.to_le_bytes()).collect()
+}
+
+/// Ziffernfolge eines NUM-Feldes mit `len` Stellen als UTF-16-Bytes (little endian). Der Text wird links mit Nullen
+/// auf `len` Stellen aufgefüllt. Ein leerer Text ergibt 0...0, den Initialwert von `n`. Ein Text mit anderen Zeichen
+/// als Ziffern oder mit mehr Stellen als `len` ist ein Fehler; er wird nicht gekürzt.
+pub fn num_bytes(len: usize, text: &str) -> Result<Vec<u8>, String> {
+    let digits = text.trim();
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("value '{text}' is not a number"));
+    }
+    if digits.len() > len {
+        return Err(format!("value '{text}' does not fit into {len} digits"));
+    }
+    let mut units = vec![u16::from(b'0'); len - digits.len()];
+    units.extend(digits.encode_utf16());
+    Ok(units.iter().flat_map(|unit| unit.to_le_bytes()).collect())
 }
 
 /// Zeile einer Tabelle als JSON-Objekt (Eingabe des Aufrufs). `row` zeigt auf die Zeile im ABAP-Speicher.
@@ -106,12 +124,13 @@ pub unsafe fn decode_row(
 }
 
 /// Zeile einer Tabelle aus den Werten des Ergebnisses (Ausgabe des Aufrufs), `row_bytes` Bytes lang. Je Feld stehen
-/// die Zeichen an seinem Versatz. Fehlende Felder bleiben leer (Leerzeichen).
+/// die Zeichen an seinem Versatz. Fehlende CHAR-Felder bleiben leer (Leerzeichen), fehlende NUM-Felder sind 0...0.
+/// Ein NUM-Wert, der keine Ziffernfolge ist oder nicht passt, ist ein Fehler (`num_bytes`).
 pub fn encode_row(
     row_bytes: usize,
     fields: &[FieldSpec],
     values: &serde_json::Map<String, serde_json::Value>,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, String> {
     let mut row = vec![0u8; row_bytes];
     for f in fields {
         let text = match values.get(&f.name) {
@@ -119,12 +138,16 @@ pub fn encode_row(
             Some(other) => other.to_string(),
             None => String::new(),
         };
-        let bytes = chars_bytes(f.len, &text);
+        let bytes = if f.numeric {
+            num_bytes(f.len, &text).map_err(|e| format!("component '{}': {e}", f.name))?
+        } else {
+            chars_bytes(f.len, &text)
+        };
         let start = f.offset.min(row_bytes);
         let n = bytes.len().min(row_bytes - start);
         row[start..start + n].copy_from_slice(&bytes[..n]);
     }
-    row
+    Ok(row)
 }
 
 /// Fehler eines entfernten Aufrufs, so wie der Wrapper ihn meldet.
@@ -394,7 +417,113 @@ mod tests {
             name: name.to_string(),
             offset,
             len,
+            numeric: false,
         }
+    }
+
+    fn num_field(name: &str, offset: usize, len: usize) -> FieldSpec {
+        FieldSpec {
+            name: name.to_string(),
+            offset,
+            len,
+            numeric: true,
+        }
+    }
+
+    /// UTF-16-Bytes eines ASCII-Textes, zum Vergleich mit `num_bytes`.
+    fn ascii16(text: &str) -> Vec<u8> {
+        text.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn num_bytes_pads_a_short_value_with_leading_zeros() {
+        // POSITION NUM 4: der Wert 1 wird zu 0001, nicht zu „1   “.
+        assert_eq!(num_bytes(4, "1").unwrap(), ascii16("0001"));
+    }
+
+    #[test]
+    fn num_bytes_keeps_a_value_that_already_has_the_full_length() {
+        assert_eq!(num_bytes(6, "000030").unwrap(), ascii16("000030"));
+    }
+
+    #[test]
+    fn num_bytes_writes_zeros_for_an_empty_value() {
+        // ABAP-Initialwert von n ist 0...0 mit der vollen Stellenzahl.
+        assert_eq!(num_bytes(6, "").unwrap(), ascii16("000000"));
+    }
+
+    #[test]
+    fn num_bytes_ignores_surrounding_spaces() {
+        assert_eq!(num_bytes(4, " 7 ").unwrap(), ascii16("0007"));
+    }
+
+    #[test]
+    fn num_bytes_rejects_more_digits_than_the_field_has() {
+        let err = num_bytes(4, "12345").unwrap_err();
+        assert!(err.contains("does not fit into 4 digits"), "{err}");
+    }
+
+    #[test]
+    fn num_bytes_rejects_text_that_is_not_a_number() {
+        let err = num_bytes(4, "1A").unwrap_err();
+        assert!(err.contains("'1A' is not a number"), "{err}");
+    }
+
+    #[test]
+    fn num_bytes_counts_the_length_in_digits_not_bytes() {
+        // Vier Stellen sind acht Bytes in UTF-16.
+        assert_eq!(num_bytes(4, "9").unwrap().len(), 8);
+    }
+
+    #[test]
+    fn encode_row_pads_num_fields_and_keeps_char_neighbours() {
+        // POSITION NUM 4 bei Versatz 0, TABNAME CHAR 2 bei Versatz 8.
+        let fields = [num_field("POSITION", 0, 4), field("TABNAME", 8, 2)];
+        let mut values = serde_json::Map::new();
+        values.insert("POSITION".into(), serde_json::json!("1"));
+        values.insert("TABNAME".into(), serde_json::json!("VB"));
+        let row = encode_row(12, &fields, &values).unwrap();
+        assert_eq!(&row[0..8], ascii16("0001").as_slice());
+        assert_eq!(&row[8..12], ascii16("VB").as_slice());
+    }
+
+    #[test]
+    fn encode_row_writes_zeros_for_a_missing_num_field() {
+        let fields = [num_field("LENG", 0, 6)];
+        let row = encode_row(12, &fields, &serde_json::Map::new()).unwrap();
+        assert_eq!(&row[0..12], ascii16("000000").as_slice());
+    }
+
+    #[test]
+    fn encode_row_names_the_component_of_a_num_value_that_is_not_a_number() {
+        let fields = [num_field("POSITION", 0, 4)];
+        let mut values = serde_json::Map::new();
+        values.insert("POSITION".into(), serde_json::json!("x1"));
+        let err = encode_row(8, &fields, &values).unwrap_err();
+        assert!(
+            err.contains("component 'POSITION'") && err.contains("is not a number"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn decode_row_passes_num_text_through_unchanged() {
+        // Beim Lesen aus dem Speicher geht der Text unverändert an den Wrapper.
+        let row = ascii16("0001");
+        let fields = [num_field("POSITION", 0, 4)];
+        let obj = unsafe { decode_row(row.as_ptr(), &fields) };
+        assert_eq!(obj.get("POSITION"), Some(&serde_json::json!("0001")));
+    }
+
+    #[test]
+    fn num_value_round_trip_keeps_leading_zeros() {
+        // Text vom Wrapper „000030“ (LENG NUM 6) bleibt beim Schreiben und Lesen gleich.
+        let fields = [num_field("LENG", 0, 6)];
+        let mut values = serde_json::Map::new();
+        values.insert("LENG".into(), serde_json::json!("000030"));
+        let row = encode_row(12, &fields, &values).unwrap();
+        let back = unsafe { decode_row(row.as_ptr(), &fields) };
+        assert_eq!(back.get("LENG"), Some(&serde_json::json!("000030")));
     }
 
     #[test]
@@ -404,7 +533,7 @@ mod tests {
         let mut values = serde_json::Map::new();
         values.insert("FUNCNAME".into(), serde_json::json!("ab"));
         values.insert("GROUPNAME".into(), serde_json::json!("Z"));
-        let row = encode_row(6, &fields, &values);
+        let row = encode_row(6, &fields, &values).unwrap();
         assert_eq!(row, [b'a', 0, b'b', 0, b'Z', 0]);
     }
 
@@ -413,7 +542,7 @@ mod tests {
         let fields = [field("A", 0, 2), field("B", 4, 1)];
         let mut values = serde_json::Map::new();
         values.insert("A".into(), serde_json::json!("xyz"));
-        let row = encode_row(6, &fields, &values);
+        let row = encode_row(6, &fields, &values).unwrap();
         assert_eq!(row, [b'x', 0, b'y', 0, 0x20, 0]);
     }
 
@@ -432,7 +561,7 @@ mod tests {
         let mut values = serde_json::Map::new();
         values.insert("FUNCNAME".into(), serde_json::json!("RFC_PING"));
         values.insert("GROUPNAME".into(), serde_json::json!("SR"));
-        let row = encode_row(10, &fields, &values);
+        let row = encode_row(10, &fields, &values).unwrap();
         let back = unsafe { decode_row(row.as_ptr(), &fields) };
         assert_eq!(back.get("FUNCNAME"), Some(&serde_json::json!("RFC")));
         assert_eq!(back.get("GROUPNAME"), Some(&serde_json::json!("SR")));
