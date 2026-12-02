@@ -1303,7 +1303,7 @@ prüfen und vom Nutzer entscheiden lassen; Umwandlung eines nicht passenden Lite
 `fugrgen` schreibt kein `DEFAULT` (eigenes Eingabeformat, nicht geändert). `parse_params` überspringt `DEFAULT` bei FORM
 still (`abap-compiler/src/lower/decl.rs`), nicht geändert.
 
-## 5v. Remote Function Calls `CALL FUNCTION … DESTINATION` (FR-023, Stufe 1)
+## 5v. Remote Function Calls `CALL FUNCTION … DESTINATION` (FR-023, Stufen 1 und 2)
 
 Umfang: Parsen, Prüfung der Schnittstelle zur Übersetzungszeit, Codegen und Laufzeitaufruf über den Wrapper
 `librfc-rust` (Feature `rfc` von `abap-compiler`, standardmäßig aus). Der Aufruf ist nicht gegen ein SAP-System
@@ -1318,7 +1318,7 @@ gelaufen (keine Destination verfügbar).
 | Schnittstelle zur Übersetzungszeit (R5) | Name, Richtung, Typ und Länge jedes Aktualparameters gegen `Function::parameters()` (`abap-compiler/src/rfc.rs`, `check_argument`). Fehlender Parameter, falsche Richtung, nicht unterstützter Typ und Längenabweichung sind Übersetzungsfehler mit dem Parameternamen. | Projektfestlegung nach FR-023. |
 | Nicht prüfbar zur Übersetzungszeit (R5a) | Pflichtangabe (`optional`) und die Ausnahmenliste des Bausteins sind im Wrapper nicht öffentlich. Strukturkomponenten werden nur ABAP-seitig geprüft (nur CHAR). | Wrapper-Quelle: `ParameterDescription` ohne `optional`, keine Ausnahmen. |
 | Richtungen (R5b) | ABAP `EXPORTING` = Baustein-IMPORTING (`Import`), ABAP `IMPORTING` = Baustein-EXPORTING (`Export`), `CHANGING` = `Changing`, `TABLES` = `Table` (Stufe 2). | Belegt: Kommentare zu `RFC_IMPORT` und `RFC_EXPORT` in `sapnwrfc.h` (Richtungen aus Sicht des Bausteins). |
-| Typen Stufe 1 (R5c) | CHAR und DATS in beide Richtungen; NUM und TIMS nur als Eingabe; INT4 nur als Ausgabe; Struktur mit CHAR-Komponenten. DEC, STRING, XSTRING und Tabellen: Übersetzungsfehler mit dem SAP-Typnamen. | Wrapper-Abdeckung: `Function::set` (Zeichenketten), `Function::get` (CHAR, DATE, INT, STRING, XSTRING, STRUCTURE, TABLE, BYTE), `set_parameters` (Strukturfelder CHAR, STRING, XSTRING). RFCTYPE-Codes aus den generierten Bindings des Wrappers. |
+| Typen Stufe 1 (R5c) | CHAR und DATS in beide Richtungen; NUM und TIMS nur als Eingabe; INT4 nur als Ausgabe; Struktur mit CHAR-Komponenten. DEC, STRING, XSTRING: Übersetzungsfehler mit dem SAP-Typnamen. Tabellen (`TABLES`): nur Zeilen mit CHAR-Komponenten (R20). | Wrapper-Abdeckung: `Function::set` (Zeichenketten), `Function::get` (CHAR, DATE, INT, STRING, XSTRING, STRUCTURE, TABLE, BYTE), `set_parameters` (Strukturfelder CHAR, STRING, XSTRING). RFCTYPE-Codes aus den generierten Bindings des Wrappers. |
 | Destination nicht erreichbar (R6) | Übersetzungsfehler `Destination '<name>' is not reachable: <Grund>`. Ohne Feature `rfc` lautet der Grund „this abapc build has no RFC support“. | Festlegung FR-023. Fall `m42_error_rfc_unreachable`. |
 | Baustein nicht lesbar (R7) | Übersetzungsfehler `Function module '<name>' cannot be read in destination '<dest>': <Grund>`. | FR-023. Unterscheidung „unbekannt“ gegen anderen Fehler nicht getestet. |
 | Verbindung je Destination (R9) | Übersetzungslauf und Laufzeit: je Destination einmal aufgebaut, im Thread gecacht. Nach Verbindungsfehler wird die Verbindung beim nächsten Aufruf neu aufgebaut. | Projektfestlegung. Nicht mit System getestet. |
@@ -1329,25 +1329,31 @@ gelaufen (keine Destination verfügbar).
 | Diagnose (R14) | Ist die Umgebungsvariable `ABAPC_RFC_TRACE` gesetzt, schreibt das Programm bei jedem fehlgeschlagenen Aufruf eine Zeile auf stderr: Baustein, Schritt (connect, function, set input, execute, get output), SDK-Code, Gruppe, Schlüssel, Meldungstext, ABAP-Meldung und das Ergebnis (SY-SUBRC bzw. Laufzeitfehler). Der Destination-Name steht nicht in der Zeile. Ohne die Variable ändert sich nichts. | Projektfestlegung. Probe gegen `h20`: siehe R15. |
 | Baustein nicht remote aufrufbar (R15) | Auf `h20` ist `DATE_CHECK_PLAUSIBILITY` nicht per RFC aufrufbar. Der Wrapper meldet im Schritt `execute` SDK-Code 3 (RFC_ABAP_RUNTIME_FAILURE), Gruppe 2 (ABAP_RUNTIME_FAILURE), Schlüssel `CALL_FUNCTION_NOT_REMOTE`, Meldung „cannot be called 'remotely'“. Die Parameterübergabe (Schritt `set input`) lief ohne Fehler. Nach R10 wird das SYSTEM_FAILURE, ohne Eintrag in EXCEPTIONS also SY-SUBRC 2 (OTHERS). | **Belegt** durch `ABAPC_RFC_TRACE`-Ausgabe der Probe. Ob der ABAP-Standard für diesen Fall SYSTEM_FAILURE liefert, ist **nicht belegt**. |
 | Standardbaustein `RFC_SYSTEM_INFO` (R16) | Auf `h20` remote aufrufbar. Export-Parameter `RFCSI_EXPORT` (ABAP `IMPORTING`), Typ STRUCTURE; die Komponente `RFCSYSID` wird befüllt übernommen. Der Übersetzer prüft nur die Komponentenart (CHAR), nicht die Länge gegen das System. Die Laufzeit schreibt in die lokale Länge (Kürzung). | **Belegt** durch Übersetzungsproben und einen Lauf gegen `h20` (Fall `m42_rfc_scalar`). Länge der Komponente im System **nicht belegt** (ADT ohne Destination). Ausnahmenliste ungeprüft, daher OTHERS. |
-| TABLES nicht umgesetzt (R17) | Der Baustein `RFC_FUNCTION_SEARCH` liefert seine Treffer über den TABLES-Parameter `FUNCTIONS` (Zeilentyp `RFC_FUNINT`). TABLES wird mit „not supported yet“ abgelehnt. Blocker: Der Wrapper gibt die Feldliste des Zeilentyps nicht öffentlich heraus (`ParameterDescription` hat nur `type_desc_handle`, `SapStructure` ist privat). Eine Wrapper-Erweiterung ist nicht freigegeben. | **Belegt** durch Übersetzungsprobe gegen `h20` und Lesen der Wrapper-Quelle (`src/function.rs`, `src/lib.rs`). |
+| TABLES (R17, Stufe 2 umgesetzt) | `TABLES` bei `CALL FUNCTION … DESTINATION` ist umgesetzt, Regeln R20 bis R22. Die frühere Ablehnung „not supported yet“ entfällt. Der Baustein `RFC_FUNCTION_SEARCH` liefert seine Treffer über `FUNCTIONS` (Zeilentyp `RFC_FUNINT`). | **Belegt** durch den Akzeptanzlauf mit Feature `rfc` gegen die Destination aus `ABAPC_RFC_DESTINATION` (422 von 422 Fällen). |
 | Länge von Zeichenparametern (R18) | `ucLength` des Wrappers ist die Länge in Bytes bei zwei Bytes je Zeichen. Die Zeichenzahl ist `ucLength / 2`. ABAP `CHAR 30` für `FUNCNAME` passt, `CHAR 60` gibt „has length 30 in SAP and 60 in ABAP“. | **Belegt**: SDK-Header (`RFC_PARAMETER_DESC`, `ucLength` in Bytes) und Übersetzungsprobe gegen `h20` (Ausgabe 60 vor der Korrektur, Fall `m42_rfc_length`). Vorher war die Prüfung um den Faktor 2 falsch. |
-| Ausnahme `NO_FUNCTION_FOUND` (R19) | Ein nicht vorhandener Name in `RFC_FUNCTION_SEARCH` wirft `NO_FUNCTION_FOUND` (SDK-Schlüssel, Gruppe 1). Mit `EXCEPTIONS no_function_found = 2` setzt das SY-SUBRC auf 2. Ein vorhandener Name (`RFC_PING`) wirft keine Ausnahme. | **Belegt** durch Läufe gegen `h20` mit `ABAPC_RFC_TRACE`. Der Ausnahmenname kommt aus dem SDK-Schlüssel, nicht aus der Ausnahmenliste des Bausteins (nicht öffentlich). |
+| Ausnahme `NO_FUNCTION_FOUND` (R19) | Ein nicht vorhandener Name in `RFC_FUNCTION_SEARCH` wirft `NO_FUNCTION_FOUND` (SDK-Schlüssel, Gruppe 1). Mit `EXCEPTIONS no_function_found = 2` setzt das SY-SUBRC auf 2. Ein vorhandener Name (`RFC_PING`) wirft keine Ausnahme. Die Tabelle `FUNCTIONS` hat dann keine Zeilen. | **Belegt** durch Läufe gegen die Destination aus `ABAPC_RFC_DESTINATION` mit `ABAPC_RFC_TRACE`. Der Ausnahmenname kommt aus dem SDK-Schlüssel, nicht aus der Ausnahmenliste des Bausteins (nicht öffentlich). Der Auftrag hatte eine leere Tabelle ohne Ausnahme erwartet; das ist nicht eingetreten. |
+| TABLES: Zeilentyp und Abgleich (R20) | Der Zeilentyp kommt aus `ParameterDescription::fields()` des Wrappers. Die lokale Zeile (Struktur des Aufrufers) muss dieselben Komponenten haben: Namen ohne Unterschied zwischen Groß und Klein, alle Komponenten CHAR, gleich lang in Zeichen (`ucLength / 2`). Fehlende oder zusätzliche Komponenten, andere Typen und falsche Längen sind Übersetzungsfehler mit dem Komponentennamen. Fehlt eine Komponente, listet die Meldung die SAP-Komponenten. Der Aktualparameter ist eine Variable mit interner Tabelle, deren Zeile eine Struktur ist. Ein Ausdruck ist ein Übersetzungsfehler. Nur CHAR wird umgesetzt (siehe Probe). | **Belegt**: Probe gegen das System. Der Zeilentyp von `RFC_FUNINT` (Tabelle `FUNCTIONS`) hat nur CHAR-Komponenten: `FUNCNAME` CHAR 30, `GROUPNAME` CHAR 26, `APPL` CHAR 1, `HOST` CHAR 32, `STEXT` CHAR 74. Fälle `m42_rfc_table_found` und `m42_error_rfc_table_row`. |
+| Zeilen beim Aufruf (R21) | Eingabe: die Zeilen der lokalen Tabelle gehen als Array von Objekten an den Aufruf. Ausgabe: das Ergebnis ersetzt den Inhalt der lokalen Tabelle; ohne Zeilen ist sie danach leer. Bei Ausnahme wird nicht zurückgeschrieben, die Tabelle bleibt unverändert (wie bei Skalaren). Die Ausgabe wird erst nach erfolgreichem Aufruf in den ABAP-Speicher geschrieben (`Store` in `abap-rt/src/rfc_sap.rs`). | **Belegt** durch die Probe: Eine vorab angehängte Zeile `OLD` wird bei Treffer ersetzt (`m42_rfc_table_found`), bei Ausnahme nicht verändert (`m42_rfc_table_exception_keeps_rows`). Die Regel „bei Ausnahme unverändert“ ist eine Projektfestlegung; der ABAP-Standard ist nicht im Volltext belegt (offen). |
+| Zuordnung der Komponenten (R22) | Die Komponenten werden über den Namen zugeordnet, die Reihenfolge in der lokalen Zeile ist frei. | **Annahme**: der Wrapper setzt Felder über den Namen (`fill_structure`). Gegen den ABAP-Standard nicht belegt. Ein Fall mit abweichender Reihenfolge fehlt. |
 
 Akzeptanzfälle (Präfix `m42_`): `m42_error_rfc_unreachable` (ohne System, Übersetzungsfehler). `m42_rfc_scalar`
 (Baustein `RFC_SYSTEM_INFO`), `m42_rfc_exception` (Baustein `RFC_FUNCTION_SEARCH`, Ausnahme) und `m42_rfc_length`
 (Übersetzungsfehler gegen das System, R18) laufen nur mit Feature `rfc` und gesetzter Umgebungsvariable
 `ABAPC_RFC_DESTINATION`; die Destination wird über den Platzhalter `@ABAPC_RFC_DESTINATION@` eingesetzt. Ohne beides
 werden sie übersprungen (`requires.txt`). `m42_rfc_scalar` gibt auf `h20` `system info ok` aus (gemessen; Erwartung aus
-der ABAP-Semantik: Struktur gefüllt, SY-SUBRC 0). `m42_rfc_exception` gibt auf `h20` `not found` aus (gemessen, R19;
-Erwartung aus EXCEPTIONS: SY-SUBRC 2). Der Zweig „found“ über die Tabelle `FUNCTIONS` ist nicht umgesetzt (R17).
-Die Festlegungen stehen in `zu-pruefen.txt`.
+der ABAP-Semantik: Struktur gefüllt, SY-SUBRC 0). `m42_rfc_exception` gibt „not found“ aus (gemessen, R19; SY-SUBRC 2, Zeilenzahl 0). Der Zweig „found“ über die Tabelle
+`FUNCTIONS` ist in `m42_rfc_table_found` gemessen (R20, R21). Weitere TABLES-Fälle: `m42_rfc_table_exception_keeps_rows`
+(Ausnahme, Zeile bleibt, R21) und `m42_error_rfc_table_row` (fehlende Komponente, Übersetzungsfehler, R20). Die
+Festlegungen stehen in `zu-pruefen.txt`.
 
-Unit-Tests: `abap-compiler/src/rfc.rs` (Prüfregeln, Meldungen), `abap-compiler/src/lower/function.rs`
-(`call_function_destination_*`), `abap-rt/src/rfc.rs` (Fehlerzuordnung, Textfelder UTF-16).
+Unit-Tests: `abap-compiler/src/rfc.rs` (Prüfregeln, Meldungen, TABLES-Abgleich der Komponenten, Prüfung der Variable),
+`abap-compiler/src/lower/function.rs` (`call_function_destination_*`), `abap-rt/src/rfc.rs` (Fehlerzuordnung, Textfelder
+UTF-16, Zeilenabbildung je Feld und Versatz).
 
-Offene Punkte: Pflichtparameter und Ausnahmenliste zur Übersetzungszeit (Wrapper); Lauf gegen ein SAP-System; Stufe 2
-(`TABLES`, DEC, DATS/TIMS/INT4 in beide Richtungen, Strukturen mit Nicht-CHAR-Komponenten); R2 gegen die Doku belegen;
-R11 und R12 im Volltext belegen.
+Offene Punkte: Pflichtparameter und Ausnahmenliste zur Übersetzungszeit (Wrapper); TABLES-Zeilen mit anderen Typen als
+CHAR (DEC, DATS, TIMS, INT4, NUM); Strukturen mit Nicht-CHAR-Komponenten; Längenprüfung bei Literalen: ein Literal
+`'RFC_PING'` gegen `CHAR 30` wird als Längenabweichung abgelehnt (vermutet: ABAP füllt auf, nicht belegt); R2 gegen die
+Doku belegen; R11, R12 und R21 (Ausnahme bei TABLES) im Volltext belegen; R22 belegen.
 
 ## 6. Ausgabe
 

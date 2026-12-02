@@ -1,13 +1,15 @@
-//! Entfernter Funktionsaufruf `CALL FUNCTION 'NAME' DESTINATION 'DEST'` (FR-023, Stufe 1).
+//! Entfernter Funktionsaufruf `CALL FUNCTION 'NAME' DESTINATION 'DEST'` (FR-023, Stufen 1 und 2).
 //!
 //! Dieses Modul enthält die Teile ohne SAP-SDK: die Übergabestrukturen des Codegens, die Abbildung von
-//! RFC-Fehlern auf Ausnahmen und SY-SUBRC sowie die Textfelder im ABAP-Speicher (UTF-16). Der Aufruf über den
-//! Wrapper `librfc-rust` steht in `rfc_sap` und braucht das Feature `rfc`.
+//! RFC-Fehlern auf Ausnahmen und SY-SUBRC, die Textfelder im ABAP-Speicher (UTF-16) und die Abbildung von Zeilen
+//! einer internen Tabelle (TABLES). Der Aufruf über den Wrapper `librfc-rust` steht in `rfc_sap` und braucht das
+//! Feature `rfc`.
 //!
 //! Kodierung (wie im Codegen):
-//! - Art (`kind`): 1 CHAR, 2 NUM, 3 DATS, 4 TIMS, 5 INT4, 6 Struktur (nur CHAR-Komponenten).
+//! - Art (`kind`): 1 CHAR, 2 NUM, 3 DATS, 4 TIMS, 5 INT4, 6 Struktur (nur CHAR-Komponenten), 7 TABLE (Zeilen mit
+//!   CHAR-Komponenten, siehe `FieldSpec`).
 //! - Richtung (`dir`): 0 EXPORTING des Aufrufers (Wert wird an den Baustein gesetzt), 1 IMPORTING des Aufrufers
-//!   (Wert wird vom Baustein gelesen), 2 CHANGING (beides).
+//!   (Wert wird vom Baustein gelesen), 2 CHANGING und TABLES (beides).
 //! - Ausnahmen des Aufrufers: `DynException` aus `function.rs` (Name, Nummer; `OTHERS` fängt den Rest).
 //!
 //! Zuordnung der Fehler (Projektfestlegung, siehe `doc/sprache.md`, Abschnitt 5v): Verbindungsfehler
@@ -29,6 +31,8 @@ pub const KIND_TIME: i64 = 4;
 pub const KIND_INT: i64 = 5;
 /// Art: Struktur mit CHAR-Komponenten
 pub const KIND_STRUCT: i64 = 6;
+/// Art: interne Tabelle (TABLES) mit Zeilen aus CHAR-Komponenten
+pub const KIND_TABLE: i64 = 7;
 
 /// Richtung: EXPORTING des Aufrufers, der Wert geht an den Baustein
 pub const DIR_TO_FUNCTION: i64 = 0;
@@ -56,12 +60,71 @@ pub struct RemoteArg {
     pub name_len: u64,
     pub dir: i64,
     pub kind: i64,
-    /// Länge in Zeichen (UTF-16-Einheiten); bei Struktur ohne Bedeutung
+    /// Länge in Zeichen (UTF-16-Einheiten) bei Zeichenarten; bei TABLE die Länge einer Zeile in Bytes; sonst ohne
+    /// Bedeutung
     pub len: i64,
+    /// Zeiger auf den ABAP-Speicher; bei TABLE der Zeiger auf die interne Tabelle (`RtTable`)
     pub data: *mut u8,
-    /// Komponenten (nur bei `KIND_STRUCT`)
+    /// Komponenten (bei `KIND_STRUCT` und `KIND_TABLE`)
     pub fields: *const RemoteField,
     pub nfields: u64,
+}
+
+/// Komponente einer Zeile im Speicher, Rust-Seite: Name in Großbuchstaben, Versatz in Bytes, Länge in Zeichen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldSpec {
+    pub name: String,
+    pub offset: usize,
+    pub len: usize,
+}
+
+/// Zeichen eines CHAR-Feldes als UTF-16-Bytes (little endian): auf `n` Zeichen gekürzt, rechts mit Leerzeichen
+/// aufgefüllt.
+pub fn chars_bytes(n: usize, text: &str) -> Vec<u8> {
+    let mut units: Vec<u16> = text.encode_utf16().take(n).collect();
+    units.resize(n, b' ' as u16);
+    units.iter().flat_map(|unit| unit.to_le_bytes()).collect()
+}
+
+/// Zeile einer Tabelle als JSON-Objekt (Eingabe des Aufrufs). `row` zeigt auf die Zeile im ABAP-Speicher.
+///
+/// # Safety
+/// `row` zeigt für jedes Feld auf mindestens `2 * len` gültige Bytes am Versatz `offset`.
+pub unsafe fn decode_row(
+    row: *const u8,
+    fields: &[FieldSpec],
+) -> serde_json::Map<String, serde_json::Value> {
+    fields
+        .iter()
+        .map(|f| {
+            (
+                f.name.clone(),
+                serde_json::Value::String(read_chars(row.add(f.offset), f.len)),
+            )
+        })
+        .collect()
+}
+
+/// Zeile einer Tabelle aus den Werten des Ergebnisses (Ausgabe des Aufrufs), `row_bytes` Bytes lang. Je Feld stehen
+/// die Zeichen an seinem Versatz. Fehlende Felder bleiben leer (Leerzeichen).
+pub fn encode_row(
+    row_bytes: usize,
+    fields: &[FieldSpec],
+    values: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<u8> {
+    let mut row = vec![0u8; row_bytes];
+    for f in fields {
+        let text = match values.get(&f.name) {
+            Some(serde_json::Value::String(s)) => s.clone(),
+            Some(other) => other.to_string(),
+            None => String::new(),
+        };
+        let bytes = chars_bytes(f.len, &text);
+        let start = f.offset.min(row_bytes);
+        let n = bytes.len().min(row_bytes - start);
+        row[start..start + n].copy_from_slice(&bytes[..n]);
+    }
+    row
 }
 
 /// Fehler eines entfernten Aufrufs, so wie der Wrapper ihn meldet.
@@ -172,19 +235,6 @@ pub unsafe fn read_chars(data: *const u8, n: usize) -> String {
         .map(|i| std::ptr::read_unaligned(data.add(2 * i) as *const u16))
         .collect();
     String::from_utf16_lossy(&units)
-}
-
-/// Schreibt `text` in ein Zeichenfeld fester Länge `n` (UTF-16): rechts mit Leerzeichen aufgefüllt, bei
-/// Überlänge abgeschnitten.
-///
-/// # Safety
-/// `data` zeigt auf mindestens `2 * n` beschreibbare Bytes.
-pub unsafe fn write_chars(data: *mut u8, n: usize, text: &str) {
-    let mut units: Vec<u16> = text.encode_utf16().take(n).collect();
-    units.resize(n, b' ' as u16);
-    for (i, unit) in units.iter().enumerate() {
-        std::ptr::write_unaligned(data.add(2 * i) as *mut u16, *unit);
-    }
 }
 
 #[cfg(test)]
@@ -327,23 +377,64 @@ mod tests {
     }
 
     #[test]
-    fn write_chars_pads_with_spaces_and_truncates() {
-        let mut buf = vec![0u8; 8];
-        unsafe {
-            write_chars(buf.as_mut_ptr(), 4, "ab");
-            assert_eq!(read_chars(buf.as_ptr(), 4), "ab  ");
-            write_chars(buf.as_mut_ptr(), 4, "abcdef");
-            assert_eq!(read_chars(buf.as_ptr(), 4), "abcd");
-        }
+    fn chars_bytes_pads_with_spaces_and_truncates() {
+        assert_eq!(chars_bytes(4, "ab"), [b'a', 0, b'b', 0, 0x20, 0, 0x20, 0]);
+        assert_eq!(chars_bytes(2, "abcdef"), [b'a', 0, b'b', 0]);
     }
 
     #[test]
     fn chars_are_stored_as_utf16_units() {
-        let mut buf = vec![0u8; 4];
-        unsafe {
-            write_chars(buf.as_mut_ptr(), 2, "Ä1");
-            assert_eq!(buf[0..2], [0xC4, 0x00]);
-            assert_eq!(read_chars(buf.as_ptr(), 2), "Ä1");
+        let bytes = chars_bytes(2, "Ä1");
+        assert_eq!(bytes, [0xC4, 0x00, 0x31, 0x00]);
+        assert_eq!(unsafe { read_chars(bytes.as_ptr(), 2) }, "Ä1");
+    }
+
+    fn field(name: &str, offset: usize, len: usize) -> FieldSpec {
+        FieldSpec {
+            name: name.to_string(),
+            offset,
+            len,
         }
+    }
+
+    #[test]
+    fn encode_row_places_each_field_at_its_offset() {
+        // Zeile mit FUNCNAME (2 Zeichen, Versatz 0) und GROUPNAME (1 Zeichen, Versatz 4)
+        let fields = [field("FUNCNAME", 0, 2), field("GROUPNAME", 4, 1)];
+        let mut values = serde_json::Map::new();
+        values.insert("FUNCNAME".into(), serde_json::json!("ab"));
+        values.insert("GROUPNAME".into(), serde_json::json!("Z"));
+        let row = encode_row(6, &fields, &values);
+        assert_eq!(row, [b'a', 0, b'b', 0, b'Z', 0]);
+    }
+
+    #[test]
+    fn encode_row_leaves_missing_fields_blank_and_truncates_long_values() {
+        let fields = [field("A", 0, 2), field("B", 4, 1)];
+        let mut values = serde_json::Map::new();
+        values.insert("A".into(), serde_json::json!("xyz"));
+        let row = encode_row(6, &fields, &values);
+        assert_eq!(row, [b'x', 0, b'y', 0, 0x20, 0]);
+    }
+
+    #[test]
+    fn decode_row_reads_each_field_back_with_its_full_width() {
+        let row = [b'a', 0, b'b', 0, b'Z', 0];
+        let fields = [field("FUNCNAME", 0, 2), field("GROUPNAME", 4, 1)];
+        let obj = unsafe { decode_row(row.as_ptr(), &fields) };
+        assert_eq!(obj.get("FUNCNAME"), Some(&serde_json::json!("ab")));
+        assert_eq!(obj.get("GROUPNAME"), Some(&serde_json::json!("Z")));
+    }
+
+    #[test]
+    fn row_round_trip_keeps_the_characters_of_every_field() {
+        let fields = [field("FUNCNAME", 0, 3), field("GROUPNAME", 6, 2)];
+        let mut values = serde_json::Map::new();
+        values.insert("FUNCNAME".into(), serde_json::json!("RFC_PING"));
+        values.insert("GROUPNAME".into(), serde_json::json!("SR"));
+        let row = encode_row(10, &fields, &values);
+        let back = unsafe { decode_row(row.as_ptr(), &fields) };
+        assert_eq!(back.get("FUNCNAME"), Some(&serde_json::json!("RFC")));
+        assert_eq!(back.get("GROUPNAME"), Some(&serde_json::json!("SR")));
     }
 }

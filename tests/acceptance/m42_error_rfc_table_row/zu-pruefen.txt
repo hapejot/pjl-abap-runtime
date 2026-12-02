@@ -1,0 +1,2 @@
+Belegt (Probe gegen die Destination aus ABAPC_RFC_DESTINATION): Der Zeilentyp von RFC_FUNCTION_SEARCH hat die Komponenten FUNCNAME CHAR 30, GROUPNAME CHAR 26, APPL CHAR 1, HOST CHAR 32, STEXT CHAR 74. Der Fall deklariert nur FUNCNAME, daher meldet der Uebersetzer GROUPNAME als fehlend. Die Meldung listet die Komponenten im System.
+Die Fehlerstelle ist die erste fehlende Komponente in der Reihenfolge des Zielsystems.

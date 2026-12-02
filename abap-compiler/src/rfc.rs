@@ -1,4 +1,4 @@
-//! Übersetzungszeit-Prüfung für `CALL FUNCTION 'name' DESTINATION 'dest'` (FR-023, Stufe 1).
+//! Übersetzungszeit-Prüfung für `CALL FUNCTION 'name' DESTINATION 'dest'` (FR-023, Stufen 1 und 2).
 //!
 //! Die Destination steht in `sapnwrfc.ini` (Pfad über die Umgebungsvariable `RFC_INI`, siehe Wrapper). Der Compiler
 //! liest über den Wrapper `librfc-rust` die Parameterbeschreibung des Bausteins und prüft die Aktualparameter
@@ -11,7 +11,13 @@
 //! ABAP-Typs Zeichen sind.
 //!
 //! Richtungen aus Sicht des Bausteins (wie im Wrapper und im SDK-Header): `Import` ist ABAP `EXPORTING` des
-//! Aufrufers, `Export` ist ABAP `IMPORTING`, `Changing` ist `CHANGING`, `Table` ist `TABLES` (Stufe 2).
+//! Aufrufers, `Export` ist ABAP `IMPORTING`, `Changing` ist `CHANGING`, `Table` ist `TABLES`.
+//!
+//! TABLES (Stufe 2): Die Zeile des Zeilentyps kommt aus `ParameterDescription::fields`. Die lokale Zeile (Struktur)
+//! muss dieselben Komponenten haben, Namen ohne Unterschied zwischen Groß und Klein. Zeichenkomponenten (CHAR) sind
+//! gleich lang in Zeichen. Andere Typen sind Übersetzungsfehler, bis ihre Übergabe umgesetzt ist (FR-023, offen).
+//! Komponenten, die nur eine Seite hat, sind Übersetzungsfehler. Die Reihenfolge der Komponenten ist frei (Annahme,
+//! siehe `doc/sprache.md`, 5v, R22).
 
 use crate::lower::FuncKw;
 
@@ -39,8 +45,19 @@ pub enum SapDir {
     Export,
     /// CHANGING in beide Richtungen
     Changing,
-    /// TABLES (Stufe 2, nicht umgesetzt)
+    /// TABLES: die Zeilen werden gegen den Zeilentyp geprüft (`check_table_argument`)
     Table,
+}
+
+/// Komponente des Zeilentyps eines TABLES-Parameters im Zielsystem (`ParameterDescription::fields`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteComponent {
+    /// Name in Großbuchstaben
+    pub name: String,
+    /// RFCTYPE-Code aus `sapnwrfc.h` (siehe `sap_type_name`)
+    pub rfc_type: i32,
+    /// `ucLength` in Bytes (bei CHAR zwei Bytes je Zeichen)
+    pub uc_length: u32,
 }
 
 /// Parameter eines Bausteins im Zielsystem, wie der Wrapper ihn liefert.
@@ -53,6 +70,8 @@ pub struct RemoteParam {
     pub dir: SapDir,
     /// Länge in Bytes, wie der Wrapper sie als `ucLength` liefert (zwei Bytes je Zeichen, siehe `sap_char_length`)
     pub length: i32,
+    /// Komponenten des Zeilentyps bei TABLES (`ParameterDescription::fields`), sonst leer
+    pub row: Vec<RemoteComponent>,
 }
 
 /// Länge eines Zeichenparameters in Zeichen. `ucLength` des SDK ist die Länge in Bytes in einem System mit
@@ -77,6 +96,8 @@ pub enum AbapKind {
     Int,
     /// Struktur (Komponenten werden getrennt geprüft)
     Struct,
+    /// Interne Tabelle (TABLES), Art 7 für die Laufzeit
+    Table,
     /// Anderer ABAP-Typ, nur für die Meldung
     Other(String),
 }
@@ -91,6 +112,7 @@ impl AbapKind {
             AbapKind::Date => "d (DATS)".to_string(),
             AbapKind::Int => "i (INT4)".to_string(),
             AbapKind::Struct => "structure".to_string(),
+            AbapKind::Table => "table".to_string(),
             AbapKind::Other(name) => name.clone(),
         }
     }
@@ -150,9 +172,10 @@ pub fn check_argument(
     abap_len: usize,
 ) -> Result<(), String> {
     let name = &param.name;
-    if kw == FuncKw::Tables || param.dir == SapDir::Table {
+    // TABLES-Aktualparameter werden gegen ihren Zeilentyp geprüft (`check_table_argument`), nicht hier.
+    if kw == FuncKw::Tables {
         return Err(format!(
-            "TABLES parameter '{name}' of a remote function call is not supported yet (FR-023, Stufe 2)"
+            "TABLES parameter '{name}' of a remote function call is checked against its row type (check_table_argument)"
         ));
     }
     let direction_ok = matches!(
@@ -231,6 +254,143 @@ pub fn check_struct_components(
     Ok(())
 }
 
+/// Komponente der lokalen Zeile eines TABLES-Aktualparameters: Name in Großbuchstaben, Art, Länge in Zeichen und
+/// Versatz in Bytes vom Anfang der Zeile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalComponent {
+    pub name: String,
+    pub kind: AbapKind,
+    pub len: usize,
+    pub offset: usize,
+}
+
+/// Komponente einer Remote-Zeile, abgebildet auf die lokale Zeile: Name (SAP), Versatz in Bytes und Länge in Zeichen.
+/// Die Laufzeit schreibt und liest die Zeile über diese Angaben.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowField {
+    pub name: String,
+    pub offset: usize,
+    pub len: usize,
+}
+
+/// Länge einer Zeichenkomponente in Zeichen (`ucLength / 2`, siehe `sap_char_length`).
+fn component_chars(component: &RemoteComponent) -> usize {
+    (component.uc_length / 2) as usize
+}
+
+/// Bezeichnung einer Remote-Komponente für Meldungen, etwa `FUNCNAME CHAR 30`.
+fn describe_remote_component(component: &RemoteComponent) -> String {
+    if component.rfc_type == 0 {
+        format!("{} CHAR {}", component.name, component_chars(component))
+    } else {
+        format!(
+            "{} {} (ucLength {})",
+            component.name,
+            sap_type_name(component.rfc_type),
+            component.uc_length
+        )
+    }
+}
+
+/// Prüft einen TABLES-Aktualparameter gegen den Zeilentyp des Bausteins. `local` sind die Komponenten der lokalen
+/// Zeile. Ergebnis: je Remote-Komponente der Versatz und die Länge in der lokalen Zeile (Reihenfolge der Remote-Seite).
+/// Fehlende oder zusätzliche Komponenten, andere Typen und falsche Längen sind Übersetzungsfehler, mit dem Namen der
+/// Komponente. Bei fehlender Komponente listet die Meldung die Komponenten im Zielsystem.
+pub fn check_table_argument(
+    destination: &str,
+    function: &str,
+    param: &RemoteParam,
+    local: &[LocalComponent],
+) -> Result<Vec<RowField>, String> {
+    let name = &param.name;
+    if param.dir != SapDir::Table {
+        return Err(format!(
+            "Parameter '{name}' of function module '{function}' in destination '{destination}' is {} in SAP, not TABLES",
+            caller_keyword_of(param.dir)
+        ));
+    }
+    if param.row.is_empty() {
+        return Err(format!(
+            "TABLES parameter '{name}' of function module '{function}' in destination '{destination}' has no components in SAP"
+        ));
+    }
+    let sap_list = param
+        .row
+        .iter()
+        .map(describe_remote_component)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut fields = Vec::with_capacity(param.row.len());
+    for component in &param.row {
+        let Some(found) = local
+            .iter()
+            .find(|l| l.name.eq_ignore_ascii_case(&component.name))
+        else {
+            return Err(format!(
+                "Component '{}' of TABLES parameter '{name}' is missing in the row type of the table (SAP components: {sap_list})",
+                component.name
+            ));
+        };
+        if component.rfc_type != 0 {
+            return Err(format!(
+                "Component '{}' of TABLES parameter '{name}' has SAP type {}, which is not supported in a remote table row yet (FR-023)",
+                component.name,
+                sap_type_name(component.rfc_type)
+            ));
+        }
+        if found.kind != AbapKind::Char {
+            return Err(format!(
+                "Component '{}' of the row type of TABLES parameter '{name}' has type {}, which does not match SAP type CHAR",
+                component.name,
+                found.kind.describe()
+            ));
+        }
+        let sap_chars = component_chars(component);
+        if found.len != sap_chars {
+            return Err(format!(
+                "Component '{}' of TABLES parameter '{name}' has length {sap_chars} in SAP and {} in ABAP",
+                component.name, found.len
+            ));
+        }
+        fields.push(RowField {
+            name: component.name.clone(),
+            offset: found.offset,
+            len: sap_chars,
+        });
+    }
+    if let Some(extra) = local.iter().find(|l| {
+        !param
+            .row
+            .iter()
+            .any(|c| c.name.eq_ignore_ascii_case(&l.name))
+    }) {
+        return Err(format!(
+            "Component '{}' of the row type of TABLES parameter '{name}' does not exist in SAP (SAP components: {sap_list})",
+            extra.name
+        ));
+    }
+    Ok(fields)
+}
+
+/// Der Aktualparameter muss eine Variable sein, wenn der Baustein ihn liest oder schreibt (IMPORTING, CHANGING,
+/// TABLES). Ausdrücke sind dort ein Übersetzungsfehler. EXPORTING nimmt Ausdrücke an.
+pub fn check_actual_is_variable(kw: FuncKw, param: &str, is_variable: bool) -> Result<(), String> {
+    if matches!(kw, FuncKw::Importing | FuncKw::Changing | FuncKw::Tables) && !is_variable {
+        return Err(format!(
+            "{} parameter '{param}' of CALL FUNCTION ... DESTINATION expects a variable",
+            kw.keyword()
+        ));
+    }
+    Ok(())
+}
+
+/// Meldung, wenn der Zeilentyp eines TABLES-Parameters im Zielsystem nicht gelesen werden kann.
+pub fn row_type_message(destination: &str, function: &str, param: &str, cause: &str) -> String {
+    format!(
+        "Row type of TABLES parameter '{param}' of function module '{function}' cannot be read in destination '{destination}': {cause}"
+    )
+}
+
 #[cfg(feature = "rfc")]
 thread_local! {
     /// Verbindungen je Destination, je Übersetzungslauf einmal aufgebaut (FR-023, Stufe 1).
@@ -259,21 +419,41 @@ pub fn remote_interface(destination: &str, function: &str) -> Result<Vec<RemoteP
         let module = connection
             .function(function)
             .map_err(|e| unknown_function_message(destination, function, &e.to_string()))?;
-        Ok(module
+        module
             .parameters()
             .iter()
-            .map(|p| RemoteParam {
-                name: p.name.to_uppercase(),
-                rfc_type: p.datatype,
-                dir: match p.direction {
+            .map(|p| -> Result<RemoteParam, String> {
+                let dir = match p.direction {
                     librfc_rust::ParameterDirection::Import => SapDir::Import,
                     librfc_rust::ParameterDirection::Export => SapDir::Export,
                     librfc_rust::ParameterDirection::Changing => SapDir::Changing,
                     librfc_rust::ParameterDirection::Table => SapDir::Table,
-                },
-                length: p.length,
+                };
+                // Der Zeilentyp wird nur für TABLES gelesen
+                let row = if dir == SapDir::Table {
+                    p.fields()
+                        .map_err(|e| {
+                            row_type_message(destination, function, &p.name, &e.to_string())
+                        })?
+                        .into_iter()
+                        .map(|f| RemoteComponent {
+                            name: f.name.to_uppercase(),
+                            rfc_type: f.datatype,
+                            uc_length: f.uc_length,
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                Ok(RemoteParam {
+                    name: p.name.to_uppercase(),
+                    rfc_type: p.datatype,
+                    dir,
+                    length: p.length,
+                    row,
+                })
             })
-            .collect())
+            .collect()
     })
 }
 
@@ -296,6 +476,34 @@ mod tests {
             rfc_type,
             dir,
             length,
+            row: Vec::new(),
+        }
+    }
+
+    fn component(name: &str, rfc_type: i32, uc_length: u32) -> RemoteComponent {
+        RemoteComponent {
+            name: name.to_string(),
+            rfc_type,
+            uc_length,
+        }
+    }
+
+    fn table_param(row: Vec<RemoteComponent>) -> RemoteParam {
+        RemoteParam {
+            name: "FUNCTIONS".to_string(),
+            rfc_type: 5,
+            dir: SapDir::Table,
+            length: 0,
+            row,
+        }
+    }
+
+    fn local(name: &str, kind: AbapKind, len: usize, offset: usize) -> LocalComponent {
+        LocalComponent {
+            name: name.to_string(),
+            kind,
+            len,
+            offset,
         }
     }
 
@@ -348,10 +556,150 @@ mod tests {
     }
 
     #[test]
-    fn tables_parameters_are_stufe_2() {
-        let p = param("IT_X", 5, SapDir::Table, 0);
+    fn tables_actual_is_not_checked_as_a_scalar_argument() {
+        let p = param("FUNCTIONS", 5, SapDir::Table, 0);
         let err = check(&p, FuncKw::Tables, AbapKind::Struct, 0).unwrap_err();
-        assert!(err.contains("Stufe 2"), "{err}");
+        assert!(err.contains("check_table_argument"), "{err}");
+    }
+
+    #[test]
+    fn tables_row_with_matching_char_components_maps_offsets_in_remote_order() {
+        let p = table_param(vec![
+            component("FUNCNAME", 0, 60),
+            component("GROUPNAME", 0, 52),
+        ]);
+        let locals = [
+            local("groupname", AbapKind::Char, 26, 60),
+            local("funcname", AbapKind::Char, 30, 0),
+        ];
+        let fields = check_table_argument("H20_TEST", "RFC_FUNCTION_SEARCH", &p, &locals)
+            .expect("matching row");
+        assert_eq!(
+            fields,
+            vec![
+                RowField {
+                    name: "FUNCNAME".into(),
+                    offset: 0,
+                    len: 30
+                },
+                RowField {
+                    name: "GROUPNAME".into(),
+                    offset: 60,
+                    len: 26
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn tables_row_component_missing_locally_lists_the_sap_components() {
+        let p = table_param(vec![
+            component("FUNCNAME", 0, 60),
+            component("GROUPNAME", 0, 52),
+        ]);
+        let locals = [local("FUNCNAME", AbapKind::Char, 30, 0)];
+        let err = check_table_argument("H20_TEST", "RFC_FUNCTION_SEARCH", &p, &locals).unwrap_err();
+        assert!(
+            err.contains("Component 'GROUPNAME' of TABLES parameter 'FUNCTIONS' is missing"),
+            "{err}"
+        );
+        assert!(
+            err.contains("SAP components: FUNCNAME CHAR 30, GROUPNAME CHAR 26"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn tables_row_char_component_with_wrong_length_names_both_lengths() {
+        let p = table_param(vec![component("FUNCNAME", 0, 60)]);
+        let locals = [local("FUNCNAME", AbapKind::Char, 60, 0)];
+        let err = check_table_argument("H20_TEST", "RFC_FUNCTION_SEARCH", &p, &locals).unwrap_err();
+        assert!(
+            err.contains("'FUNCNAME'") && err.contains("length 30 in SAP and 60 in ABAP"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn tables_row_with_an_extra_local_component_is_a_translation_error() {
+        let p = table_param(vec![component("FUNCNAME", 0, 60)]);
+        let locals = [
+            local("FUNCNAME", AbapKind::Char, 30, 0),
+            local("EXTRA", AbapKind::Char, 4, 60),
+        ];
+        let err = check_table_argument("H20_TEST", "RFC_FUNCTION_SEARCH", &p, &locals).unwrap_err();
+        assert!(
+            err.contains("'EXTRA'") && err.contains("does not exist in SAP"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn tables_row_with_a_non_char_sap_component_is_not_supported_yet() {
+        let p = table_param(vec![component("ANZAHL", 6, 8)]);
+        let locals = [local("ANZAHL", AbapKind::Num, 4, 0)];
+        let err = check_table_argument("H20_TEST", "Z_FM", &p, &locals).unwrap_err();
+        assert!(
+            err.contains("'ANZAHL'") && err.contains("NUM") && err.contains("FR-023"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn tables_row_with_a_non_char_local_component_is_a_type_error() {
+        let p = table_param(vec![component("FUNCNAME", 0, 60)]);
+        let locals = [local("FUNCNAME", AbapKind::Int, 4, 0)];
+        let err = check_table_argument("H20_TEST", "Z_FM", &p, &locals).unwrap_err();
+        assert!(
+            err.contains("'FUNCNAME'") && err.contains("i (INT4)") && err.contains("SAP type CHAR"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn tables_row_without_components_in_sap_is_a_translation_error() {
+        let p = table_param(Vec::new());
+        let err = check_table_argument("H20_TEST", "Z_FM", &p, &[]).unwrap_err();
+        assert!(err.contains("has no components in SAP"), "{err}");
+    }
+
+    #[test]
+    fn tables_argument_for_an_importing_parameter_is_a_direction_error() {
+        let p = param("FUNCNAME", 0, SapDir::Import, 60);
+        let err = check_table_argument("H20_TEST", "Z_FM", &p, &[]).unwrap_err();
+        assert!(
+            err.contains("'FUNCNAME'") && err.contains("is EXPORTING in SAP, not TABLES"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn expression_for_importing_changing_or_tables_is_rejected() {
+        assert!(check_actual_is_variable(FuncKw::Tables, "functions", false).is_err());
+        let err = check_actual_is_variable(FuncKw::Tables, "functions", false).unwrap_err();
+        assert!(
+            err.contains("TABLES parameter 'functions'") && err.contains("expects a variable"),
+            "{err}"
+        );
+        assert!(check_actual_is_variable(FuncKw::Importing, "x", false).is_err());
+        assert!(check_actual_is_variable(FuncKw::Changing, "x", false).is_err());
+    }
+
+    #[test]
+    fn expression_for_exporting_and_variables_for_tables_are_accepted() {
+        assert!(check_actual_is_variable(FuncKw::Exporting, "x", false).is_ok());
+        assert!(check_actual_is_variable(FuncKw::Tables, "functions", true).is_ok());
+    }
+
+    #[test]
+    fn row_type_message_names_parameter_function_and_destination() {
+        let msg = row_type_message("H20_TEST", "RFC_FUNCTION_SEARCH", "FUNCTIONS", "no fields");
+        assert!(
+            msg.contains("'FUNCTIONS'")
+                && msg.contains("'RFC_FUNCTION_SEARCH'")
+                && msg.contains("'H20_TEST'"),
+            "{msg}"
+        );
     }
 
     #[test]

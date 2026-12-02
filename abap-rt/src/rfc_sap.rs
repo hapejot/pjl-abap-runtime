@@ -1,4 +1,4 @@
-//! Entfernter Funktionsaufruf über den SAP-NW-RFC-Wrapper (FR-023, Stufe 1). Nur mit Feature `rfc`.
+//! Entfernter Funktionsaufruf über den SAP-NW-RFC-Wrapper (FR-023, Stufen 1 und 2). Nur mit Feature `rfc`.
 //!
 //! `abap_rt_rfc_call` verbindet sich je Destination einmal (Verbindungen liegen je Thread im Cache), setzt die
 //! Parameter, ruft den Baustein auf und liest die Rückgabeparameter in den ABAP-Speicher zurück. Fehler gehen über
@@ -12,10 +12,11 @@ use librfc_rust::{Connection, Function, RfcError, Value};
 
 use crate::function::DynException;
 use crate::rfc::{
-    outcome, read_chars, trace_line, write_chars, Failure, Outcome, RemoteArg, DIR_CHANGING,
-    DIR_FROM_FUNCTION, DIR_TO_FUNCTION, KIND_CHAR, KIND_DATE, KIND_INT, KIND_NUM, KIND_STRUCT,
-    KIND_TIME,
+    chars_bytes, decode_row, encode_row, outcome, read_chars, trace_line, Failure, FieldSpec,
+    Outcome, RemoteArg, DIR_CHANGING, DIR_FROM_FUNCTION, DIR_TO_FUNCTION, KIND_CHAR, KIND_DATE,
+    KIND_INT, KIND_NUM, KIND_STRUCT, KIND_TABLE, KIND_TIME,
 };
+use crate::RtTable;
 
 thread_local! {
     /// Verbindungen je Destination. Ein Programm läuft in einem Thread, daher genügt der Cache je Thread.
@@ -68,6 +69,53 @@ fn from_rfc(error: RfcError) -> Failure {
     }
 }
 
+/// Ergebnis eines Rückgabeparameters, das erst nach erfolgreichem Aufruf in den ABAP-Speicher geschrieben wird. Bei
+/// Ausnahme bleibt der ABAP-Speicher unverändert (wie bei Bausteinen).
+enum Store {
+    /// Bytes an eine Adresse im ABAP-Speicher
+    Bytes { dst: *mut u8, bytes: Vec<u8> },
+    /// Zeilen einer internen Tabelle, sie ersetzen den bisherigen Inhalt
+    Rows {
+        table: *mut RtTable,
+        rows: Vec<Vec<u8>>,
+    },
+}
+
+/// Schreibt die Ergebnisse in den ABAP-Speicher. Nur nach einem erfolgreichen Aufruf.
+///
+/// # Safety
+/// Die Zeiger in `Store` zeigen auf ABAP-Speicher, der während des Aufrufs gültig ist.
+unsafe fn apply(stores: Vec<Store>) {
+    for store in stores {
+        match store {
+            Store::Bytes { dst, bytes } => {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len())
+            }
+            Store::Rows { table, rows } => {
+                crate::abap_rt_table_clear(table);
+                for row in rows {
+                    crate::abap_rt_table_append(table, row.as_ptr(), row.len() as u64);
+                }
+            }
+        }
+    }
+}
+
+/// Komponenten einer Zeile oder Struktur im ABAP-Speicher, Namen in Großbuchstaben.
+///
+/// # Safety
+/// `arg.fields` zeigt auf `arg.nfields` gültige Einträge (oder ist ein Nullzeiger).
+unsafe fn field_specs(arg: &RemoteArg) -> Vec<FieldSpec> {
+    items(arg.fields, arg.nfields)
+        .iter()
+        .map(|f| FieldSpec {
+            name: text(f.name, f.name_len).to_uppercase(),
+            offset: f.offset as usize,
+            len: f.len as usize,
+        })
+        .collect()
+}
+
 /// Parameter lesen, die der Aufrufer übergibt (EXPORTING, CHANGING) bzw. zurückbekommt (IMPORTING, CHANGING).
 unsafe fn set_inputs(function: &Function, arg: &RemoteArg, name: &str) -> Result<(), Failure> {
     let data = arg.data as *const u8;
@@ -90,50 +138,93 @@ unsafe fn set_inputs(function: &Function, arg: &RemoteArg, name: &str) -> Result
                 .set_parameters(&serde_json::Value::Object(top))
                 .map_err(from_rfc)
         }
+        KIND_TABLE => {
+            // TABLES: jede Zeile der lokalen Tabelle wird zu einem Objekt, der Parameter ist das Array.
+            let table = arg.data as *mut RtTable;
+            let fields = field_specs(arg);
+            let count = crate::abap_rt_table_count(table);
+            let mut rows = Vec::new();
+            for idx in 0..count {
+                let row = crate::abap_rt_table_row(table, idx);
+                rows.push(serde_json::Value::Object(decode_row(row, &fields)));
+            }
+            let mut top = serde_json::Map::new();
+            top.insert(name.to_string(), serde_json::Value::Array(rows));
+            function
+                .set_parameters(&serde_json::Value::Object(top))
+                .map_err(from_rfc)
+        }
         _ => Err(Failure::Other(format!(
-            "CALL FUNCTION ... DESTINATION: parameter {name} of this type cannot be passed (FR-023, Stufe 1)"
+            "CALL FUNCTION ... DESTINATION: parameter {name} of this type cannot be passed (FR-023)"
         ))),
     }
 }
 
-/// Liest einen Rückgabeparameter in den ABAP-Speicher des Aufrufers.
-unsafe fn read_outputs(function: &Function, arg: &RemoteArg, name: &str) -> Result<(), Failure> {
+/// Liest einen Rückgabeparameter aus dem Ergebnis. Geschrieben wird erst nach dem Aufruf (`apply`), damit eine
+/// Ausnahme den ABAP-Speicher unverändert lässt.
+unsafe fn read_outputs(
+    function: &Function,
+    arg: &RemoteArg,
+    name: &str,
+) -> Result<Vec<Store>, Failure> {
     let data = arg.data;
     let n = arg.len as usize;
     let value = function.get(name).map_err(from_rfc)?;
     match arg.kind {
-        KIND_CHAR | KIND_NUM | KIND_DATE | KIND_TIME => {
-            write_chars(data, n, &value.to_string());
-            Ok(())
-        }
+        KIND_CHAR | KIND_NUM | KIND_DATE | KIND_TIME => Ok(vec![Store::Bytes {
+            dst: data,
+            bytes: chars_bytes(n, &value.to_string()),
+        }]),
         KIND_INT => match value {
-            Value::Int(i) => {
-                std::ptr::write_unaligned(data as *mut i32, i as i32);
-                Ok(())
-            }
+            Value::Int(i) => Ok(vec![Store::Bytes {
+                dst: data,
+                bytes: (i as i32).to_le_bytes().to_vec(),
+            }]),
             other => Err(Failure::Other(format!(
                 "parameter {name} returned {other} instead of an integer"
             ))),
         },
         KIND_STRUCT => {
             let json = serde_json::to_value(&value).map_err(|e| Failure::Other(e.to_string()))?;
-            for field in items(arg.fields, arg.nfields) {
-                let fname = text(field.name, field.name_len).to_uppercase();
-                let part = match json.get(&fname) {
+            let mut stores = Vec::new();
+            for field in field_specs(arg) {
+                let part = match json.get(&field.name) {
                     Some(serde_json::Value::String(s)) => s.clone(),
                     Some(other) => other.to_string(),
                     None => continue,
                 };
-                write_chars(
-                    data.add(field.offset as usize),
-                    field.len as usize,
-                    &part,
-                );
+                stores.push(Store::Bytes {
+                    dst: data.add(field.offset),
+                    bytes: chars_bytes(field.len, &part),
+                });
             }
-            Ok(())
+            Ok(stores)
+        }
+        KIND_TABLE => {
+            // TABLES: das Ergebnis ist ein Array von Objekten; jede Zeile wird in die Länge der lokalen Zeile gebracht.
+            let json = serde_json::to_value(&value).map_err(|e| Failure::Other(e.to_string()))?;
+            let Some(rows) = json.as_array() else {
+                return Err(Failure::Other(format!(
+                    "parameter {name} returned no table"
+                )));
+            };
+            let fields = field_specs(arg);
+            let mut encoded = Vec::with_capacity(rows.len());
+            for row in rows {
+                let Some(obj) = row.as_object() else {
+                    return Err(Failure::Other(format!(
+                        "a row of parameter {name} is not a structure"
+                    )));
+                };
+                encoded.push(encode_row(n, &fields, obj));
+            }
+            Ok(vec![Store::Rows {
+                table: data as *mut RtTable,
+                rows: encoded,
+            }])
         }
         _ => Err(Failure::Other(format!(
-            "CALL FUNCTION ... DESTINATION: parameter {name} of this type cannot be read (FR-023, Stufe 1)"
+            "CALL FUNCTION ... DESTINATION: parameter {name} of this type cannot be read (FR-023)"
         ))),
     }
 }
@@ -141,12 +232,13 @@ unsafe fn read_outputs(function: &Function, arg: &RemoteArg, name: &str) -> Resu
 /// Schritt eines Aufrufs, in dem ein Fehler entstanden ist (für die Diagnose `ABAPC_RFC_TRACE`).
 type Stage = &'static str;
 
-/// Führt den Aufruf aus. Verbindung und Baustein sind hier; Fehler kommen als `Failure` mit dem Schritt.
+/// Führt den Aufruf aus. Verbindung und Baustein sind hier; Fehler kommen als `Failure` mit dem Schritt. Die
+/// Ergebnisse werden zurückgegeben, nicht geschrieben (`apply`).
 unsafe fn call(
     dest: &str,
     function_name: &str,
     args: &[RemoteArg],
-) -> Result<(), (Stage, Failure)> {
+) -> Result<Vec<Store>, (Stage, Failure)> {
     CONNECTIONS.with(|cache| {
         let mut cache = cache.borrow_mut();
         if !cache.contains_key(dest) {
@@ -172,13 +264,14 @@ unsafe fn call(
             }
         }
         function.execute().map_err(|e| ("execute", from_rfc(e)))?;
+        let mut stores = Vec::new();
         for arg in args {
             let name = text(arg.name, arg.name_len).to_uppercase();
             if arg.dir == DIR_FROM_FUNCTION || arg.dir == DIR_CHANGING {
-                read_outputs(&function, arg, &name).map_err(|f| ("get output", f))?;
+                stores.extend(read_outputs(&function, arg, &name).map_err(|f| ("get output", f))?);
             }
         }
-        Ok(())
+        Ok(stores)
     })
 }
 
@@ -212,7 +305,10 @@ pub unsafe extern "C" fn abap_rt_rfc_call(
         .map(|e| (text(e.name, e.name_len), e.number))
         .collect();
     match call(&dest, &function_name, args) {
-        Ok(()) => 0,
+        Ok(stores) => {
+            apply(stores);
+            0
+        }
         Err((stage, failure)) => {
             if let Failure::Sdk { code, .. } = &failure {
                 // Nach einem Verbindungsfehler wird die Verbindung beim nächsten Aufruf neu aufgebaut.

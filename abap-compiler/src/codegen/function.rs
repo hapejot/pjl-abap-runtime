@@ -616,6 +616,7 @@ impl<'ctx> Codegen<'ctx> {
             AbapKind::Time => 4,
             AbapKind::Int => 5,
             AbapKind::Struct => 6,
+            AbapKind::Table => 7,
             AbapKind::Other(_) => 0,
         }
     }
@@ -649,7 +650,7 @@ impl<'ctx> Codegen<'ctx> {
         (field, arg)
     }
 
-    /// `CALL FUNCTION 'name' DESTINATION 'dest' ...` (FR-023, Stufe 1). Der Baustein wird zur Übersetzungszeit im
+    /// `CALL FUNCTION 'name' DESTINATION 'dest' ...` (FR-023, Stufen 1 und 2). Der Baustein wird zur Übersetzungszeit im
     /// Zielsystem gelesen; jeder Aktualparameter wird gegen seine Beschreibung geprüft (Name, Richtung, Typ, Länge).
     /// Die Laufzeitfunktion `abap_rt_rfc_call` setzt SY-SUBRC bzw. meldet einen Laufzeitfehler.
     pub(super) fn emit_call_function_remote(
@@ -683,17 +684,58 @@ impl<'ctx> Codegen<'ctx> {
                     crate::rfc::unknown_parameter_message(destination, name, &actual.name),
                 );
             };
-            if matches!(actual.kw, FuncKw::Importing | FuncKw::Changing)
-                && !matches!(actual.expr, Expr::Var(_))
+            let is_variable = matches!(actual.expr, Expr::Var(_));
+            if let Err(message) =
+                crate::rfc::check_actual_is_variable(actual.kw, &actual.name, is_variable)
             {
-                return err(
-                    line,
-                    format!(
-                        "{} parameter '{}' of CALL FUNCTION ... DESTINATION expects a variable",
-                        actual.kw.keyword(),
-                        actual.name
-                    ),
-                );
+                return err(line, message);
+            }
+            // TABLES (FR-023, Stufe 2): die Zeilen der lokalen Tabelle gehen als Handle, die Komponenten der Zeile
+            // werden gegen den Zeilentyp des Bausteins geprüft.
+            if actual.kw == FuncKw::Tables {
+                let Expr::Var(var) = &actual.expr else {
+                    return err(line, "TABLES parameter expects a variable");
+                };
+                let (handle, elem) = self.table(var, line)?;
+                let Elem::Struct(index) = elem else {
+                    return err(
+                        line,
+                        format!(
+                            "TABLES parameter '{}' of CALL FUNCTION ... DESTINATION needs an internal table with a structure as row type",
+                            actual.name
+                        ),
+                    );
+                };
+                let mut local = Vec::new();
+                let mut offset = 0usize;
+                for (field_name, field_ty) in self.layouts[index].fields.clone() {
+                    let (field_kind, field_len) = Self::remote_scalar_kind(field_ty);
+                    local.push(crate::rfc::LocalComponent {
+                        name: field_name.to_uppercase(),
+                        kind: field_kind,
+                        len: field_len,
+                        offset,
+                    });
+                    offset += self.size_of(field_ty) as usize;
+                }
+                let fields =
+                    match crate::rfc::check_table_argument(destination, name, param, &local) {
+                        Ok(fields) => fields,
+                        Err(message) => return err(line, message),
+                    };
+                let components = fields
+                    .into_iter()
+                    .map(|f| (f.name, crate::rfc::AbapKind::Char, f.len, f.offset))
+                    .collect();
+                plans.push((
+                    actual.kw,
+                    upper,
+                    handle,
+                    crate::rfc::AbapKind::Table,
+                    offset,
+                    components,
+                ));
+                continue;
             }
             let (data, ty) = self.dyn_actual(&actual.expr, line)?;
             let (kind, len) = Self::remote_scalar_kind(ty);

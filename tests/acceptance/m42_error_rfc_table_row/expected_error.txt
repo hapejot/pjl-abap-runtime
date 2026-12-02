@@ -1,0 +1,1 @@
+Component 'GROUPNAME' of TABLES parameter 'FUNCTIONS' is missing in the row type of the table

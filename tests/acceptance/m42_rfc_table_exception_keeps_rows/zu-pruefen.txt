@@ -1,0 +1,2 @@
+Belegt (Probe gegen die Destination aus ABAPC_RFC_DESTINATION): Bei einem nicht vorhandenen Namen wirft RFC_FUNCTION_SEARCH die Ausnahme NO_FUNCTION_FOUND (SY-SUBRC 2). Die vorab angehaengte Zeile OLD bleibt danach unveraendert (Zeilenzahl 1). Gemessene Ausgabe: "not found", "kept".
+Projektfestlegung: Bei Ausnahme wird eine TABLES-Tabelle nicht zurueckgeschrieben, wie bei den Skalaren. Der ABAP-Standard ist hier nicht im Volltext geprueft (sap-specialist offen).

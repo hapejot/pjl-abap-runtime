@@ -1,6 +1,6 @@
 # FR-023: Remote Function Calls (`CALL FUNCTION … DESTINATION`) über den RFC-SDK-Wrapper
 
-Status: Stufe 1 umgesetzt und gegen h20 gemessen (Feature `rfc`). Stufe 2 (TABLES) ist blockiert: Der Wrapper gibt die Feldliste des Zeilentyps einer Tabellenschnittstelle nicht öffentlich heraus (siehe „Stand der Umsetzung (Stufe 2, 2026-12-02)“). Offen: Stufe 2 und 3, Pflichtparameter und Ausnahmenliste im Wrapper. Stand: „Stand der Umsetzung (Stufe 1)“ unten und `doc/sprache.md`, Abschnitt 5v.
+Status: Stufe 1 und Stufe 2 für `TABLES` mit CHAR-Komponenten sind umgesetzt und gegen die Destination aus `ABAPC_RFC_DESTINATION` gemessen (Feature `rfc`). Offen: TABLES-Zeilen und Strukturen mit anderen Typen als CHAR (DEC, DATS, TIMS, INT4, NUM), Stufe 3, Pflichtparameter und Ausnahmenliste im Wrapper. Stand: „Stand der Umsetzung (Stufe 2 TABLES, 2026-12-02)“ unten und `doc/sprache.md`, Abschnitt 5v (R17 bis R22).
 Beispiel: keines direkt. Ziel: Aufrufe von Bausteinen in einem angebundenen SAP-System.
 Stelle im Beispiel: keine.
 Voraussetzung: FR-021 (Schnittstellenmodell, `EXCEPTIONS`, `SY-SUBRC`).
@@ -131,9 +131,12 @@ Akzeptanzfälle:
   bleibt offen: `RFC_FUNCTION_SEARCH` liefert das Ergebnis über den TABLES-Parameter `FUNCTIONS`, und TABLES ist
   Stufe 2 (R17 in `doc/sprache.md`, 5v).
 
-## Stand der Umsetzung (Stufe 2, 2026-12-02)
+## Stand der Umsetzung (Stufe 2, Zwischenstand 2026-12-02, überholt durch den Stand unten)
 
-Stufe 2 ist nicht umgesetzt. Blocker: Für `TABLES` braucht der Übersetzer die Feldliste des Zeilentyps (Namen, Typ,
+Dieser Zwischenstand ist überholt: Der Wrapper liefert die Feldliste jetzt über `ParameterDescription::fields()`. Der
+Text unten bleibt als Verlauf stehen.
+
+Stufe 2 war damals nicht umgesetzt. Blocker: Für `TABLES` braucht der Übersetzer die Feldliste des Zeilentyps (Namen, Typ,
 Länge, Versatz). Der Wrapper (`sapnwrfcsdk-rust`, nur lesend geprüft) gibt sie nicht öffentlich heraus:
 `ParameterDescription` enthält nur `type_desc_handle`. `SapStructure` (mit Feldliste) und `librfc` sind private Module.
 Ein Lesen über den Typ-Handle ist von `abap-compiler` aus nicht möglich. Eine Erweiterung des Wrappers war nach dem
@@ -150,3 +153,35 @@ Umgesetzt in dieser Runde:
 
 Offen: TABLES (Wrapper-Erweiterung nötig, Zustimmung des Nutzers), DEC/DATS/TIMS/INT4 für den Zeilentyp (erst nach
 Feldmetadaten belegbar), Treffer-Fall mit Tabelleninhalt.
+
+## Stand der Umsetzung (Stufe 2 TABLES, 2026-12-02)
+
+Die Wrapper-Erweiterung ist freigegeben und umgesetzt: `ParameterDescription::fields()` und der Typ `FieldDescription`
+(`sapnwrfcsdk-rust`, nur dort uncommittet). Darauf baut `TABLES` auf.
+
+Umgesetzt (uncommittet, Feature `rfc`):
+- Übersetzung (`abap-compiler/src/rfc.rs`, `codegen/function.rs`): Der Zeilentyp kommt aus dem Remote-Parameter. Die
+  lokale Zeile muss dieselben Komponenten haben (Namen ohne Unterschied zwischen Groß und Klein), alle CHAR und gleich
+  lang in Zeichen. Der Aktualparameter ist eine Variable, deren Zeile eine Struktur ist. Fehlende oder zusätzliche
+  Komponenten, andere Typen und Längenabweichungen sind Übersetzungsfehler mit dem Komponentennamen. Fehlt eine
+  Komponente, listet die Meldung die SAP-Komponenten (`doc/sprache.md`, 5v, R20).
+- Laufzeit (`abap-rt/src/rfc.rs`, `abap-rt/src/rfc_sap.rs`): Eingabe aus den Zeilen der lokalen Tabelle als Array,
+  Ausgabe ersetzt den Inhalt. Bei Ausnahme bleibt die Tabelle unverändert (R21).
+- Typen: Der Zeilentyp `RFC_FUNINT` von `RFC_FUNCTION_SEARCH` (Tabelle `FUNCTIONS`) hat nach der Probe nur CHAR-Komponenten:
+  `FUNCNAME` CHAR 30, `GROUPNAME` CHAR 26, `APPL` CHAR 1, `HOST` CHAR 32, `STEXT` CHAR 74. Umgesetzt ist deshalb nur CHAR.
+
+Offen: TABLES-Zeilen und Strukturen mit DEC, DATS, TIMS, INT4 oder NUM. Sie werden abgelehnt, bis ihre Übergabe belegt
+ist. Längenprüfung bei Literalen (siehe unten). Stufe 3. Pflichtparameter und Ausnahmenliste im Wrapper.
+
+Akzeptanz (Feature `rfc`, Destination aus `ABAPC_RFC_DESTINATION`):
+- `m42_rfc_exception`: nicht vorhandener Name, Ausnahme `NO_FUNCTION_FOUND`, SY-SUBRC 2, Zeilenzahl 0 (Ausgabe „not found“).
+- `m42_rfc_table_found`: `RFC_PING` liefert eine Zeile; die vorab angehängte Zeile wird ersetzt (Ausgabe „found“).
+- `m42_rfc_table_exception_keeps_rows`: Ausnahme, die vorab angehängte Zeile bleibt (Ausgabe „not found“, „kept“).
+- `m42_error_rfc_table_row`: fehlende Komponente, Übersetzungsfehler (gemessen gegen das System).
+
+Abweichungen vom Auftrag:
+- Bei einem nicht vorhandenen Namen erwartete der Auftrag eine leere Tabelle ohne Ausnahme. Gemessen wird die Ausnahme
+  `NO_FUNCTION_FOUND` mit SY-SUBRC 2 und 0 Zeilen. Der Fall folgt der Messung.
+- Längenprüfung bei Literalen: `EXPORTING funcname = 'RFC_PING'` gegen `CHAR 30` wird als „has length 30 in SAP and 8
+  in ABAP“ abgelehnt. Das ist eine bestehende Regel für Ausdrücke. Ob ABAP ein kürzeres Zeichenliteral auffüllt, ist
+  nicht belegt. Der Fall verwendet deshalb eine Variable. Nicht geändert, offen.
