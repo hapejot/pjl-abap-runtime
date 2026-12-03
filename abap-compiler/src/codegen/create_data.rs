@@ -120,6 +120,16 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Table(row) if !matches!(row, Elem::External(_)) => TypeDesc::Table {
                 row: Box::new(self.shape_of(row.ty())?),
             },
+            // Referenzen (Stufe 2): Ziel in Kleinbuchstaben
+            Ty::Ref(c) => TypeDesc::Ref {
+                target: self.classes[c].name.to_lowercase(),
+            },
+            Ty::Iface(i) => TypeDesc::Ref {
+                target: self.ifaces[i].name.to_lowercase(),
+            },
+            ty if self.is_data_ref(ty) => TypeDesc::Ref {
+                target: "data".into(),
+            },
             _ => return None,
         })
     }
@@ -201,6 +211,17 @@ impl<'ctx> Codegen<'ctx> {
                 self.call_ptr(by_units, &[p.into(), n.into()])?
             }
         };
+        self.store_created(slot, object, line)
+    }
+
+    /// Speichert das neue Datenobjekt in der Referenz. Null (Typ unbekannt oder ungültig): `CX_SY_CREATE_DATA_ERROR`,
+    /// die Referenz bleibt unverändert.
+    fn store_created(
+        &mut self,
+        slot: PointerValue<'ctx>,
+        object: PointerValue<'ctx>,
+        line: usize,
+    ) -> CResult<()> {
         let missing = llvm(self.builder.build_is_null(object, "create_data_unknown"))?;
         let raise = self.new_block("create_data_raise")?;
         let store = self.new_block("create_data_store")?;
@@ -210,6 +231,90 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(store);
         llvm(self.builder.build_store(slot, object))?;
         Ok(())
+    }
+
+    /// `CREATE DATA` mit einem Typ, den der Compiler kennt (Programmtyp, `LIKE`, `LENGTH` mit Zahl, `TYPE REF TO`,
+    /// Stufe 2): Die Laufzeit baut das Datenobjekt aus der JSON-Beschreibung des Typs.
+    pub(super) fn emit_create_data_shape(
+        &mut self,
+        dref: &str,
+        ty: Ty,
+        line: usize,
+    ) -> CResult<()> {
+        let slot = self.data_ref_slot(dref, "CREATE DATA", line)?;
+        let Some((json, len)) = self.shape_const(ty) else {
+            return err(
+                line,
+                "CREATE DATA with this type is not supported yet (no runtime description)",
+            );
+        };
+        let object = self.call_ptr(
+            self.rt.data_create_shape,
+            &[json.into(), self.len(len as usize).into()],
+        )?;
+        llvm(self.builder.build_store(slot, object))?;
+        Ok(())
+    }
+
+    /// `CREATE DATA dref TYPE c|n|p|(name) LENGTH len [DECIMALS dec]` mit Werten zur Laufzeit (Stufe 2).
+    pub(super) fn emit_create_data_sized(
+        &mut self,
+        dref: &str,
+        name: &Expr,
+        length: Option<&Expr>,
+        decimals: Option<&Expr>,
+        line: usize,
+    ) -> CResult<()> {
+        let slot = self.data_ref_slot(dref, "CREATE DATA", line)?;
+        let value = self.eval(name, line)?;
+        let (p, n) = self.char_units(value, "CREATE DATA ... TYPE (name)", line)?;
+        let size = |cg: &mut Self, e: Option<&Expr>| -> CResult<IntValue<'ctx>> {
+            match e {
+                Some(e) => {
+                    let v = cg.int_operand(e, line)?;
+                    llvm(cg.builder.build_int_s_extend(v, cg.i64t, "create_size"))
+                }
+                None => Ok(cg.i64t.const_all_ones()),
+            }
+        };
+        let length = size(self, length)?;
+        let decimals = size(self, decimals)?;
+        let object = self.call_ptr(
+            self.rt.data_create_sized,
+            &[p.into(), n.into(), length.into(), decimals.into()],
+        )?;
+        self.store_created(slot, object, line)
+    }
+
+    /// Typen des Programms für dynamische Namen (Stufe 2): eine eigene Typtabelle, registriert vor der Typtabelle des
+    /// Projekts. So findet `CREATE DATA ... TYPE (name)` lokale Typen vor dem DDIC.
+    pub(super) fn emit_program_types(&self, types: &[(String, Ty)]) -> CResult<()> {
+        let described: std::collections::BTreeMap<String, TypeDesc> = types
+            .iter()
+            .filter_map(|(name, ty)| Some((name.to_lowercase(), self.shape_of(*ty)?)))
+            .collect();
+        if described.is_empty() {
+            return Ok(());
+        }
+        let table = abap_rt::typeinfo::TypeTable {
+            version: abap_rt::typeinfo::TABLE_VERSION,
+            types: described,
+        };
+        let text = serde_json::to_string(&table).map_err(|e| CompileError {
+            line: 0,
+            message: format!("internal error: program types: {e}"),
+        })?;
+        let constant = self.ctx.const_string(text.as_bytes(), false);
+        let global = self
+            .module
+            .add_global(constant.get_type(), None, "abap_program_types");
+        global.set_initializer(&constant);
+        global.set_constant(true);
+        let len = self.i64t.const_int(text.len() as u64, false);
+        self.call_void(
+            self.rt.type_register,
+            &[global.as_pointer_value().into(), len.into()],
+        )
     }
 
     /// Löst eine Ausnahme der eingebauten Klasse `class` aus (ohne Konstruktor). Der Block endet danach.

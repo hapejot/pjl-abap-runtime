@@ -620,13 +620,17 @@ fn parse_l2_program(
             line,
         });
     let stmts: Vec<Stmt> = initial.chain(stmts).collect();
-    let dyn_candidates = if lw.create_data {
-        create_data::candidates(&lw.declared_types, &lw.names, &lw.structs)
+    let (dyn_candidates, program_types) = if lw.create_data {
+        (
+            create_data::candidates(&lw.declared_types, &lw.names, &lw.structs),
+            create_data::program_types(&lw.names, &lw.ddic_type_names),
+        )
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     Ok(Ir {
         dyn_candidates,
+        program_types,
         inactive_events,
         stmts,
         forms,

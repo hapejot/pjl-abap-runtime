@@ -36,6 +36,7 @@ pub const KIND_DEC: i32 = 106;
 pub const KIND_STRING: i32 = 107;
 pub const KIND_STRUCT: i32 = 108;
 pub const KIND_TABLE: i32 = 109;
+pub const KIND_REF: i32 = 110;
 
 /// Rückgabe von `abap_rt_dyn_component`: Komponente gefunden.
 pub const COMPONENT_FOUND: i32 = 0;
@@ -94,6 +95,7 @@ impl RtDesc {
             TypeDesc::Str => "STRING".into(),
             TypeDesc::Struct { .. } => "structure".into(),
             TypeDesc::Table { .. } => "table".into(),
+            TypeDesc::Ref { target } => format!("REF TO {}", target.to_uppercase()),
         }
     }
 }
@@ -136,6 +138,7 @@ fn build(desc: &TypeDesc) -> Result<&'static RtDesc, String> {
             }
             (KIND_STRUCT, offset, out)
         }
+        TypeDesc::Ref { .. } => (KIND_REF, std::mem::size_of::<*mut u8>(), Vec::new()),
         TypeDesc::Table { row: line } => {
             row = Some(build(line)?);
             (
@@ -179,6 +182,10 @@ unsafe fn init(data: *mut u8, desc: &RtDesc) {
             for component in &desc.components {
                 init(data.add(component.offset), component.desc);
             }
+        }
+        // Initiale Referenz: null
+        TypeDesc::Ref { .. } => {
+            std::ptr::write_unaligned(data as *mut *mut u8, std::ptr::null_mut())
         }
         TypeDesc::Table { .. } => {
             let row_size = desc.row.map_or(1, |r| r.size) as u64;
@@ -309,6 +316,7 @@ pub fn same_shape(a: &TypeDesc, b: &TypeDesc) -> bool {
                     .all(|(x, y)| x.name.eq_ignore_ascii_case(&y.name) && same_shape(&x.ty, &y.ty))
         }
         (TypeDesc::Table { row: r1 }, TypeDesc::Table { row: r2 }) => same_shape(r1, r2),
+        (TypeDesc::Ref { target: t1 }, TypeDesc::Ref { target: t2 }) => t1.eq_ignore_ascii_case(t2),
         _ => false,
     }
 }
@@ -357,6 +365,103 @@ pub unsafe extern "C" fn abap_rt_data_create_str(name: *const RtStr) -> *mut Dat
         Some(s) => abap_rt_data_create(s.data.as_ptr(), s.data.len() as u64),
         None => std::ptr::null_mut(),
     }
+}
+
+/// Beschreibungen aus `abap_rt_data_create_shape`, gespeichert nach der Adresse der Konstante im Programm.
+fn built_shapes() -> MutexGuard<'static, HashMap<usize, &'static RtDesc>> {
+    static BUILT: OnceLock<Mutex<HashMap<usize, &'static RtDesc>>> = OnceLock::new();
+    BUILT
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// `CREATE DATA` mit einem Typ, den der Compiler kennt (Programmtyp, `LIKE`, `LENGTH`, `TYPE REF TO`, FR-032 Stufe 2):
+/// `json` ist seine Beschreibung (`TypeDesc`). Eine ungültige Beschreibung ist ein Laufzeitfehler.
+///
+/// # Safety
+/// `json` zeigt auf `len` Bytes UTF-8, die bis Programmende bestehen (Konstante im Programm).
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_data_create_shape(json: *const u8, len: u64) -> *mut DataObject {
+    if let Some(found) = built_shapes().get(&(json as usize)).copied() {
+        return allocate(found);
+    }
+    let bytes = std::slice::from_raw_parts(json, len as usize);
+    let desc = serde_json::from_slice::<TypeDesc>(bytes)
+        .map_err(|e| e.to_string())
+        .and_then(|desc| build(&desc))
+        .unwrap_or_else(|reason| fail(&format!("CREATE DATA failed: {reason}")));
+    built_shapes().insert(json as usize, desc);
+    allocate(desc)
+}
+
+/// Größte Länge eines Feldes vom Typ `c` oder `n` (wie in ABAP).
+const MAX_CHAR_LENGTH: i64 = 262_143;
+/// Größte Länge eines Feldes vom Typ `p` in Bytes.
+const MAX_PACKED_LENGTH: i64 = 16;
+
+/// Beschreibung eines eingebauten generischen Typs mit `LENGTH` und `DECIMALS` (-1: nicht angegeben). `None` bei
+/// einem anderen Typ oder einer ungültigen Angabe.
+fn sized(name: &str, length: i64, decimals: i64) -> Option<TypeDesc> {
+    let key = normalize(name);
+    if decimals >= 0 && key != "p" {
+        return None;
+    }
+    match key.as_str() {
+        "c" | "n" => {
+            let len = if length < 0 { 1 } else { length };
+            if !(1..=MAX_CHAR_LENGTH).contains(&len) {
+                return None;
+            }
+            Some(if key == "c" {
+                TypeDesc::Char { len: len as usize }
+            } else {
+                TypeDesc::Num { len: len as usize }
+            })
+        }
+        "p" => {
+            let bytes = if length < 0 { 8 } else { length };
+            if !(1..=MAX_PACKED_LENGTH).contains(&bytes) {
+                return None;
+            }
+            let digits = 2 * bytes - 1;
+            let scale = decimals.max(0);
+            if scale > digits {
+                return None;
+            }
+            Some(TypeDesc::Dec {
+                digits: digits as usize,
+                scale: scale as usize,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// `CREATE DATA dref TYPE c|n|p LENGTH len [DECIMALS dec]` mit Länge oder Typ zur Laufzeit. `length` und `decimals`
+/// sind -1, wenn nicht angegeben. Null bei einem Typ ohne Länge oder einer ungültigen Angabe; der Aufrufer löst dann
+/// `CX_SY_CREATE_DATA_ERROR` aus.
+///
+/// # Safety
+/// `name` zeigt auf `len` UTF-16-Einheiten oder ist null.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_data_create_sized(
+    name: *const u16,
+    len: u64,
+    length: i64,
+    decimals: i64,
+) -> *mut DataObject {
+    let text = String::from_utf16_lossy(crate::units(name, len));
+    let Some(desc) = sized(&text, length, decimals) else {
+        return std::ptr::null_mut();
+    };
+    let key = format!("{} length {length} decimals {decimals}", normalize(&text));
+    if let Some(found) = cache().get(&key).copied() {
+        return allocate(found);
+    }
+    let built = build(&desc).unwrap_or_else(|reason| fail(&reason));
+    cache().insert(key, built);
+    allocate(built)
 }
 
 /// Art eines Laufzeit-Tags (`KIND_*`), -1 für ein Tag des Codegens oder null.
@@ -504,6 +609,7 @@ pub unsafe extern "C" fn abap_rt_dyn_write(data: *const u8, tag: *const u8) {
             fail("WRITE of a structure created by CREATE DATA is not supported")
         }
         TypeDesc::Table { .. } => fail("WRITE of an internal table is not supported"),
+        TypeDesc::Ref { .. } => fail("WRITE of a reference is not supported"),
     }
 }
 
@@ -809,6 +915,44 @@ mod tests {
             abap_rt_dyn_clear(data, tag);
             assert_eq!(crate::abap_rt_table_count(handle), 0);
             assert!(abap_rt_dyn_row_tag(row_tag).is_null());
+        }
+    }
+
+    #[test]
+    fn sized_builtin_types() {
+        assert_eq!(sized("C", 37, -1), Some(TypeDesc::Char { len: 37 }));
+        assert_eq!(sized("n ", -1, -1), Some(TypeDesc::Num { len: 1 }));
+        assert_eq!(
+            sized("p", 5, 2),
+            Some(TypeDesc::Dec {
+                digits: 9,
+                scale: 2
+            })
+        );
+        assert_eq!(
+            sized("p", -1, -1),
+            Some(TypeDesc::Dec {
+                digits: 15,
+                scale: 0
+            })
+        );
+        assert_eq!(sized("i", 4, -1), None);
+        assert_eq!(sized("c", 0, -1), None);
+        assert_eq!(sized("c", 3, 1), None);
+        assert_eq!(sized("p", 17, -1), None);
+        assert_eq!(sized("p", 1, 2), None);
+    }
+
+    #[test]
+    fn shapes_from_the_codegen_create_references_and_structures() {
+        let json = b"{\"kind\":\"ref\",\"target\":\"lcl_a\"}";
+        // SAFETY: Konstante bis Programmende; Datenobjekt aus `allocate`.
+        unsafe {
+            let object = abap_rt_data_create_shape(json.as_ptr(), json.len() as u64);
+            let tag = (*object).tag as *const u8;
+            assert_eq!(abap_rt_dyn_kind(tag), KIND_REF);
+            assert!(std::ptr::read_unaligned((*object).data as *const *mut u8).is_null());
+            assert_eq!(runtime_tag(tag).unwrap().label(), "REF TO LCL_A");
         }
     }
 

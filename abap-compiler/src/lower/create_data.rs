@@ -33,6 +33,46 @@ fn builtin_types() -> [Ty; 7] {
 /// Namen eingebauter Typen, die `CREATE DATA ... TYPE name` statisch annimmt (Kleinschreibung).
 const BUILTIN_TYPE_NAMES: [&str; 7] = ["c", "n", "d", "t", "i", "p", "string"];
 
+/// Trennt `LENGTH ...` und `DECIMALS ...` vom Rest einer Typangabe.
+fn split_size(spec: &[Token]) -> (&[Token], &[Token]) {
+    match spec
+        .iter()
+        .position(|t| t.is_word("LENGTH") || t.is_word("DECIMALS"))
+    {
+        Some(index) => (&spec[..index], &spec[index..]),
+        None => (spec, &[]),
+    }
+}
+
+/// Ausdrücke hinter `LENGTH` und `DECIMALS` (in beliebiger Reihenfolge).
+fn size_exprs(size: &[Token], line: usize) -> Result<(Option<Expr>, Option<Expr>), CompileError> {
+    let mut length = None;
+    let mut decimals = None;
+    let mut index = 0;
+    while index < size.len() {
+        let keyword = &size[index];
+        let end = size[index + 1..]
+            .iter()
+            .position(|t| t.is_word("LENGTH") || t.is_word("DECIMALS"))
+            .map_or(size.len(), |p| index + 1 + p);
+        let operand = &size[index + 1..end];
+        if operand.is_empty() {
+            return err(
+                line,
+                format!("{} expects a value", keyword.text.to_uppercase()),
+            );
+        }
+        let value = parse_expr(operand, line)?;
+        if keyword.is_word("LENGTH") {
+            length = Some(value);
+        } else {
+            decimals = Some(value);
+        }
+        index = end;
+    }
+    Ok((length, decimals))
+}
+
 fn is_create_data(statement: &Statement) -> bool {
     statement.tokens.len() >= 2
         && statement.tokens[0].is_word("CREATE")
@@ -98,6 +138,8 @@ pub(super) fn builtin_classes(prog: &Program, globals: &[AbapClass]) -> Vec<Abap
 fn comparable(ty: Ty) -> bool {
     match ty {
         Ty::Int | Ty::Char(..) | Ty::Date | Ty::Str | Ty::Packed { .. } | Ty::Struct(_) => true,
+        // Objektreferenz (Stufe 2, `TYPE REF TO`); nur aus Deklarationen, nicht jede Klasse des Programms
+        Ty::Ref(_) | Ty::Iface(_) => true,
         // Interne Tabelle (Stufe 2): vergleichbar, wenn der Zeilentyp es ist
         Ty::Table(row) => !matches!(row, Elem::External(_)) && comparable(row.ty()),
         _ => false,
@@ -137,8 +179,28 @@ pub(super) fn candidates(
     let mut named: Vec<(&String, &Ty)> = names.iter().collect();
     named.sort_by(|a, b| a.0.cmp(b.0));
     for (_, ty) in named {
-        push_with_components(*ty, structs, &mut out);
+        // Klassen und Interfaces stehen als Referenz im Namensverzeichnis; sie zählen nur, wenn deklariert
+        if !matches!(ty, Ty::Ref(_) | Ty::Iface(_)) {
+            push_with_components(*ty, structs, &mut out);
+        }
     }
+    out
+}
+
+/// Typen des Programms für dynamische Namen (`CREATE DATA ... TYPE (name)`, Stufe 2): alle Typnamen außer DDIC-Typen
+/// des Projekts (die stehen in der Typtabelle des Projekts) und Klassen oder Interfaces. In fester Reihenfolge.
+pub(super) fn program_types(
+    names: &HashMap<String, Ty>,
+    ddic_type_names: &std::collections::BTreeSet<String>,
+) -> Vec<(String, Ty)> {
+    let mut out: Vec<(String, Ty)> = names
+        .iter()
+        .filter(|(name, ty)| {
+            !ddic_type_names.contains(*name) && !matches!(ty, Ty::Ref(_) | Ty::Iface(_))
+        })
+        .map(|(name, ty)| (name.clone(), *ty))
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
     out
 }
 
@@ -160,8 +222,13 @@ impl Lowerer {
         }
     }
 
-    /// `CREATE DATA dref TYPE (name)` oder `CREATE DATA dref TYPE name`. Andere Formen (`LIKE`, `TYPE TABLE OF`,
-    /// `TYPE REF TO`, `LENGTH`, ...) bleiben eine externe Operation wie vor FR-032.
+    /// `CREATE DATA`. Formen:
+    ///
+    /// - `TYPE (name)`, `TYPE [STANDARD] TABLE OF (name)`: Name zur Laufzeit (eingebaut, Programmtyp, DDIC).
+    /// - `TYPE (name) LENGTH len [DECIMALS dec]` und `TYPE c|n|p LENGTH len` mit Länge aus einer Variablen: zur Laufzeit.
+    /// - `TYPE name` und `TYPE [STANDARD] TABLE OF name` mit eingebautem oder DDIC-Typ: Name zur Laufzeit wie in Stufe 1.
+    /// - jede andere statische Typangabe (`TYPES`, `LENGTH`/`DECIMALS` mit Zahl, `REF TO`, Tabelle eines Programmtyps)
+    ///   und `LIKE dobj`: Typ zur Übersetzungszeit (`shape`).
     pub(super) fn lower_create_data(
         &mut self,
         toks: &[Token],
@@ -169,77 +236,114 @@ impl Lowerer {
         out: &mut Vec<Stmt>,
     ) -> Result<(), CompileError> {
         self.create_data = true;
-        let external = |out: &mut Vec<Stmt>| {
-            out.push(Stmt::ExternalOperation {
-                name: "create_data".into(),
-                line,
-            });
-            Ok(())
-        };
         let Some(dref) = toks.get(2).filter(|t| t.kind == Kind::Word) else {
             return err(line, "CREATE DATA expects a reference name");
         };
-        if !toks.get(3).is_some_and(|t| t.is_word("TYPE")) {
-            return external(out);
-        }
-        let mut rest = &toks[4..];
-        // TYPE [STANDARD] TABLE OF name (Stufe 2)
-        if rest.first().is_some_and(|t| t.is_word("STANDARD")) {
-            rest = &rest[1..];
-        }
-        let table = rest.len() > 2 && rest[0].is_word("TABLE") && rest[1].is_word("OF");
-        if table {
-            rest = &rest[2..];
-        }
-        let name = match rest {
-            // TYPE (name): Literal oder Variable in Klammern
-            [open, inner @ .., close]
-                if open.is_punct("(") && close.is_punct(")") && inner.len() == 1 =>
-            {
-                parse_expr(inner, line)?
-            }
-            [single] if single.kind == Kind::Word => {
-                let type_name = word(single);
-                if type_name.eq_ignore_ascii_case("TABLE") || type_name.eq_ignore_ascii_case("REF")
-                {
-                    return external(out);
-                }
-                Expr::Lit(self.static_create_type(&type_name, line)?)
-            }
-            _ => return external(out),
+        let dref = word(dref);
+        let mut stmt = Stmt::CreateData {
+            dref,
+            name: Expr::Lit(String::new()),
+            table: false,
+            shape: None,
+            length: None,
+            decimals: None,
+            line,
         };
-        out.push(Stmt::CreateData {
-            dref: word(dref),
+        let Stmt::CreateData {
             name,
             table,
-            line,
-        });
+            shape,
+            length,
+            decimals,
+            ..
+        } = &mut stmt
+        else {
+            unreachable!("CreateData was built above");
+        };
+        match toks.get(3) {
+            Some(t) if t.is_word("LIKE") => {
+                let ty = self.ty_of_like(&toks[4..], line)?;
+                *shape = Some(ty);
+            }
+            Some(t) if t.is_word("TYPE") && !toks.get(4).is_some_and(|t| t.is_word("HANDLE")) => {
+                let spec = &toks[4..];
+                let (head, size) = split_size(spec);
+                let mut head = head;
+                if head.first().is_some_and(|t| t.is_word("STANDARD")) {
+                    head = &head[1..];
+                }
+                *table = head.len() > 2 && head[0].is_word("TABLE") && head[1].is_word("OF");
+                if *table {
+                    head = &head[2..];
+                }
+                let (size_length, size_decimals) = size_exprs(size, line)?;
+                // Eingebauter Typ mit LENGTH/DECIMALS immer über die Laufzeit: `p` mit Nachkommastellen bildet `ty_of`
+                // nicht ab (gepackte Zahlen kommen dort nur aus dem DDIC)
+                let builtin_sized = !size.is_empty()
+                    && matches!(head, [single] if BUILTIN_TYPE_NAMES.contains(&word(single).as_str()));
+                if *table && builtin_sized {
+                    return err(
+                        line,
+                        "CREATE DATA ... TABLE OF with LENGTH or DECIMALS is not supported yet",
+                    );
+                }
+                match head {
+                    // TYPE (name): Literal oder Variable in Klammern
+                    [open, inner @ .., close]
+                        if open.is_punct("(") && close.is_punct(")") && inner.len() == 1 =>
+                    {
+                        *name = parse_expr(inner, line)?;
+                        *length = size_length;
+                        *decimals = size_decimals;
+                    }
+                    [single] if single.kind == Kind::Word && builtin_sized => {
+                        *name = Expr::Lit(word(single).to_uppercase());
+                        *length = size_length;
+                        *decimals = size_decimals;
+                    }
+                    [single] if single.kind == Kind::Word && size.is_empty() => {
+                        let type_name = word(single);
+                        if let Some(message) = self.ddic_unsupported.get(&type_name) {
+                            return err(line, message.clone());
+                        }
+                        if BUILTIN_TYPE_NAMES.contains(&type_name.as_str())
+                            || self.ddic_type_names.contains(&type_name)
+                        {
+                            *name = Expr::Lit(type_name.to_uppercase());
+                        } else if self.names.contains_key(&type_name)
+                            || self.names.contains_key(&self.qualified_type(&type_name))
+                        {
+                            *shape = Some(self.ty_of(spec, line)?);
+                            *table = false;
+                        } else {
+                            return err(line, format!("Type '{type_name}' is not defined"));
+                        }
+                    }
+                    _ => {
+                        *shape = Some(self.ty_of(spec, line)?);
+                        *table = false;
+                    }
+                }
+                if *table && (length.is_some() || decimals.is_some()) {
+                    return err(
+                        line,
+                        "CREATE DATA ... TABLE OF with LENGTH or DECIMALS from a variable is not supported yet",
+                    );
+                }
+            }
+            _ => {
+                out.push(Stmt::ExternalOperation {
+                    name: "create_data".into(),
+                    line,
+                });
+                return Ok(());
+            }
+        }
+        if let Some(ty) = *shape {
+            self.note_declared_type(ty);
+        }
+        out.push(stmt);
         Ok(())
-    }
-
-    /// Prüft einen statischen Typnamen für `CREATE DATA` und liefert ihn in Großbuchstaben. Erlaubt sind eingebaute
-    /// Typen und DDIC-Typen; ein Programmtyp (`TYPES`) ist in Stufe 1 nicht unterstützt.
-    fn static_create_type(&self, type_name: &str, line: usize) -> Result<String, CompileError> {
-        if BUILTIN_TYPE_NAMES.contains(&type_name) {
-            return Ok(type_name.to_uppercase());
-        }
-        if let Some(message) = self.ddic_unsupported.get(type_name) {
-            return err(line, message.clone());
-        }
-        if self.ddic_type_names.contains(type_name) {
-            return Ok(type_name.to_uppercase());
-        }
-        if self.names.contains_key(type_name)
-            || self.names.contains_key(&self.qualified_type(type_name))
-        {
-            return err(
-                line,
-                format!(
-                    "CREATE DATA with the program type '{type_name}' is not supported yet (only built-in and DDIC types)"
-                ),
-            );
-        }
-        err(line, format!("Type '{type_name}' is not defined"))
     }
 
     /// `ASSIGN dref->* TO <fs>`. `None`, wenn die Anweisung keine Dereferenzierung ist.
@@ -293,22 +397,70 @@ mod tests {
     }
 
     #[test]
-    fn program_type_is_not_supported_yet() {
-        let errors = parse_source(
-            "TYPES ty_x TYPE i.\nDATA dref TYPE REF TO data.\nCREATE DATA dref TYPE ty_x.",
-        )
-        .unwrap_err();
+    fn program_types_like_and_literal_length_are_known_at_compile_time() {
+        let shape = |src: &str| match first_create(src) {
+            Stmt::CreateData { shape, .. } => shape,
+            _ => unreachable!(),
+        };
+        let head = "DATA dref TYPE REF TO data.\nTYPES ty_x TYPE i.\nDATA x TYPE c LENGTH 4.\n";
+        assert_eq!(
+            shape(&format!("{head}CREATE DATA dref TYPE ty_x.")),
+            Some(Ty::Int)
+        );
+        assert_eq!(
+            shape(&format!("{head}CREATE DATA dref LIKE x.")),
+            Some(Ty::Char(4, crate::lower::CharKind::C))
+        );
+        // Eingebauter Typ mit LENGTH: zur Laufzeit, auch mit Zahl
+        assert_eq!(
+            shape(&format!("{head}CREATE DATA dref TYPE c LENGTH 37.")),
+            None
+        );
+        assert_eq!(
+            shape(&format!(
+                "{head}CREATE DATA dref TYPE STANDARD TABLE OF ty_x."
+            )),
+            Some(Ty::Table(crate::lower::Elem::Int))
+        );
+    }
+
+    #[test]
+    fn length_from_a_variable_is_evaluated_at_runtime() {
+        let stmt = first_create(
+            "DATA dref TYPE REF TO data.\nDATA len TYPE i.\nCREATE DATA dref TYPE p LENGTH len DECIMALS 2.",
+        );
+        let Stmt::CreateData {
+            name,
+            shape,
+            length,
+            decimals,
+            ..
+        } = stmt
+        else {
+            unreachable!()
+        };
+        assert_eq!(name, Expr::Lit("P".into()));
+        assert_eq!(shape, None);
+        assert_eq!(length, Some(Expr::Var("len".into())));
+        assert_eq!(decimals, Some(Expr::Int(2)));
+    }
+
+    #[test]
+    fn unknown_static_type_is_a_compile_error() {
+        let errors = parse_source("DATA dref TYPE REF TO data.\nCREATE DATA dref TYPE ty_nope.")
+            .unwrap_err();
         assert!(
-            errors[0].message.contains("program type 'ty_x'"),
+            errors[0].message.contains("Type 'ty_nope' is not defined"),
             "{errors:?}"
         );
     }
 
     #[test]
     fn other_forms_stay_external_operations() {
-        let ir =
-            parse_source("DATA dref TYPE REF TO data.\nDATA x TYPE i.\nCREATE DATA dref LIKE x.")
-                .unwrap();
+        let ir = parse_source(
+            "DATA dref TYPE REF TO data.\nDATA h TYPE i.\nCREATE DATA dref TYPE HANDLE h.",
+        )
+        .unwrap();
         let external = ir
             .stmts
             .iter()

@@ -67,8 +67,8 @@ pub unsafe fn read(data: *const u8, desc: &TypeDesc) -> Result<Value, String> {
                 kind: TextKind::Str,
             }
         }
-        TypeDesc::Struct { .. } | TypeDesc::Table { .. } => {
-            return Err("structures and tables cannot be converted".into())
+        TypeDesc::Struct { .. } | TypeDesc::Table { .. } | TypeDesc::Ref { .. } => {
+            return Err("structures, tables and references cannot be converted".into())
         }
     })
 }
@@ -97,8 +97,10 @@ pub unsafe fn write(data: *mut u8, desc: &TypeDesc, value: &Value) -> Result<(),
             }));
             std::ptr::write_unaligned(data as *mut *mut RtStr, handle);
         }
-        TypeDesc::Struct { .. } | TypeDesc::Table { .. } => {
-            return Err("structures and tables cannot be assigned an elementary value".into())
+        TypeDesc::Struct { .. } | TypeDesc::Table { .. } | TypeDesc::Ref { .. } => {
+            return Err(
+                "structures, tables and references cannot be assigned an elementary value".into(),
+            )
         }
     }
     Ok(())

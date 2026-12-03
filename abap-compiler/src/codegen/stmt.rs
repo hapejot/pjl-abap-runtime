@@ -272,9 +272,26 @@ impl<'ctx> Codegen<'ctx> {
             Stmt::RaiseFunction { code, line } => self.emit_raise_function(*code, *line),
             Stmt::CreateData {
                 dref,
+                shape: Some(ty),
+                line,
+                ..
+            } => self.emit_create_data_shape(dref, *ty, *line),
+            Stmt::CreateData {
+                dref,
+                name,
+                length,
+                decimals,
+                line,
+                ..
+            } if length.is_some() || decimals.is_some() => {
+                self.emit_create_data_sized(dref, name, length.as_ref(), decimals.as_ref(), *line)
+            }
+            Stmt::CreateData {
+                dref,
                 name,
                 table,
                 line,
+                ..
             } => self.emit_create_data(dref, name, *table, *line),
             Stmt::AssignDeref { fs, dref, line } => self.emit_assign_deref(fs, dref, *line),
             Stmt::AssignComponentDyn {

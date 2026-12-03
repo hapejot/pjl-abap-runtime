@@ -166,6 +166,11 @@ pub enum Stmt {
         name: Expr,
         /// `TYPE [STANDARD] TABLE OF name`: Tabelle mit dem Zeilentyp `name` (Stufe 2)
         table: bool,
+        /// Typ zur Übersetzungszeit (Programmtyp, `LIKE`, `LENGTH` mit Zahl, `REF TO`); dann gilt `name` nicht (Stufe 2)
+        shape: Option<Ty>,
+        /// `LENGTH` und `DECIMALS` aus Ausdrücken zur Laufzeit (Stufe 2)
+        length: Option<Expr>,
+        decimals: Option<Expr>,
         line: usize,
     },
     /// `ASSIGN dref->* TO <fs>` (FR-032). Initiale Referenz: `SY-SUBRC` 4, das Feldsymbol bleibt.
@@ -695,6 +700,10 @@ pub struct Ir {
     /// Typwelt für Daten aus `CREATE DATA` (FR-032): Typen, deren Zweig der Codegen für ein Laufzeit-Tag gleichen
     /// Aufbaus wählt. Leer, wenn das Programm kein `CREATE DATA` enthält; dann bleibt der Code wie ohne FR-032.
     pub dyn_candidates: Vec<Ty>,
+    /// Typen des Programms (`TYPES`) für dynamische Namen in `CREATE DATA` (FR-032, Stufe 2): Name in Kleinbuchstaben
+    /// (bei Klassen `klasse=>typ`) und Typ. Der Codegen registriert sie vor der Typtabelle des Projekts. Leer ohne
+    /// `CREATE DATA`.
+    pub program_types: Vec<(String, Ty)>,
 }
 
 /// Variable mit einer Konvertierungsklasse aus der Domäne (FR-005 Stufe 2). `name` und `class` in Kleinschreibung.

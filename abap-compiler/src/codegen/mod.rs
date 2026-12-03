@@ -263,6 +263,9 @@ struct Rt<'ctx> {
     data_create_table_str: FunctionValue<'ctx>,
     dyn_row_tag: FunctionValue<'ctx>,
     dyn_table_append_initial: FunctionValue<'ctx>,
+    /// Programmtypen, `LIKE`, `LENGTH` (FR-032, Stufe 2)
+    data_create_shape: FunctionValue<'ctx>,
+    data_create_sized: FunctionValue<'ctx>,
     dyn_name_eq: FunctionValue<'ctx>,
     str_units: FunctionValue<'ctx>,
     external_call: FunctionValue<'ctx>,
@@ -642,6 +645,14 @@ impl<'ctx> Codegen<'ctx> {
             dyn_table_append_initial: f(
                 "abap_rt_dyn_table_append_initial",
                 ptrt.fn_type(&[ptrt.into(), ptrt.into()], false),
+            ),
+            data_create_shape: f(
+                "abap_rt_data_create_shape",
+                ptrt.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
+            data_create_sized: f(
+                "abap_rt_data_create_sized",
+                ptrt.fn_type(&[ptrt.into(), i64t.into(), i64t.into(), i64t.into()], false),
             ),
             dyn_name_eq: f(
                 "abap_rt_dyn_name_eq",
@@ -1323,7 +1334,9 @@ impl<'ctx> Codegen<'ctx> {
         self.flush_inits()?;
 
         self.builder.position_at_end(body);
-        // Typtabelle vor allen anderen Prolog-Schritten, damit die Laufzeit sie beim Start kennt (FR-030, Stufe 3a)
+        // Typtabellen vor allen anderen Prolog-Schritten, damit die Laufzeit sie beim Start kennt (FR-030, Stufe 3a).
+        // Programmtypen zuerst: dynamische Namen finden lokale Typen vor dem DDIC (FR-032, Stufe 2)
+        self.emit_program_types(&ir.program_types)?;
         self.emit_type_table(ir)?;
         self.emit_pending_values()?;
         if let Some(file) = &ir.screens {

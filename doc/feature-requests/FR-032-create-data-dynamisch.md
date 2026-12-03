@@ -1,7 +1,7 @@
 # FR-032: `CREATE DATA` mit Typname (voll dynamisch)
 
-Status: Stufe 1 umgesetzt (2026-12-03), Stufe 2 in Arbeit: Teil 1 (Laufzeittypen ohne Gegenstück) und Teil 2
-(Tabellen) umgesetzt. Siehe
+Status: Stufe 1 umgesetzt (2026-12-03), Stufe 2 in Arbeit: Teile 1 bis 3 (Laufzeittypen ohne Gegenstück, Tabellen,
+Programmtypen und Zusätze) umgesetzt, Teil 4 (Datenreferenzen) offen. Siehe
 „Umsetzung Stufe 1“, „Umsetzung Stufe 2“ und `doc/sprache.md`, Abschnitt 5x.
 Beispiel: keines direkt.
 Stelle im Beispiel: keine.
@@ -99,9 +99,8 @@ Festlegung des Nutzers (2026-12-03): alle vier Teile, in dieser Reihenfolge, je 
 - Teil 1 (umgesetzt): Anweisungen auf Laufzeittypen ohne gleichen Typ im Programm (Zuweisung, Vergleich, Rechnung).
 - Teil 2 (umgesetzt): `CREATE DATA ... TYPE TABLE OF (name)`, Tabellentypen, `LOOP`/`APPEND`/`READ` über ein
   Feldsymbol.
-- `LIKE`, `TYPE REF TO`, `LENGTH`, `DECIMALS`.
-- Programmtypen (`TYPES`) als Name, auch dynamisch.
-- `dref->*` direkt in Ausdrücken, `dref->komp`, Zuweisung von Datenreferenzen, `GET REFERENCE`, `REF #( )`.
+- Teil 3 (umgesetzt): `LIKE`, `TYPE REF TO`, `LENGTH`, `DECIMALS`; Programmtypen (`TYPES`) als Name, auch dynamisch.
+- Teil 4: `dref->*` direkt in Ausdrücken, `dref->komp`, Zuweisung von Datenreferenzen, `GET REFERENCE`, `REF #( )`.
 - `CATCH cx_root` fängt `CX_SY_CREATE_DATA_ERROR` nicht (bestehende Grenze: nur eine externe Oberklasse).
 
 ## C-ABI (Stufe 1)
@@ -210,3 +209,30 @@ Kleinschreibung, für `ASSIGN COMPONENT` auf feste Strukturen) und `abap_rt_str_
   (`lower/create_data.rs`), `loop_and_read_into_an_untyped_field_symbol_compile`,
   `loop_over_a_dynamic_table_with_other_field_symbols_in_the_body_compiles` (`codegen/create_data.rs`). Akzeptanzfall
   `m54_create_data_table` (eingebauter Zeilentyp, DDIC-Struktur als Zeile, DDIC-Tabellentyp).
+
+### Teil 3: Programmtypen und Zusätze (2026-12-03)
+
+- **Lowering:** `Stmt::CreateData` hat `shape: Option<Ty>` (Typ zur Übersetzungszeit) sowie `length` und `decimals`
+  (Ausdrücke zur Laufzeit). `LIKE dobj` geht über `ty_of_like`. Statische Typangaben, die weder ein eingebauter noch
+  ein DDIC-Typ sind (Programmtyp, `REF TO`, Tabelle eines Programmtyps), gehen über `ty_of`, also dieselbe Auflösung
+  wie bei `DATA`. Eingebaute Typen mit `LENGTH`/`DECIMALS` gehen immer über die Laufzeit, auch mit Zahlen: `ty_of`
+  bildet `p` mit Nachkommastellen nicht ab (siehe Beobachtung). `TYPE HANDLE` bleibt eine externe Operation.
+  `Ir::program_types` enthält die Typnamen des Programms ohne DDIC-Typen, Klassen und Interfaces.
+- **Laufzeit:** `TypeDesc::Ref { target }` (Referenz, nur für Typen des Programms; 8 Bytes, initial null, Art
+  `KIND_REF` 110). Neue Funktionen:
+
+  | Funktion | Signatur | Bedeutung |
+  |---|---|---|
+  | `abap_rt_data_create_shape` | `(json: *const u8, len: u64) -> *mut DataObject` | Datenobjekt aus der Beschreibung des Codegens |
+  | `abap_rt_data_create_sized` | `(name, len, length: i64, decimals: i64) -> *mut DataObject` | `c`/`n`/`p` mit Länge zur Laufzeit; -1: nicht angegeben; null: ungültig |
+
+- **Codegen:** Die Programmtypen kommen als eigene Typtabelle (`abap_program_types`) in den Prolog, registriert vor der
+  Typtabelle des Projekts. Damit findet `CREATE DATA ... TYPE (name)` lokale Typen vor dem DDIC. `shape_of` beschreibt
+  Objekt- und Datenreferenzen. Objektreferenzen gehören zur Typwelt, wenn sie deklariert sind (nicht jede Klasse).
+- **Akzeptanzfälle:** `m54_create_data_program_types` (neu). `m54_error_create_data_program_type` ist umbenannt in
+  `m54_error_create_data_unknown_type`: Ein Programmtyp ist kein Fehler mehr, ein unbekannter statischer Name schon.
+- **Beobachtung (nicht Teil von FR-032):** `DATA x TYPE p LENGTH 6 DECIMALS 2` und `TYPES ... TYPE p ...` werden im
+  Lowering als `i` abgebildet; gepackte Zahlen gibt es dort nur aus dem DDIC. `x = '12.34'` ist deshalb ein
+  Übersetzungsfehler („Text cannot be assigned to an integer field“).
+- **Grenzen:** `TABLE OF` mit `LENGTH`/`DECIMALS`, `TYPE HANDLE`, Typaliase auf Referenzen (`TYPES r TYPE REF TO x`)
+  als dynamischer Name.

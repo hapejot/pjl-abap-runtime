@@ -73,6 +73,9 @@ pub enum TypeDesc {
     },
     /// Standardtabelle mit ihrem Zeilentyp
     Table { row: Box<TypeDesc> },
+    /// Referenz (`TYPE REF TO`): `data` oder der Name einer Klasse oder eines Interfaces in Kleinbuchstaben. Nur für
+    /// Typen des Programms (FR-032, Stufe 2); das DDIC liefert keine Referenzen.
+    Ref { target: String },
 }
 
 impl TypeDesc {
@@ -85,7 +88,7 @@ impl TypeDesc {
             TypeDesc::Int4 => Some(INT4_DIGITS),
             TypeDesc::Dec { digits, .. } => Some(*digits),
             TypeDesc::Struct { width, .. } => Some(*width),
-            TypeDesc::Str | TypeDesc::Table { .. } => None,
+            TypeDesc::Str | TypeDesc::Table { .. } | TypeDesc::Ref { .. } => None,
         }
     }
 

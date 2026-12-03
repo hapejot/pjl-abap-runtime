@@ -1,0 +1,8 @@
+abc
+abcdef
+abcde
+007
+2.3
+12.35-
+length 0 rejected
+         5
