@@ -5,19 +5,26 @@
 //! Compiler schreibt alle DDIC-Typen des Projekts als JSON in das Programm, und der Prolog ruft
 //! `abap_rt_type_register` auf. Die Beschreibungen sind dort schon aufgelöst; die Laufzeit löst nichts neu auf.
 //!
-//! Die Ordner-Quelle (Stufe 3b, nicht umgesetzt) implementiert denselben Trait und liest abapGit-XML aus dem DDIC-Ordner.
-//! Sie liefert dieselbe `TypeDesc`. Eine ABAP-Anweisung, die diese Beschreibung nutzt, gibt es in dieser Stufe nicht.
+//! Die Ordner-Quelle (`FolderSource`, Stufe 3b) implementiert denselben Trait und liest abapGit-XML aus dem DDIC-Ordner,
+//! den die Konfigurationsdatei im Abschnitt `[ddic]` nennt (`sql::config`). Sie wird nach der eingebetteten Tabelle
+//! abgefragt und liefert nur Namen, die dort fehlen. Eine ABAP-Anweisung, die diese Beschreibung nutzt, gibt es noch nicht.
 //!
 //! Längen sind Zeichen (`char`, `num`, `date`, `time`) bzw. Stellen (`dec`, `int4`). Bytelängen gibt es nicht (FR-031).
 //!
 //! Diagnose: Ist die Umgebungsvariable `ABAPRT_TYPE_INFO=<name>` gesetzt, schreibt das Programm nach der Registrierung die
 //! Beschreibung des Typs auf stderr. Ohne die Variable gibt es kein Verhalten.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
+
+use crate::ddic;
+use crate::sql::config;
+use crate::types::{AbapType, DirSource, TypeCatalog, TypeError};
 
 /// Version des Tabellenformats. Der Compiler schreibt sie, die Laufzeit prüft sie.
 pub const TABLE_VERSION: u32 = 1;
@@ -80,6 +87,42 @@ impl TypeDesc {
             TypeDesc::Struct { width, .. } => Some(*width),
             TypeDesc::Str | TypeDesc::Table { .. } => None,
         }
+    }
+
+    /// Beschreibung eines aufgelösten Typs. `None` für Typen ohne Beschreibung (INT1, INT2, INT8) und für Strukturen oder
+    /// Tabellen, die einen solchen Typ enthalten. Die Abbildung ist Serialisierung, keine Auflösung. Der Compiler
+    /// (eingebettete Tabelle) und die Ordner-Quelle nutzen dieselbe Abbildung.
+    pub fn from_abap(ty: &AbapType) -> Option<TypeDesc> {
+        Some(match ty {
+            AbapType::Char(len) => TypeDesc::Char { len: *len },
+            AbapType::Num(len) => TypeDesc::Num { len: *len },
+            AbapType::Date => TypeDesc::Date,
+            AbapType::Time => TypeDesc::Time,
+            AbapType::Int4 => TypeDesc::Int4,
+            AbapType::Dec { digits, scale } => TypeDesc::Dec {
+                digits: *digits,
+                scale: *scale,
+            },
+            AbapType::Str => TypeDesc::Str,
+            AbapType::Struct(layout) => {
+                let mut components = Vec::with_capacity(layout.fields().len());
+                for field in layout.fields() {
+                    components.push(Component {
+                        name: field.name.clone(),
+                        offset: field.offset,
+                        ty: TypeDesc::from_abap(&field.ty)?,
+                    });
+                }
+                TypeDesc::Struct {
+                    width: layout.width(),
+                    components,
+                }
+            }
+            AbapType::Table(row) => TypeDesc::Table {
+                row: Box::new(TypeDesc::from_abap(row)?),
+            },
+            AbapType::Int1 | AbapType::Int2 | AbapType::Int8 => return None,
+        })
     }
 }
 
@@ -170,6 +213,88 @@ impl TypeSource for EmbeddedSource {
     }
 }
 
+/// Ordner-Quelle (Stufe 3b): liest abapGit-XML (TABL, DTEL, DOMA, TTYP) aus einem DDIC-Ordner über `ddic::dir_files` und
+/// `ddic::from_files`. Auflösung und Cache leistet der Katalog (`types::TypeCatalog`), die Abbildung `TypeDesc::from_abap`.
+///
+/// Der Ordner wird beim ersten Zugriff gelesen, nicht bei der Erzeugung. Ein fehlender oder kaputter Ordner wirkt damit
+/// nur auf Abfragen, die die eingebettete Tabelle nicht beantwortet. Das Ergebnis des Lesens, auch ein Fehler, bleibt
+/// gespeichert. Eine Änderung der Dateien wirkt erst in einem neuen Lauf.
+pub struct FolderSource {
+    dir: PathBuf,
+    catalog: OnceCell<Result<TypeCatalog<DirSource>, String>>,
+}
+
+impl FolderSource {
+    /// Quelle für einen Ordner. Der Ordner wird hier nicht gelesen.
+    pub fn new(dir: PathBuf) -> FolderSource {
+        FolderSource {
+            dir,
+            catalog: OnceCell::new(),
+        }
+    }
+
+    /// Liest den Ordner wie `ddic::load_dir`, prüft aber jede Datei vorab (siehe `check_file`). Fehler nennen den Pfad.
+    fn load(dir: &Path) -> Result<TypeCatalog<DirSource>, String> {
+        let files = ddic::dir_files(dir)?;
+        for (path, text) in &files {
+            check_file(path, text)?;
+        }
+        let loaded = ddic::from_files(&files);
+        Ok(TypeCatalog::new(DirSource::new(dir.to_path_buf(), loaded)))
+    }
+}
+
+/// Mindestprüfung einer DDIC-Datei des Ordners: Der Kopfblock der Art mit dem Namen muss vorhanden sein. Das fängt
+/// abgeschnittene und fremde Dateien ab, die `ddic::from_files` sonst still überliest. Eine vollständige XML-Prüfung gibt
+/// es nicht, weil das Projekt keinen XML-Parser hat.
+fn check_file(path: &str, text: &str) -> Result<(), String> {
+    let (tag, field) = if path.ends_with(".tabl.xml") {
+        ("DD02V", "TABNAME")
+    } else if path.ends_with(".dtel.xml") {
+        ("DD04V", "ROLLNAME")
+    } else if path.ends_with(".doma.xml") {
+        ("DD01V", "DOMNAME")
+    } else if path.ends_with(".ttyp.xml") {
+        ("DD40V", "TYPENAME")
+    } else {
+        // `ddic::dir_files` gibt nur DDIC-Dateien weiter.
+        return Ok(());
+    };
+    let named = ddic::xml_blocks(text, tag)
+        .first()
+        .and_then(|block| ddic::xml_value(block, field));
+    match named {
+        Some(_) => Ok(()),
+        None => Err(format!(
+            "{path}: invalid DDIC file, no {tag} block with {field}"
+        )),
+    }
+}
+
+fn source_error(e: TypeError) -> TypeInfoError {
+    TypeInfoError::Source(e.to_string())
+}
+
+impl TypeSource for FolderSource {
+    fn describe(&self, name: &str) -> Result<Option<TypeDesc>, TypeInfoError> {
+        let loaded = self.catalog.get_or_init(|| FolderSource::load(&self.dir));
+        let catalog = loaded
+            .as_ref()
+            .map_err(|reason| TypeInfoError::Source(reason.clone()))?;
+        let key = name.to_lowercase();
+        if catalog.kind_of(&key).map_err(source_error)?.is_none() {
+            return Ok(None);
+        }
+        // Der Name ist im Ordner, also darf er nicht als „not found“ enden: Ein nicht abbildbarer Typ ist ein Fehler.
+        let ty = catalog.resolve(&key).map_err(source_error)?;
+        TypeDesc::from_abap(&ty).map(Some).ok_or_else(|| {
+            TypeInfoError::Source(format!(
+                "type '{key}' has no description in the runtime format"
+            ))
+        })
+    }
+}
+
 /// Geordnete Liste von Quellen. Die erste Quelle, die den Namen kennt, gewinnt. Ein Fehler einer Quelle wird
 /// weitergereicht und beendet die Suche.
 #[derive(Default)]
@@ -216,9 +341,44 @@ pub fn register_embedded(text: &str) -> Result<(), TypeInfoError> {
     Ok(())
 }
 
-/// Beschreibung eines Namens aus der globalen Registry.
+/// Zustand der Ordner-Quelle in der globalen Abfrage. `Unread` bis zur ersten Abfrage, die die Konfiguration liest.
+enum FolderSlot {
+    Unread,
+    /// Kein `[ddic]` in der Konfiguration (oder keine Konfigurationsdatei): keine Ordner-Quelle, kein Fehler.
+    Off,
+    On(Box<FolderSource>),
+    /// Die Konfigurationsdatei kann nicht gelesen oder geprüft werden. Der Text ist der Grund.
+    Failed(String),
+}
+
+static FOLDER: Mutex<FolderSlot> = Mutex::new(FolderSlot::Unread);
+
+fn folder() -> MutexGuard<'static, FolderSlot> {
+    FOLDER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Beschreibung eines Namens aus der globalen Abfrage: zuerst die eingebettete Tabelle, dann der Ordner aus dem Abschnitt
+/// `[ddic]` der Konfiguration. Die Konfiguration wird bei der ersten Abfrage gelesen, nicht beim Start. So gilt die
+/// Ordner-Quelle auch für Programme ohne eingebettete Tabelle. Ein Fehler des Ordners oder der Konfiguration erreicht nur
+/// Namen, die die Tabelle nicht kennt.
 pub fn describe(name: &str) -> Result<Option<TypeDesc>, TypeInfoError> {
-    registry().describe(name)
+    let embedded = registry().describe(name)?;
+    if embedded.is_some() {
+        return Ok(embedded);
+    }
+    let mut slot = folder();
+    if matches!(*slot, FolderSlot::Unread) {
+        *slot = match config::load_ddic_dir() {
+            Ok(Some(dir)) => FolderSlot::On(Box::new(FolderSource::new(dir))),
+            Ok(None) => FolderSlot::Off,
+            Err(reason) => FolderSlot::Failed(reason),
+        };
+    }
+    match &*slot {
+        FolderSlot::On(source) => source.describe(name),
+        FolderSlot::Failed(reason) => Err(TypeInfoError::Source(reason.clone())),
+        FolderSlot::Unread | FolderSlot::Off => Ok(None),
+    }
 }
 
 /// JSON-Text einer Beschreibung. Die Serialisierung eines `TypeDesc` schlägt nicht fehl; der Rückfall ist leer.
@@ -585,6 +745,176 @@ mod tests {
             )
         };
         assert_eq!(status, TYPE_NOT_FOUND);
+    }
+
+    /// Leerer Ordner im Temp-Verzeichnis, eigen für jeden Test.
+    fn fresh_dir(test: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("abap_rt_typeinfo_{}_{test}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("test directory");
+        dir
+    }
+
+    fn write_file(dir: &Path, file: &str, text: &str) {
+        std::fs::write(dir.join(file), text).expect("test file");
+    }
+
+    /// Ordner mit der Struktur ZT_HEAD (NR NUMC 4, NAME CHAR 20), dem Datenelement ZT_NR (NUMC 4), dem Tabellentyp
+    /// ZT_LINES (Zeilentyp ZT_HEAD) und dem Datenelement ZT_SMALL mit INT2 (nicht abbildbar).
+    fn sample_folder(test: &str) -> PathBuf {
+        let dir = fresh_dir(test);
+        write_file(
+            &dir,
+            "zt_head.tabl.xml",
+            "<DD02V><TABNAME>ZT_HEAD</TABNAME></DD02V><DD03P_TABLE>\
+<DD03P><FIELDNAME>NR</FIELDNAME><DATATYPE>NUMC</DATATYPE><LENG>000004</LENG></DD03P>\
+<DD03P><FIELDNAME>NAME</FIELDNAME><DATATYPE>CHAR</DATATYPE><LENG>000020</LENG></DD03P>\
+</DD03P_TABLE>",
+        );
+        write_file(
+            &dir,
+            "zt_nr.dtel.xml",
+            "<DD04V><ROLLNAME>ZT_NR</ROLLNAME><DATATYPE>NUMC</DATATYPE><LENG>000004</LENG></DD04V>",
+        );
+        write_file(
+            &dir,
+            "zt_lines.ttyp.xml",
+            "<DD40V><TYPENAME>ZT_LINES</TYPENAME><ROWTYPE>ZT_HEAD</ROWTYPE><ROWKIND>S</ROWKIND>\
+<ACCESSMODE>T</ACCESSMODE></DD40V>",
+        );
+        write_file(
+            &dir,
+            "zt_small.dtel.xml",
+            "<DD04V><ROLLNAME>ZT_SMALL</ROLLNAME><DATATYPE>INT2</DATATYPE><LENG>000005</LENG></DD04V>",
+        );
+        dir
+    }
+
+    /// Beschreibung von ZT_HEAD aus `sample_folder`: Breite 24, NR bei 0, NAME bei 4.
+    fn head_struct() -> TypeDesc {
+        TypeDesc::Struct {
+            width: 24,
+            components: vec![
+                Component {
+                    name: "nr".into(),
+                    offset: 0,
+                    ty: TypeDesc::Num { len: 4 },
+                },
+                Component {
+                    name: "name".into(),
+                    offset: 4,
+                    ty: TypeDesc::Char { len: 20 },
+                },
+            ],
+        }
+    }
+
+    /// Eingebettete Quelle mit einem Namen, der dieselbe Form wie der Ordner haben könnte.
+    fn embedded_char3() -> EmbeddedSource {
+        EmbeddedSource::from_json(r#"{"version":1,"types":{"zt_head":{"kind":"char","len":3}}}"#)
+            .unwrap()
+    }
+
+    #[test]
+    fn folder_source_describes_structure_element_and_table_type_from_the_directory() {
+        let source = FolderSource::new(sample_folder("describes"));
+        assert_eq!(source.describe("zt_head").unwrap(), Some(head_struct()));
+        assert_eq!(
+            source.describe("zt_nr").unwrap(),
+            Some(TypeDesc::Num { len: 4 })
+        );
+        assert_eq!(
+            source.describe("zt_lines").unwrap(),
+            Some(TypeDesc::Table {
+                row: Box::new(head_struct())
+            })
+        );
+    }
+
+    #[test]
+    fn folder_source_ignores_case_of_the_name() {
+        let source = FolderSource::new(sample_folder("case"));
+        assert_eq!(source.describe("ZT_HEAD").unwrap(), Some(head_struct()));
+    }
+
+    #[test]
+    fn folder_source_knows_no_name_that_is_not_in_the_directory() {
+        let source = FolderSource::new(sample_folder("unknown"));
+        assert_eq!(source.describe("zt_missing").unwrap(), None);
+    }
+
+    #[test]
+    fn missing_folder_is_an_error_at_the_first_lookup_and_names_the_path() {
+        let dir =
+            std::env::temp_dir().join(format!("abap_rt_typeinfo_absent_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let source = FolderSource::new(dir.clone());
+        let first = source.describe("zt_head").unwrap_err();
+        assert!(
+            first.to_string().contains(&dir.display().to_string()),
+            "{first}"
+        );
+        // Der Fehler bleibt gespeichert, auch bei der nächsten Abfrage.
+        assert_eq!(source.describe("zt_head"), Err(first));
+    }
+
+    #[test]
+    fn truncated_file_is_an_error_that_names_the_file_for_every_lookup() {
+        let dir = sample_folder("truncated");
+        write_file(&dir, "zt_bad.tabl.xml", "<DD02V><TABNAME>ZT_BAD");
+        let source = FolderSource::new(dir);
+        let text = source.describe("zt_head").unwrap_err().to_string();
+        assert!(text.contains("zt_bad.tabl.xml"), "{text}");
+        assert!(text.contains("no DD02V block with TABNAME"), "{text}");
+        assert!(source.describe("zt_nr").is_err());
+    }
+
+    #[test]
+    fn element_the_runtime_format_cannot_describe_is_an_error_not_not_found() {
+        let source = FolderSource::new(sample_folder("int2"));
+        let text = source.describe("zt_small").unwrap_err().to_string();
+        assert!(text.contains("zt_small"), "{text}");
+    }
+
+    #[test]
+    fn embedded_source_wins_over_the_folder_with_the_same_name() {
+        let mut registry = Registry::new();
+        registry.add(Box::new(embedded_char3()));
+        registry.add(Box::new(FolderSource::new(sample_folder("precedence"))));
+        assert_eq!(
+            registry.describe("ZT_HEAD").unwrap(),
+            Some(TypeDesc::Char { len: 3 })
+        );
+    }
+
+    #[test]
+    fn folder_adds_the_names_the_embedded_table_lacks() {
+        let embedded =
+            EmbeddedSource::from_json(r#"{"version":1,"types":{"zt_other":{"kind":"date"}}}"#)
+                .unwrap();
+        let mut registry = Registry::new();
+        registry.add(Box::new(embedded));
+        registry.add(Box::new(FolderSource::new(sample_folder("adds"))));
+        assert_eq!(
+            registry.describe("zt_nr").unwrap(),
+            Some(TypeDesc::Num { len: 4 })
+        );
+        assert_eq!(registry.describe("zt_other").unwrap(), Some(TypeDesc::Date));
+    }
+
+    #[test]
+    fn broken_folder_is_not_asked_for_a_name_the_embedded_table_knows() {
+        let dir = sample_folder("broken_behind_table");
+        write_file(&dir, "zt_bad.tabl.xml", "<DD02V><TABNAME>ZT_BAD");
+        let mut registry = Registry::new();
+        registry.add(Box::new(embedded_char3()));
+        registry.add(Box::new(FolderSource::new(dir)));
+        assert_eq!(
+            registry.describe("zt_head").unwrap(),
+            Some(TypeDesc::Char { len: 3 })
+        );
+        assert!(registry.describe("zt_nr").is_err());
     }
 
     #[test]

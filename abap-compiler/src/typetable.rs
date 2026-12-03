@@ -10,8 +10,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use abap_rt::typeinfo::{Component, TypeDesc, TypeTable, TABLE_VERSION};
-use abap_rt::types::{AbapType, DirSource, TypeCatalog};
+use abap_rt::typeinfo::{TypeDesc, TypeTable, TABLE_VERSION};
+use abap_rt::types::{DirSource, TypeCatalog};
 
 use crate::ddic::Ddic;
 
@@ -32,7 +32,7 @@ pub fn type_table(ddic: &Ddic) -> Option<String> {
         let Ok(ty) = catalog.resolve(&name) else {
             continue;
         };
-        let Some(desc) = to_desc(&ty) else {
+        let Some(desc) = TypeDesc::from_abap(&ty) else {
             continue;
         };
         types.insert(name, desc);
@@ -48,44 +48,9 @@ pub fn type_table(ddic: &Ddic) -> Option<String> {
     .ok()
 }
 
-/// Beschreibung eines aufgelösten Typs für die Laufzeit. `None` für Typen ohne Beschreibung (INT1, INT2, INT8) und für
-/// Strukturen oder Tabellen, die einen solchen Typ enthalten.
-fn to_desc(ty: &AbapType) -> Option<TypeDesc> {
-    Some(match ty {
-        AbapType::Char(len) => TypeDesc::Char { len: *len },
-        AbapType::Num(len) => TypeDesc::Num { len: *len },
-        AbapType::Date => TypeDesc::Date,
-        AbapType::Time => TypeDesc::Time,
-        AbapType::Int4 => TypeDesc::Int4,
-        AbapType::Dec { digits, scale } => TypeDesc::Dec {
-            digits: *digits,
-            scale: *scale,
-        },
-        AbapType::Str => TypeDesc::Str,
-        AbapType::Struct(layout) => {
-            let mut components = Vec::with_capacity(layout.fields().len());
-            for field in layout.fields() {
-                components.push(Component {
-                    name: field.name.clone(),
-                    offset: field.offset,
-                    ty: to_desc(&field.ty)?,
-                });
-            }
-            TypeDesc::Struct {
-                width: layout.width(),
-                components,
-            }
-        }
-        AbapType::Table(row) => TypeDesc::Table {
-            row: Box::new(to_desc(row)?),
-        },
-        AbapType::Int1 | AbapType::Int2 | AbapType::Int8 => return None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use abap_rt::typeinfo::{EmbeddedSource, TypeSource};
+    use abap_rt::typeinfo::{Component, EmbeddedSource, TypeSource};
 
     use crate::ddic::from_files;
 

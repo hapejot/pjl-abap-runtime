@@ -1,6 +1,6 @@
 # FR-030: DDIC-XML (abapGit) als einzige Typquelle, Erzeugung aus einem Zielsystem bei Bedarf
 
-Status: Stufe 1 umgesetzt (2026-12-03, Stand unten). Stufe 2 umgesetzt (2026-12-03, Stand am Ende). Stufe 3a umgesetzt (2026-12-03, Design und Stand im Abschnitt „Stufe 3a: Design“): eingebettete Typtabelle und Laufzeit-Schnittstelle. Stufe 3b Schritt 1 umgesetzt (2026-12-03): DDIC-Leser und Typ-Katalog liegen in `abap-rt`, siehe „Stufe 3b, Schritt 1“. Schritt 2 (Ordner-Quelle) und ABAP-Anweisungen offen.
+Status: Stufe 1 umgesetzt (2026-12-03, Stand unten). Stufe 2 umgesetzt (2026-12-03, Stand am Ende). Stufe 3a umgesetzt (2026-12-03, Design und Stand im Abschnitt „Stufe 3a: Design“): eingebettete Typtabelle und Laufzeit-Schnittstelle. Stufe 3b Schritt 1 umgesetzt (2026-12-03): DDIC-Leser und Typ-Katalog liegen in `abap-rt`, siehe „Stufe 3b, Schritt 1“. Schritt 2 (Ordner-Quelle, 2026-12-03, Festlegung über `[ddic]` der Konfiguration) umgesetzt, siehe „Stufe 3b, Schritt 2“. ABAP-Anweisungen offen.
 Beispiel: alle Beispiele mit DDIC-Ordner (poc-crm, poc-finance, cbam und die Akzeptanzfälle mit `ddic/`).
 Stelle im Beispiel: keine.
 Voraussetzung: FR-023 (RFC-Aufrufe, Stufe 2 umgesetzt), FR-022 (Dateiadapter mit DDIC-Layout).
@@ -353,3 +353,69 @@ Rückgabecodes (Konstanten in `typeinfo.rs`): `0` OK, `1` NOT_FOUND, `2` INVALID
   DDIC-Verzeichnis (`ddic::load_dir` liegt dort schon). Offen ist, ob der Leser der Remote-Bausteine (`*.fugr.xml`,
   `fugr_xml.rs`) mit wandert.
 - Ausgabe: Die Log-Zeile `insert <name>` (nur mit `RUST_LOG`) entfällt, weil `abap-rt` kein `tracing` nutzt.
+
+## Stufe 3b, Schritt 2: Ordner-Quelle (2026-12-03)
+
+- **Quelle:** `FolderSource` in `abap-rt/src/typeinfo.rs`, implementiert `TypeSource`. Sie liest den Ordner über
+  `ddic::dir_files` und `ddic::from_files` (der Inhalt von `ddic::load_dir`, mit Prüfung je Datei), löst über
+  `types::TypeCatalog` auf und bildet über `TypeDesc::from_abap` ab.
+- **Abbildung geteilt:** Die Abbildung `AbapType` zu `TypeDesc` lebt jetzt in `abap-rt` (`TypeDesc::from_abap`). Sie braucht
+  nur Typen aus `abap_rt::types`, also keine Compiler-Abhängigkeit. `abap-compiler/src/typetable.rs` nutzt sie von dort.
+  Die Kopie im Compiler entfällt, es gibt nur eine Umsetzung.
+- **Festlegung (Änderung des Nutzers):** Der DDIC-Ordner steht im optionalen Abschnitt `[ddic]` mit `dir` in der
+  Konfigurationsdatei (`abap-rt/src/sql/config.rs`). Die Datei wird wie für SQL gesucht: `ABAPC_DB_CONFIG`, dann
+  `<Programm>.toml` neben dem Programm, dann im Arbeitsverzeichnis (Abschnitt 9 in `doc/sql-spezifikation.md`). Der Pfad
+  ist relativ zur Konfigurationsdatei. Die zunächst geplante Umgebungsvariable `ABAPRT_DDIC_DIR` gibt es nicht.
+- **Keine Datei oder kein Abschnitt:** Keine Ordner-Quelle und kein Fehler. Die Suche nutzt `find_config`, nicht
+  `load_default` (dort ist eine fehlende Datei ein Fehler, für SQL richtig).
+- **Reihenfolge:** Die eingebettete Tabelle zuerst. Die Ordner-Quelle liefert nur Namen, die sie nicht kennt. Gleicher
+  Name: eingebettet gewinnt, auch wenn der Ordner kaputt ist (Test `broken_folder_is_not_asked_for_a_name_the_embedded_table_knows`).
+- **Ladezeitpunkt:** Konfiguration und Ordner werden bei der ersten Abfrage eines Namens gelesen, den die eingebettete
+  Tabelle nicht kennt, nicht beim Start. Grund: Ein Programm ohne eingebettete Tabelle hat keinen Startaufruf. Eine
+  Registrierung beim Start bräuchte deshalb eine Codegen-Änderung für alle Programme. Das Ergebnis, auch ein Fehler,
+  bleibt gespeichert. Eine spätere Änderung der Dateien wirkt erst in einem neuen Lauf.
+- **Registrierung ohne eingebettete Tabelle:** `typeinfo::describe` fragt zuerst die globale Registry (eingebettet) und
+  danach den Zustand `FolderSlot` (noch nicht gelesen, aus, Quelle, Fehler). Kein Codegen-Umbau.
+- **Fehler:**
+  - Fehlender oder nicht lesbarer Ordner, nicht lesbare Datei: `TypeInfoError::Source` mit Pfad, bei jeder Abfrage eines
+    nicht eingebetteten Namens.
+  - Datei ohne Kopfblock mit Namen (`DD02V`/`TABNAME`, `DD04V`/`ROLLNAME`, `DD01V`/`DOMNAME`, `DD40V`/`TYPENAME`), zum
+    Beispiel abgeschnitten: Fehler mit Pfad, der Ordner gilt dann als ganzes als fehlerhaft. Das ist strenger als
+    `from_files`, das solche Dateien still überliest. Die Prüfung ist eine Mindestprüfung. Eine vollständige XML-Prüfung
+    gibt es nicht, weil das Projekt keinen XML-Parser hat.
+  - Ungültige Konfigurationsdatei oder `[ddic]` ohne `dir`: Fehler mit dem Text aus `Config`, bei Abfragen nicht
+    eingebetteter Namen. Eine SQL-Konfiguration mit unbekannten Abschnitten bleibt gültig.
+  - Name im Ordner, den die Laufzeit nicht darstellt (INT1, INT2, INT8): Fehler mit dem Namen, nicht „nicht gefunden“.
+    Der Ordner kennt den Namen. Die eingebettete Tabelle lässt solche Namen dagegen weg (wie in 3a, „nicht gefunden“).
+    Das ist eine Abweichung zwischen beiden Quellen, siehe offene Punkte.
+- **Diagnose:** `ABAPRT_TYPE_INFO=<name>` findet jetzt auch Typen aus dem Ordner. Die Diagnose läuft im Prolog und nur bei
+  einem Programm mit eingebetteter Tabelle. Bei Programmen ohne Tabelle gibt es keine Diagnose.
+- **Nutzung von ABAP aus:** Erzeugte Programme rufen `abap_rt_type_describe` nicht auf (wie in 3a). Die Ordner-Quelle ist
+  über die C-Schnittstelle und den Katalog erreichbar, aber aus einem ABAP-Programm noch nicht nutzbar.
+- **Tests:**
+  - `abap-rt/src/typeinfo.rs`: `folder_source_describes_structure_element_and_table_type_from_the_directory`,
+    `folder_source_ignores_case_of_the_name`, `folder_source_knows_no_name_that_is_not_in_the_directory`,
+    `missing_folder_is_an_error_at_the_first_lookup_and_names_the_path`,
+    `truncated_file_is_an_error_that_names_the_file_for_every_lookup`,
+    `element_the_runtime_format_cannot_describe_is_an_error_not_not_found`,
+    `embedded_source_wins_over_the_folder_with_the_same_name`, `folder_adds_the_names_the_embedded_table_lacks`,
+    `broken_folder_is_not_asked_for_a_name_the_embedded_table_knows`.
+  - `abap-rt/src/sql/config.rs`: `ddic_section_is_optional`, `ddic_dir_is_resolved_against_the_configuration_directory`,
+    `ddic_section_without_dir_is_an_error`, `unknown_and_new_sections_do_not_break_the_sql_configuration`,
+    `ddic_dir_from_a_file_without_the_section_is_none_and_no_error`, `ddic_dir_from_no_file_is_none_and_no_error`,
+    `ddic_dir_is_found_next_to_the_program_and_resolved_there`,
+    `ddic_dir_from_the_environment_variable_file_is_resolved_against_its_directory`,
+    `ddic_dir_lookup_reports_a_missing_environment_file_and_an_invalid_file`.
+  - `abap-compiler/tests/type_folder_tests.rs` (Integration, Fall `m53_ddic_type_table`): Konfiguration neben dem Programm
+    mit unbekanntem Abschnitt, Konfiguration über `ABAPC_DB_CONFIG` mit Pfad relativ zur Datei, eingebettet gewinnt,
+    ohne Datei und ohne Abschnitt (kein Fehler), fehlender Ordner mit Pfad, ungültige Datei, eingebettet trotz fehlendem
+    Ordner.
+- **Dokumentation:** `doc/sql-spezifikation.md`, Abschnitt 9 (Beispiel und Erklärung zu `[ddic]`).
+- **Offen:**
+  - ABAP-Anweisungen (`CREATE DATA`, `CASTING`) und Codegen für `abap_rt_type_describe`.
+  - Diagnose für Programme ohne eingebettete Tabelle braucht einen Startaufruf im Prolog (Codegen für alle Programme).
+    Entscheidung des Nutzers.
+  - Abweichung „nicht gefunden“ (eingebettet) und Fehler (Ordner) für Namen, die die Laufzeit nicht darstellt.
+  - Die Ordner-Quelle liest nicht nach. Eine Änderung der Dateien zur Laufzeit wirkt nicht.
+  - Der Leser der Remote-Bausteine (`fugr_xml.rs`) ist noch nicht in `abap-rt` verschoben (offen aus Schritt 1).
+  - Die Konfiguration ist nach Umgebungsvariable oder Programmname gesucht, nicht nach einer Option des Programms.

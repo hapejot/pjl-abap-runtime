@@ -3,6 +3,9 @@
 //! Die Datei ist TOML mit `[connections.<NAME>]` und `[tables.<DDIC-NAME>]`. Pfade (SQLite-Datei, Adapterprogramm)
 //! sind relativ zum Verzeichnis der Konfigurationsdatei. Namen werden ohne Unterschied der Groß- und
 //! Kleinschreibung verglichen. Die Datei enthält nur Namen von Umgebungsvariablen, keine Geheimnisse.
+//!
+//! Optional: `[ddic]` mit `dir` (FR-030, Stufe 3b). Das ist der DDIC-Ordner für die Typinformation zur Laufzeit. Fehlt
+//! der Abschnitt, gibt es keine Ordner-Quelle. Andere, unbekannte Abschnitte stören die Konfiguration nicht.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -88,6 +91,8 @@ impl TableConfig {
 pub struct Config {
     connections: HashMap<String, ConnectionConfig>,
     tables: HashMap<String, TableConfig>,
+    /// DDIC-Ordner aus `[ddic] dir`, relativ zur Konfigurationsdatei aufgelöst. `None`, wenn der Abschnitt fehlt.
+    ddic_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -96,6 +101,14 @@ struct RawConfig {
     connections: BTreeMap<String, RawConnection>,
     #[serde(default)]
     tables: BTreeMap<String, RawTable>,
+    #[serde(default)]
+    ddic: Option<RawDdic>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawDdic {
+    /// DDIC-Ordner mit abapGit-XML. Fehlt der Wert, ist der Abschnitt ungültig.
+    dir: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -136,7 +149,17 @@ impl Config {
     pub fn from_toml(text: &str, dir: &Path) -> Result<Config, String> {
         let raw: RawConfig =
             toml::from_str(text).map_err(|e| format!("invalid database configuration: {e}"))?;
-        let mut config = Config::default();
+        let ddic_dir = match raw.ddic {
+            None => None,
+            Some(RawDdic { dir: Some(value) }) if !value.trim().is_empty() => {
+                Some(resolve_path(dir, value.trim()))
+            }
+            Some(_) => return Err("section [ddic] needs a dir".to_string()),
+        };
+        let mut config = Config {
+            ddic_dir,
+            ..Config::default()
+        };
         for (name, conn) in raw.connections {
             let kind = match conn.adapter.as_str() {
                 "sqlite" => AdapterKind::Sqlite,
@@ -259,6 +282,11 @@ impl Config {
         Config::from_toml(&text, dir)
     }
 
+    /// DDIC-Ordner aus `[ddic] dir` (absolut oder relativ zur Konfigurationsdatei). `None` ohne Abschnitt.
+    pub fn ddic_dir(&self) -> Option<&Path> {
+        self.ddic_dir.as_deref()
+    }
+
     /// Verbindung nach Name (Groß-/Kleinschreibung egal).
     pub fn connection(&self, name: &str) -> Option<&ConnectionConfig> {
         self.connections.get(&name.to_uppercase())
@@ -327,6 +355,29 @@ pub fn find_config(
         }
     }
     Ok(None)
+}
+
+/// DDIC-Ordner aus der Konfiguration, mit der Suchreihenfolge aus `find_config`. Ohne Konfigurationsdatei oder ohne
+/// Abschnitt `[ddic]` ist das `Ok(None)`, kein Fehler. Eine Datei, die nicht gelesen oder geprüft werden kann, ist ein
+/// Fehler (der Text nennt den Grund).
+pub fn load_ddic_dir_with(
+    env_value: Option<&str>,
+    exe: Option<&Path>,
+    cwd: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    match find_config(env_value, exe, cwd)? {
+        None => Ok(None),
+        Some(path) => Ok(Config::from_file(&path)?.ddic_dir.clone()),
+    }
+}
+
+/// DDIC-Ordner für das laufende Programm (Suchreihenfolge aus `load_default`). Liest die Umgebungsvariable
+/// `ABAPC_DB_CONFIG` und die Dateien neben dem Programm und im Arbeitsverzeichnis.
+pub fn load_ddic_dir() -> Result<Option<PathBuf>, String> {
+    let env_value = std::env::var(CONFIG_ENV).ok();
+    let exe = std::env::current_exe().ok();
+    let cwd = std::env::current_dir().ok();
+    load_ddic_dir_with(env_value.as_deref(), exe.as_deref(), cwd.as_deref())
 }
 
 /// Lädt die Konfiguration über die Suchreihenfolge des laufenden Programms.
@@ -646,6 +697,93 @@ key = ["CARRID", "CONNID"]
             "[connections.DEFAULT]\nadapter = \"sqlite\"\npath = \"a.sqlite\"\nmax_bytes = 10\n";
         let err = Config::from_toml(text, &dir).unwrap_err();
         assert!(err.contains("only supported by adapter file"), "{err}");
+    }
+
+    #[test]
+    fn ddic_section_is_optional() {
+        let dir = unique_dir("ddic-absent");
+        let config = Config::from_toml(SAMPLE, &dir).expect("parses");
+        assert_eq!(config.ddic_dir(), None);
+    }
+
+    #[test]
+    fn ddic_dir_is_resolved_against_the_configuration_directory() {
+        let dir = unique_dir("ddic-relative");
+        let config = Config::from_toml("[ddic]\ndir = \"ddic\"\n", &dir).expect("parses");
+        assert_eq!(config.ddic_dir(), Some(dir.join("ddic").as_path()));
+    }
+
+    #[test]
+    fn ddic_section_without_dir_is_an_error() {
+        let dir = unique_dir("ddic-no-dir");
+        let err = Config::from_toml("[ddic]\n", &dir).unwrap_err();
+        assert!(err.contains("[ddic] needs a dir"), "{err}");
+        let err = Config::from_toml("[ddic]\ndir = \"  \"\n", &dir).unwrap_err();
+        assert!(err.contains("[ddic] needs a dir"), "{err}");
+    }
+
+    #[test]
+    fn unknown_and_new_sections_do_not_break_the_sql_configuration() {
+        let dir = unique_dir("ddic-unknown");
+        let text = format!(
+            "{SAMPLE}\n[ddic]\ndir = \"ddic\"\n\n[zukunft.abschnitt]\nwert = 1\n\n[connections.NEU]\nadapter = \"sqlite\"\npath = \"neu.sqlite\"\n"
+        );
+        let config = Config::from_toml(&text, &dir).expect("parses");
+        assert_eq!(
+            config.connection("DEFAULT").unwrap().path,
+            Some(dir.join("data/flug.sqlite"))
+        );
+        assert!(config.table("ZFLUG").is_some());
+        assert_eq!(config.ddic_dir(), Some(dir.join("ddic").as_path()));
+    }
+
+    #[test]
+    fn ddic_dir_from_a_file_without_the_section_is_none_and_no_error() {
+        let dir = unique_dir("ddic-lookup-none");
+        std::fs::write(dir.join("flug.toml"), SAMPLE).unwrap();
+        let found = load_ddic_dir_with(None, Some(&dir.join("flug.exe")), Some(&dir)).unwrap();
+        assert_eq!(found, None);
+    }
+
+    #[test]
+    fn ddic_dir_from_no_file_is_none_and_no_error() {
+        let dir = unique_dir("ddic-lookup-nothing");
+        let found = load_ddic_dir_with(None, Some(&dir.join("flug.exe")), Some(&dir)).unwrap();
+        assert_eq!(found, None);
+    }
+
+    #[test]
+    fn ddic_dir_is_found_next_to_the_program_and_resolved_there() {
+        let dir = unique_dir("ddic-lookup-exe");
+        std::fs::write(dir.join("flug.toml"), "[ddic]\ndir = \"ddic\"\n").unwrap();
+        let found = load_ddic_dir_with(None, Some(&dir.join("flug.exe")), None).unwrap();
+        assert_eq!(found, Some(dir.join("ddic")));
+    }
+
+    #[test]
+    fn ddic_dir_from_the_environment_variable_file_is_resolved_against_its_directory() {
+        let cfg_dir = unique_dir("ddic-lookup-env");
+        let other = unique_dir("ddic-lookup-env-other");
+        std::fs::write(cfg_dir.join("db.toml"), "[ddic]\ndir = \"ddic\"\n").unwrap();
+        let env_file = cfg_dir.join("db.toml");
+        let found = load_ddic_dir_with(
+            Some(env_file.to_str().unwrap()),
+            Some(&other.join("flug.exe")),
+            Some(&other),
+        )
+        .unwrap();
+        assert_eq!(found, Some(cfg_dir.join("ddic")));
+    }
+
+    #[test]
+    fn ddic_dir_lookup_reports_a_missing_environment_file_and_an_invalid_file() {
+        let dir = unique_dir("ddic-lookup-errors");
+        let missing = dir.join("gibt-es-nicht.toml");
+        let err = load_ddic_dir_with(Some(missing.to_str().unwrap()), None, None).unwrap_err();
+        assert!(err.contains("not found"), "{err}");
+        std::fs::write(dir.join("flug.toml"), "[connections.X\n").unwrap();
+        let err = load_ddic_dir_with(None, Some(&dir.join("flug.exe")), None).unwrap_err();
+        assert!(err.starts_with("invalid database configuration"), "{err}");
     }
 
     #[test]

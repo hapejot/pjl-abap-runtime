@@ -478,6 +478,9 @@ connection = "DEFAULT"
 target = "flug"                            # Tabelle im Ziel
 columns = { CARRID = "carrier_id", CONNID = "connection_id" }
 key = ["CARRID", "CONNID"]                 # für OData und MODIFY
+
+[ddic]                                     # DDIC-Ordner für die Typinformation zur Laufzeit (FR-030)
+dir = "ddic"                               # abapGit-XML, relativ zur Konfigurationsdatei
 ```
 
 - Auswahl: Standardverbindung `DEFAULT`. Mit `CONNECTION <name>` im Quelltext (S4) gezielt eine andere.
@@ -492,6 +495,10 @@ key = ["CARRID", "CONNID"]                 # für OData und MODIFY
   der Konfigurationsdatei.
 - Der Compiler liest die Konfiguration nur, wenn mit `--db-config <datei>` angegeben. Ohne diese Angabe prüft
   er keine Fähigkeiten, und die Prüfung findet beim Start statt (Abschnitt 8).
+- Der optionale Abschnitt `[ddic]` mit `dir` nennt den DDIC-Ordner (abapGit-XML), den die Laufzeit für die Typinformation
+  nach Name nutzt (FR-030, Stufe 3b). Fehlt die Datei oder der Abschnitt, gibt es keine Ordner-Quelle und keinen Fehler.
+  Die Datei wird erst gelesen, wenn ein Name nicht in der eingebetteten Typtabelle steht. Unbekannte Abschnitte stören
+  die Konfiguration nicht.
 - Die Konfigurationsdatei enthält keine Passwörter oder Token, nur die Namen von Umgebungsvariablen.
 
 ## 10. Fehler und Systemfelder
