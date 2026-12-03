@@ -239,6 +239,8 @@ struct Rt<'ctx> {
     exception_object: FunctionValue<'ctx>,
     exception_clear: FunctionValue<'ctx>,
     exception_unhandled: FunctionValue<'ctx>,
+    /// Registrierung der eingebetteten Typtabelle im Prolog (FR-030, Stufe 3a)
+    type_register: FunctionValue<'ctx>,
     external_call: FunctionValue<'ctx>,
     function_exception_unhandled: FunctionValue<'ctx>,
     /// Dynamischer Funktionsaufruf (FR-025): Argumentprüfung im Wrapper, Suche und Aufruf
@@ -527,6 +529,10 @@ impl<'ctx> Codegen<'ctx> {
             exception_object: f("abap_rt_exception_object", ptrt.fn_type(&[], false)),
             exception_clear: f("abap_rt_exception_clear", void.fn_type(&[], false)),
             exception_unhandled: f("abap_rt_exception_unhandled", void.fn_type(&[], false)),
+            type_register: f(
+                "abap_rt_type_register",
+                i32t.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
             external_call: f(
                 "abap_rt_external_call",
                 void.fn_type(&[ptrt.into(), i64t.into()], false),
@@ -938,6 +944,27 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Erzeugt `main` mit allen Statements und die FORMs als eigene Funktionen.
     /// Liefert alle gesammelten Fehler; leer heißt Erfolg.
+    /// Typtabelle des Projekts (FR-030, Stufe 3a): konstante Bytes im Datensegment, beim Start an die Laufzeit übergeben.
+    /// Ohne Typtabelle entsteht nichts. Die Laufzeit meldet eine ungültige Tabelle selbst auf stderr; der Rückgabewert
+    /// wird hier nicht ausgewertet, weil keine ABAP-Anweisung die Tabelle nutzt.
+    fn emit_type_table(&self, ir: &Ir) -> CResult<()> {
+        let Some(table) = &ir.type_table else {
+            return Ok(());
+        };
+        let bytes = table.as_bytes();
+        let constant = self.ctx.const_string(bytes, false);
+        let global = self
+            .module
+            .add_global(constant.get_type(), None, "abap_type_table");
+        global.set_initializer(&constant);
+        global.set_constant(true);
+        let len = self.i64t.const_int(bytes.len() as u64, false);
+        self.call_void(
+            self.rt.type_register,
+            &[global.as_pointer_value().into(), len.into()],
+        )
+    }
+
     pub fn emit_program(&mut self, ir: &Ir) -> Result<(), Vec<CompileError>> {
         let result = self.emit_program_body(ir);
         self.collect(result);
@@ -1172,6 +1199,8 @@ impl<'ctx> Codegen<'ctx> {
         self.flush_inits()?;
 
         self.builder.position_at_end(body);
+        // Typtabelle vor allen anderen Prolog-Schritten, damit die Laufzeit sie beim Start kennt (FR-030, Stufe 3a)
+        self.emit_type_table(ir)?;
         self.emit_pending_values()?;
         if let Some(file) = &ir.screens {
             self.emit_screen_prolog(file, ir)?;

@@ -16,6 +16,7 @@ pub mod rfc;
 pub mod rfc_sap;
 pub mod screen;
 pub mod sql;
+pub mod typeinfo;
 
 use std::io::{self, Write};
 use std::sync::atomic::AtomicU64;

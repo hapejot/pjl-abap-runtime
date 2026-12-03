@@ -665,6 +665,9 @@ pub struct Ir {
     pub controls: Vec<ControlDecl>,
     /// Variablen, deren Datenelement eine Konvertierungsklasse nennt (FR-005 Stufe 2), in Deklarationsreihenfolge
     pub class_variables: Vec<ClassVariable>,
+    /// Typtabelle des Projekt-DDIC als JSON (FR-030, Stufe 3a). `None`, wenn das Projekt keinen abbildbaren Typ hat.
+    /// Der Codegen legt sie als Konstante ab und registriert sie im Prolog.
+    pub type_table: Option<String>,
 }
 
 /// Variable mit einer Konvertierungsklasse aus der Domäne (FR-005 Stufe 2). `name` und `class` in Kleinschreibung.

@@ -1,6 +1,6 @@
 # FR-030: DDIC-XML (abapGit) als einzige Typquelle, Erzeugung aus einem Zielsystem bei Bedarf
 
-Status: Stufe 1 umgesetzt (2026-12-03, Stand unten). Stufe 2 umgesetzt (2026-12-03, Stand am Ende). Stufe 3 offen.
+Status: Stufe 1 umgesetzt (2026-12-03, Stand unten). Stufe 2 umgesetzt (2026-12-03, Stand am Ende). Stufe 3a umgesetzt (2026-12-03, Design und Stand im Abschnitt „Stufe 3a: Design“): eingebettete Typtabelle und Laufzeit-Schnittstelle. Stufe 3b (Ordner-Quelle) und ABAP-Anweisungen offen.
 Beispiel: alle Beispiele mit DDIC-Ordner (poc-crm, poc-finance, cbam und die Akzeptanzfälle mit `ddic/`).
 Stelle im Beispiel: keine.
 Voraussetzung: FR-023 (RFC-Aufrufe, Stufe 2 umgesetzt), FR-022 (Dateiadapter mit DDIC-Layout).
@@ -247,3 +247,99 @@ Bedienung: `doc/uebersetzung.md`, Abschnitt „DDIC aus einem System holen“.
   - Die Remote-Fähigkeit eines Funktionsbausteins wird nicht vorab geprüft. Der Wrapper liefert dafür kein Kennzeichen, und
     RFC_FUNCTION_SEARCH wurde nicht auf ein Remote-Feld geprüft.
   - Die Doku in `CLAUDE.md` und die `.gitignore` sind nicht nachgezogen (nicht im Auftrag).
+
+## Stufe 3a: Design (2026-12-03)
+
+Auftrag des Nutzers (verbindlich): Die Laufzeit beschreibt einen Typ nach Name. Die Typquelle liegt hinter einer
+Schnittstelle. Zuerst ist die Quelle eine im Compiler eingebettete Typtabelle (alle DDIC-Typen des Projekts, geschlossene
+Welt). Das Lesen aus dem DDIC-Ordner folgt später hinter derselben Schnittstelle (Stufe 3b). Keine neue ABAP-Anweisung,
+kein `CREATE DATA`, kein `CASTING`. Damit weicht der Umfang von der Stufe 3 oben ab: Die Ablage zur Laufzeit ist zunächst
+die eingebettete Tabelle, nicht der Projektordner.
+
+### 1. Schnittstelle und Typbeschreibung (abap-rt, `abap-rt/src/typeinfo.rs`)
+
+- `TypeDesc`: Beschreibung eines Typs, serde mit Markierung `kind` (Varianten in Kleinbuchstaben):
+  - `char` (`len` in Zeichen), `num` (`len` in Stellen), `date` (8 Zeichen), `time` (6 Zeichen), `int4` (10 Stellen),
+  - `dec` (`digits` Stellen einschließlich Nachkommastellen, `scale` Nachkommastellen),
+  - `str` (ohne feste Länge),
+  - `struct` (`width` in Zeichen, `components`: Liste aus `name`, `offset` in Zeichen, `type`),
+  - `table` (`row`: Zeilentyp, inline beschrieben).
+  - `TypeDesc::char_len()` liefert die Länge in Zeichen (`None` für `str` und `table`).
+- `TypeTable`: `version` (Wert 1) und `types`, eine Abbildung von Namen in Kleinbuchstaben auf `TypeDesc`.
+- Trait `TypeSource: Send` mit `describe(&self, name) -> Result<Option<TypeDesc>, TypeInfoError>`. Der Name ist in
+  Kleinbuchstaben; die Registry wandelt um, damit die Abfrage ohne Rücksicht auf Groß- und Kleinschreibung gilt.
+- `EmbeddedSource`: die eingebettete Quelle. Sie wird aus dem JSON-Text der Tabelle gebaut (`from_json`), prüft die Version
+  und lehnt doppelte Namen nach Kleinschreibung ab.
+- Ordner-Quelle (Stufe 3b, nicht umgesetzt): Eine spätere Quelle implementiert denselben Trait und liest abapGit-XML aus dem
+  DDIC-Ordner. Sie liefert dieselbe `TypeDesc`. Kein Code in Stufe 3a.
+- `Registry`: geordnete Liste von Quellen. Die erste Quelle, die den Namen liefert, gewinnt. Ein Fehler einer Quelle wird
+  weitergereicht. Die Laufzeit hält eine globale Registry (`static`, hinter einem `Mutex`). Tests nutzen eigene Instanzen.
+
+### 2. Format der eingebetteten Tabelle
+
+- JSON über `serde_json`. Beide Crates (`abap-rt`, `abap-compiler`) nutzen `serde` und `serde_json` schon. Es kommt keine
+  neue Abhängigkeit dazu. Der Compiler schreibt die Tabelle mit denselben Typen aus `abap_rt::typeinfo`, deshalb gibt es nur
+  eine Definition des Formats.
+- Kompakt: keine Leerzeichen, Namen aus den Schlüsseln, kein Wiederholen der Komponentennamen außerhalb ihrer Struktur.
+  Beispiel (Struktur mit einer Zeichen- und einer Dezimalkomponente):
+  `{"version":1,"types":{"zt_head":{"kind":"struct","width":35,"components":[{"name":"nr","offset":0,"type":{"kind":"num","len":4}},{"name":"betrag","offset":4,"type":{"kind":"dec","digits":15,"scale":2}}]}}}`
+  Hinweis: Das Beispiel ist ein Format-Beispiel und kein Abbild eines echten Typs.
+- Die Tabelle steht als UTF-8-Konstante im erzeugten Programm (`abap_type_table`, nicht veränderbar).
+
+### 3. Erzeugung im Compiler (`abap-compiler/src/types/embed.rs`)
+
+- `embed::type_table(ddic) -> Option<String>`: Der Katalog (`TypeCatalog` über `DirSource`) löst jeden Namen aus
+  `structs`, `elements` und `table_types` auf. Dieselbe Auflösung wie bei der Übersetzung, keine zweite Regel.
+- Abbildung `AbapType` zu `TypeDesc` in `embed.rs`. Die Abbildung ist Serialisierung, keine Auflösung.
+- Ausgelassen ohne Meldung (Festlegung des Nutzers, sie sind statisch schon behandelt):
+  - Typen, die der Katalog nicht auflöst (Fehler `Unsupported`, `Cycle`, `NotFlat` bei STRG, Tabellen als Komponente).
+  - INT1, INT2 und INT8 (keine feste Länge in Zeichen, FR-031, O8), auch als Komponente einer Struktur.
+  - Tabellen, deren Zeilentyp ausgelassen wird.
+- Ohne DDIC-Typen oder ohne abbildbaren Typ: `None`. Dann gibt es keine Konstante und keinen Aufruf.
+- Ablage im Programm: `Ir.type_table: Option<String>` wird in `lower_program_with` gesetzt. Der Codegen legt die Konstante
+  `abap_type_table` an und ruft im Prolog von `main` (vor dem Programmrumpf) die Registrierung auf.
+
+### 4. Registrierung beim Start
+
+- `abap_rt_type_register(table, len)` parst die Tabelle und hängt die `EmbeddedSource` an die globale Registry. Die Funktion
+  wird einmal im Prolog aufgerufen. Ist die Tabelle ungültig, meldet die Laufzeit das auf stderr (`Runtime error: ...`) und
+  liefert einen Fehlercode. Das Programm läuft weiter, weil keine ABAP-Anweisung die Tabelle nutzt.
+- Diagnose (wie `ABAPC_RFC_TRACE`): Ist `ABAPRT_TYPE_INFO=<name>` gesetzt, schreibt das Programm nach der Registrierung auf
+  stderr `type info '<name>': <json>` oder `type info '<name>': not found`. Ohne die Variable gibt es kein Verhalten.
+
+### 5. C-ABI
+
+| Funktion | Signatur | Rückgabe |
+|---|---|---|
+| `abap_rt_type_register` | `(table: *const u8, len: u64) -> i32` | Registrierung (siehe unten) |
+| `abap_rt_type_describe` | `(name: *const u16, name_len: u64, buf: *mut u8, buf_len: u64, out_len: *mut u64) -> i32` | Beschreibung als UTF-8-JSON |
+
+Rückgabecodes (Konstanten in `typeinfo.rs`): `0` OK, `1` NOT_FOUND, `2` INVALID_TABLE, `3` INVALID_ARGUMENT,
+`4` BUFFER_TOO_SMALL, `5` SOURCE_ERROR.
+
+- `abap_rt_type_describe` schreibt nur bei Erfolg nach `buf`. `out_len` (wenn nicht null) bekommt immer die benötigte Länge,
+  damit der Aufrufer die Größe erfragen kann.
+- Im Codegen eingetragen wird nur `abap_rt_type_register` (der Prolog ruft es auf). `abap_rt_type_describe` wird von keinem
+  erzeugten Programm in Stufe 3a aufgerufen; der Eintrag im Codegen folgt mit der ABAP-Anweisung (Stufe 3b).
+
+### 6. Tests
+
+- Unit-Tests in `abap-rt/src/typeinfo.rs`: Format (Rundlauf JSON, Version), Abfrage ohne Groß- und Kleinschreibung, unbekannter
+  Name, Vorrang der ersten Quelle in der Registry, Fehler bei ungültiger Tabelle und doppeltem Namen, Puffergröße bei
+  `describe`.
+- Unit-Tests in `abap-compiler/src/types/embed.rs`: Abbildung von Element, Struktur, Tabelle, Dezimalzahl, Auslassung (INT1,
+  STRG, Zyklus), keine Tabelle ohne DDIC-Typen.
+- Akzeptanzfall `m53_ddic_type_table`: Projekt mit DDIC-Ordner, das Programm gibt eine feste Zeile aus. Der Fall prüft, dass
+  Übersetzung und Lauf mit eingebetteter Tabelle funktionieren.
+- Integrationstest `abap-compiler/tests/type_table_tests.rs`: übersetzt `m53_ddic_type_table` mit `--ddic`, startet das
+  Programm mit `ABAPRT_TYPE_INFO` und prüft die Diagnosezeile auf stderr. Der Akzeptanz-Runner prüft nur stdout, deshalb
+  dieser eigene Test.
+
+### 7. Offen (nach Stufe 3a)
+
+- Ordner-Quelle (Stufe 3b) hinter `TypeSource`.
+- ABAP-Anweisungen (`CREATE DATA`, `CASTING`) und Codegen für `abap_rt_type_describe`.
+- Domänen (O3) fehlen in der Tabelle, weil `DirSource` sie nicht liefert.
+- Ausgelassene Typen werden nicht gemeldet. Ein Programm, das sie braucht, bekommt sie erst mit der Anweisung (3b).
+- Die Zeilenbeschreibung einer Tabelle steht inline. Teilen Tabellen eine Struktur, wird sie mehrfach geschrieben. Das ist
+  bei der gemessenen Größe akzeptiert (siehe Bericht).

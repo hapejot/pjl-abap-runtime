@@ -620,6 +620,7 @@ fn parse_l2_program(
         sql_requests: attach_layouts(lw.sql_requests, &lw.ddic_layouts, &lw.names),
         controls: lw.controls,
         class_variables: lw.class_variables,
+        type_table: crate::types::embed::type_table(ddic),
     })
 }
 
