@@ -6,7 +6,7 @@
 
 use super::*;
 use abap_rt::dynamic::{
-    KIND_CHAR, KIND_DATE, KIND_DEC, KIND_INT, KIND_NUM, KIND_STRING, KIND_TIME,
+    KIND_CHAR, KIND_DATE, KIND_DEC, KIND_INT, KIND_NUM, KIND_STRING, KIND_TABLE, KIND_TIME,
 };
 use abap_rt::typeinfo::{Component, TypeDesc};
 
@@ -117,6 +117,9 @@ impl<'ctx> Codegen<'ctx> {
                     components,
                 }
             }
+            Ty::Table(row) if !matches!(row, Elem::External(_)) => TypeDesc::Table {
+                row: Box::new(self.shape_of(row.ty())?),
+            },
             _ => return None,
         })
     }
@@ -178,13 +181,24 @@ impl<'ctx> Codegen<'ctx> {
 
     /// `CREATE DATA dref TYPE (name)`: Die Laufzeit legt das Datenobjekt an. Ein unbekannter Name löst
     /// `CX_SY_CREATE_DATA_ERROR` aus; `dref` bleibt dann unverändert.
-    pub(super) fn emit_create_data(&mut self, dref: &str, name: &Expr, line: usize) -> CResult<()> {
+    pub(super) fn emit_create_data(
+        &mut self,
+        dref: &str,
+        name: &Expr,
+        table: bool,
+        line: usize,
+    ) -> CResult<()> {
         let slot = self.data_ref_slot(dref, "CREATE DATA", line)?;
+        let (by_str, by_units) = if table {
+            (self.rt.data_create_table_str, self.rt.data_create_table)
+        } else {
+            (self.rt.data_create_str, self.rt.data_create)
+        };
         let object = match self.eval(name, line)? {
-            Val::Str(h) => self.call_ptr(self.rt.data_create_str, &[h.into()])?,
+            Val::Str(h) => self.call_ptr(by_str, &[h.into()])?,
             other => {
                 let (p, n) = self.char_units(other, "CREATE DATA ... TYPE (name)", line)?;
-                self.call_ptr(self.rt.data_create, &[p.into(), n.into()])?
+                self.call_ptr(by_units, &[p.into(), n.into()])?
             }
         };
         let missing = llvm(self.builder.build_is_null(object, "create_data_unknown"))?;
@@ -729,6 +743,209 @@ impl<'ctx> Codegen<'ctx> {
         result
     }
 
+    /// Zweig für eine Laufzeit-Tabelle (FR-032, Stufe 2): `LOOP`, `APPEND`, `READ TABLE`, `DESCRIBE` über die Laufzeit,
+    /// andere Anweisungen mit `lines( <fs> )`. Danach steht der Builder im Block für die übrigen Arten.
+    fn emit_table_branch(
+        &mut self,
+        name: &str,
+        s: &Stmt,
+        data: PointerValue<'ctx>,
+        tag: PointerValue<'ctx>,
+        end: BasicBlock<'ctx>,
+        branches: &mut Branches,
+    ) -> CResult<()> {
+        let kind = self.call_int(self.rt.dyn_kind, &[tag.into()])?;
+        let is_table = llvm(self.builder.build_int_compare(
+            IntPredicate::EQ,
+            kind,
+            self.i32t.const_int(KIND_TABLE as u64, true),
+            "dyn_is_table",
+        ))?;
+        let hit = self.new_block("dyn_table_hit")?;
+        let next = self.new_block("dyn_table_next")?;
+        llvm(self.builder.build_conditional_branch(is_table, hit, next))?;
+        let failed = self.attempt(hit, end, &mut |cg| cg.emit_table_stmt(name, s, data, tag))?;
+        match failed {
+            None => branches.succeeded = true,
+            Some(error) => {
+                self.call_void(self.rt.dyn_unsupported, &[tag.into()])?;
+                llvm(self.builder.build_unreachable())?;
+                branches.first_error.get_or_insert(error);
+            }
+        }
+        self.builder.position_at_end(next);
+        Ok(())
+    }
+
+    /// Anweisung auf einer Laufzeit-Tabelle im Feldsymbol `name`.
+    fn emit_table_stmt(
+        &mut self,
+        name: &str,
+        s: &Stmt,
+        data: PointerValue<'ctx>,
+        tag: PointerValue<'ctx>,
+    ) -> CResult<()> {
+        let handle =
+            llvm(self.builder.build_load(self.ptrt, data, "dyn_table"))?.into_pointer_value();
+        let row_tag = self.call_ptr(self.rt.dyn_row_tag, &[tag.into()])?;
+        match s {
+            Stmt::Loop {
+                table,
+                target,
+                filter,
+                body,
+                line,
+            } if table == name => {
+                if filter.is_some() {
+                    return err(
+                        *line,
+                        "LOOP ... WHERE on a table created by CREATE DATA is not supported yet",
+                    );
+                }
+                self.emit_row_loop(handle, body, &mut |cg, row, _| {
+                    cg.enter_runtime_row(row, row_tag, target, *line)
+                })
+            }
+            Stmt::Append {
+                table: Target::Var(table),
+                value,
+                line,
+            } if table == name => {
+                let row =
+                    self.call_ptr(self.rt.dyn_table_append_initial, &[data.into(), tag.into()])?;
+                match value {
+                    Some(value) => {
+                        let v = self.eval(value, *line)?;
+                        self.store_runtime_row(row, row_tag, v, *line)
+                    }
+                    None => Ok(()),
+                }
+            }
+            Stmt::ReadTable {
+                table,
+                target,
+                index,
+                line,
+            } if table == name => {
+                let index = self.int_operand(index, *line)?;
+                let index = llvm(
+                    self.builder
+                        .build_int_s_extend(index, self.i64t, "read_index"),
+                )?;
+                let zero_based = llvm(self.builder.build_int_sub(
+                    index,
+                    self.i64t.const_int(1, false),
+                    "read_index0",
+                ))?;
+                let row = self.call_ptr(self.rt.table_row, &[handle.into(), zero_based.into()])?;
+                let missing = llvm(self.builder.build_is_null(row, "read_missing"))?;
+                let found = self.new_block("read_found")?;
+                let not_found = self.new_block("read_not_found")?;
+                let done = self.new_block("read_done")?;
+                llvm(
+                    self.builder
+                        .build_conditional_branch(missing, not_found, found),
+                )?;
+                self.builder.position_at_end(not_found);
+                self.set_sy_subrc(self.i32t.const_int(4, false))?;
+                llvm(self.builder.build_unconditional_branch(done))?;
+                self.builder.position_at_end(found);
+                self.assign_runtime_target(target, row, row_tag, *line)?;
+                self.set_sy_subrc(self.i32t.const_zero())?;
+                llvm(self.builder.build_unconditional_branch(done))?;
+                self.builder.position_at_end(done);
+                Ok(())
+            }
+            Stmt::Describe {
+                table,
+                target,
+                line,
+            } if table == name => {
+                let n = self.call_int(self.rt.table_count, &[handle.into()])?;
+                let n32 = llvm(self.builder.build_int_truncate(n, self.i32t, "lines"))?;
+                let (p, ty) = self.data(target, *line)?;
+                if ty != Ty::Int {
+                    return err(
+                        *line,
+                        format!("DESCRIBE LINES expects an integer field: '{target}'"),
+                    );
+                }
+                llvm(self.builder.build_store(p, n32))?;
+                Ok(())
+            }
+            _ => {
+                self.fs_tables.insert(name.to_string(), handle);
+                let result = self.emit_stmt_plain(s);
+                self.fs_tables.remove(name);
+                result
+            }
+        }
+    }
+
+    /// Ziel einer Zeile aus einer Laufzeit-Tabelle: Feldsymbol (Zeiger und Laufzeit-Tag) oder Arbeitsbereich gleichen
+    /// Aufbaus (sonst Laufzeitfehler `CASTING`).
+    fn enter_runtime_row(
+        &mut self,
+        row: PointerValue<'ctx>,
+        row_tag: PointerValue<'ctx>,
+        target: &LoopTarget,
+        line: usize,
+    ) -> CResult<()> {
+        match target {
+            LoopTarget::Assigning(fs) => self.assign_runtime_target(fs, row, row_tag, line),
+            LoopTarget::Into(wa) => {
+                let (wp, wty) = self.data(wa, line)?;
+                self.check_runtime_shape(row_tag, wty, wa, line)?;
+                let v = self.load_val(row, wty, line)?;
+                let dst = self.dest_of(wty, wp, line)?;
+                self.store(dst, v, line)
+            }
+        }
+    }
+
+    /// Neue Zeile einer Laufzeit-Tabelle füllen: Struktur gleichen Aufbaus als Ganzes, elementare Werte nach den
+    /// Umwandlungsregeln der Laufzeit.
+    fn store_runtime_row(
+        &mut self,
+        row: PointerValue<'ctx>,
+        row_tag: PointerValue<'ctx>,
+        value: Val<'ctx>,
+        line: usize,
+    ) -> CResult<()> {
+        match value {
+            Val::Mem(_, i) => {
+                self.check_runtime_shape(row_tag, Ty::Struct(i), "work area", line)?;
+                let dst = self.dest_of(Ty::Struct(i), row, line)?;
+                self.store(dst, value, line)
+            }
+            other => self.dyn_store(row, row_tag, other, line),
+        }
+    }
+
+    /// Laufzeitfehler `CASTING`, wenn das Laufzeit-Tag nicht den Aufbau von `ty` hat.
+    fn check_runtime_shape(
+        &mut self,
+        tag: PointerValue<'ctx>,
+        ty: Ty,
+        what: &str,
+        line: usize,
+    ) -> CResult<()> {
+        let Some(same) = self.tag_matches(tag, ty)? else {
+            return err(
+                line,
+                format!("'{what}' cannot take a line of a table created by CREATE DATA"),
+            );
+        };
+        let ok = self.new_block("dyn_shape_ok")?;
+        let bad = self.new_block("dyn_shape_mismatch")?;
+        llvm(self.builder.build_conditional_branch(same, ok, bad))?;
+        self.builder.position_at_end(bad);
+        self.call_void(self.rt.type_mismatch, &[])?;
+        llvm(self.builder.build_unreachable())?;
+        self.builder.position_at_end(ok);
+        Ok(())
+    }
+
     /// Zweige nach der Art des Laufzeit-Tags. Je Art werden die Lesarten der Reihe nach versucht (zur
     /// Übersetzungszeit); die erste übersetzbare gilt. Schleifen, die ihre Bedingung wiederholt prüfen, sind
     /// ausgenommen: Der vorab gelesene Wert wäre dort veraltet.
@@ -741,6 +958,7 @@ impl<'ctx> Codegen<'ctx> {
         end: BasicBlock<'ctx>,
         branches: &mut Branches,
     ) -> CResult<()> {
+        self.emit_table_branch(name, s, data, tag, end, branches)?;
         if !matches!(
             s,
             Stmt::While { .. } | Stmt::Loop { .. } | Stmt::SqlLoop { .. }
@@ -802,7 +1020,16 @@ impl<'ctx> Codegen<'ctx> {
     ) -> CResult<()> {
         // Ist die Anweisung für einen Typ gleichen Aufbaus nicht übersetzbar, gelten die Regeln der Laufzeit
         let generic = self.new_block("dyn_generic")?;
-        for ty in self.dyn_candidates.clone() {
+        // LOOP und READ auf eine Tabelle gehen immer über die Laufzeit: Die Zeile bekommt so ein Laufzeit-Tag, das die
+        // Anweisungen im Rumpf kennen (ein Tag des Codegens nur, wenn sein Typ zur Typwelt der Feldsymbole gehört)
+        let row_access =
+            matches!(s, Stmt::Loop { table, .. } | Stmt::ReadTable { table, .. } if table == name);
+        let candidates = if row_access {
+            Vec::new()
+        } else {
+            self.dyn_candidates.clone()
+        };
+        for ty in candidates {
             let Some(same) = self.tag_matches(tag, ty)? else {
                 continue;
             };
@@ -876,6 +1103,26 @@ mod tests {
         );
         assert_eq!(messages.len(), 1, "{messages:?}");
         assert!(messages[0].contains("nowhere"), "{messages:?}");
+    }
+
+    #[test]
+    fn loop_and_read_into_an_untyped_field_symbol_compile() {
+        let messages = codegen_messages(
+            "DATA itab TYPE TABLE OF i.\nFIELD-SYMBOLS <r>.\nAPPEND 1 TO itab.\n\
+             LOOP AT itab ASSIGNING <r>.\n  <r> = <r> + 1.\nENDLOOP.\n\
+             READ TABLE itab INDEX 1 ASSIGNING <r>.\nWRITE <r>.",
+        );
+        assert!(messages.is_empty(), "{messages:?}");
+    }
+
+    #[test]
+    fn loop_over_a_dynamic_table_with_other_field_symbols_in_the_body_compiles() {
+        let messages = codegen_messages(
+            "DATA dref TYPE REF TO data.\nFIELD-SYMBOLS <t>.\nFIELD-SYMBOLS <r>.\nFIELD-SYMBOLS <f>.\n\
+             CREATE DATA dref TYPE TABLE OF ('ZT_X').\nASSIGN dref->* TO <t>.\n\
+             LOOP AT <t> ASSIGNING <r>.\n  ASSIGN COMPONENT 1 OF STRUCTURE <r> TO <f>.\n  WRITE <f>.\nENDLOOP.",
+        );
+        assert!(messages.is_empty(), "{messages:?}");
     }
 
     #[test]

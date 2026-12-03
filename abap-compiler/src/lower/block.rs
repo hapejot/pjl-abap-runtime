@@ -232,6 +232,14 @@ impl Lowerer {
                         }
                     }
                 };
+                // ASSIGNING in ein Feldsymbol ohne Typ: der Zeilentyp gehört zur Typwelt der Feldsymbole (FR-032)
+                if let LoopTarget::Assigning(fs) = &target {
+                    if self.data_types.get(fs) == Some(&Ty::Dynamic) {
+                        if let Some(Ty::Table(row)) = self.data_types.get(&table).copied() {
+                            self.note_dynamic_type(row.ty());
+                        }
+                    }
+                }
                 let mut inner = Vec::new();
                 self.lower_nodes(&nodes(body), &mut inner)?;
                 out.push(Stmt::Loop {

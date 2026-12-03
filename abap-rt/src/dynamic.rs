@@ -7,10 +7,11 @@
 //! - `i`: 4 Bytes,
 //! - `p`: `Stellen / 2 + 1` Bytes (gepackt, Vorzeichen im letzten Halbbyte),
 //! - `string`: ein Handle (Zeiger auf `RtStr`),
-//! - Strukturen: gepackt, die Komponenten liegen ohne Lücke hintereinander.
+//! - Strukturen: gepackt, die Komponenten liegen ohne Lücke hintereinander,
+//! - interne Tabellen: ein Handle (Zeiger auf `RtTable`), Zeilen in der Größe des Zeilentyps (Stufe 2).
 //!
 //! Damit kann übersetzter Code denselben Speicher lesen und schreiben, wenn der Typ gleich aufgebaut ist
-//! (`abap_rt_dyn_matches`). Die Umwandlungsregeln bleiben im Codegen.
+//! (`abap_rt_dyn_matches`). Ohne gleichen Typ gelten die Umwandlungsregeln aus `dyn_convert` (Stufe 2).
 //!
 //! Die Beschreibung ist das Typ-Tag des Feldsymbols. Das erste Feld ist die Art (ab `KIND_BASE`). Die Tags des Codegens
 //! beginnen ebenfalls mit einer Art, aber unter `KIND_BASE`. So unterscheidet die Laufzeit beide.
@@ -34,6 +35,7 @@ pub const KIND_INT: i32 = 105;
 pub const KIND_DEC: i32 = 106;
 pub const KIND_STRING: i32 = 107;
 pub const KIND_STRUCT: i32 = 108;
+pub const KIND_TABLE: i32 = 109;
 
 /// Rückgabe von `abap_rt_dyn_component`: Komponente gefunden.
 pub const COMPONENT_FOUND: i32 = 0;
@@ -53,6 +55,8 @@ pub struct RtDesc {
     desc: TypeDesc,
     size: usize,
     components: Vec<RtComponent>,
+    /// Zeilentyp einer internen Tabelle
+    row: Option<&'static RtDesc>,
 }
 
 #[derive(Debug)]
@@ -109,6 +113,7 @@ fn packed_bytes(digits: usize) -> usize {
 
 /// Baut die Laufzeitbeschreibung. Die Beschreibung bleibt bis zum Programmende bestehen (kein GC, wie bei Strings).
 fn build(desc: &TypeDesc) -> Result<&'static RtDesc, String> {
+    let mut row = None;
     let (kind, size, components) = match desc {
         TypeDesc::Char { len } => (KIND_CHAR, 2 * len, Vec::new()),
         TypeDesc::Num { len } => (KIND_NUM, 2 * len, Vec::new()),
@@ -131,8 +136,13 @@ fn build(desc: &TypeDesc) -> Result<&'static RtDesc, String> {
             }
             (KIND_STRUCT, offset, out)
         }
-        TypeDesc::Table { .. } => {
-            return Err("internal tables cannot be created with CREATE DATA yet".into())
+        TypeDesc::Table { row: line } => {
+            row = Some(build(line)?);
+            (
+                KIND_TABLE,
+                std::mem::size_of::<*mut crate::RtTable>(),
+                Vec::new(),
+            )
         }
     };
     Ok(Box::leak(Box::new(RtDesc {
@@ -140,6 +150,7 @@ fn build(desc: &TypeDesc) -> Result<&'static RtDesc, String> {
         desc: desc.clone(),
         size,
         components,
+        row,
     })))
 }
 
@@ -169,7 +180,11 @@ unsafe fn init(data: *mut u8, desc: &RtDesc) {
                 init(data.add(component.offset), component.desc);
             }
         }
-        TypeDesc::Table { .. } => {}
+        TypeDesc::Table { .. } => {
+            let row_size = desc.row.map_or(1, |r| r.size) as u64;
+            let table = crate::abap_rt_table_new(row_size);
+            std::ptr::write_unaligned(data as *mut *mut crate::RtTable, table);
+        }
     }
 }
 
@@ -293,6 +308,7 @@ pub fn same_shape(a: &TypeDesc, b: &TypeDesc) -> bool {
                     .zip(c2)
                     .all(|(x, y)| x.name.eq_ignore_ascii_case(&y.name) && same_shape(&x.ty, &y.ty))
         }
+        (TypeDesc::Table { row: r1 }, TypeDesc::Table { row: r2 }) => same_shape(r1, r2),
         _ => false,
     }
 }
@@ -484,9 +500,10 @@ pub unsafe extern "C" fn abap_rt_dyn_write(data: *const u8, tag: *const u8) {
             let handle = std::ptr::read_unaligned(data as *const *const RtStr);
             crate::abap_rt_write_str(handle);
         }
-        TypeDesc::Struct { .. } | TypeDesc::Table { .. } => {
+        TypeDesc::Struct { .. } => {
             fail("WRITE of a structure created by CREATE DATA is not supported")
         }
+        TypeDesc::Table { .. } => fail("WRITE of an internal table is not supported"),
     }
 }
 
@@ -497,9 +514,90 @@ pub unsafe extern "C" fn abap_rt_dyn_write(data: *const u8, tag: *const u8) {
 #[no_mangle]
 pub unsafe extern "C" fn abap_rt_dyn_clear(data: *mut u8, tag: *const u8) {
     match runtime_tag(tag) {
+        // Tabelle: Zeilen entfernen, das Handle bleibt (übersetzter Code kann es halten)
+        Some(desc) if desc.kind == KIND_TABLE => {
+            crate::abap_rt_table_clear(std::ptr::read_unaligned(
+                data as *const *mut crate::RtTable,
+            ));
+        }
         Some(desc) => init(data, desc),
         None => crate::abap_rt_type_mismatch(),
     }
+}
+
+/// `CREATE DATA dref TYPE [STANDARD] TABLE OF (name)`: Tabelle mit dem Zeilentyp `name`. Null, wenn der Name unbekannt
+/// ist. Fehler der Typquelle: Laufzeitfehler.
+///
+/// # Safety
+/// `name` zeigt auf `len` UTF-16-Einheiten oder ist null.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_data_create_table(name: *const u16, len: u64) -> *mut DataObject {
+    let text = String::from_utf16_lossy(crate::units(name, len));
+    let key = format!("table of {}", normalize(&text));
+    if let Some(found) = cache().get(&key).copied() {
+        return allocate(found);
+    }
+    let failed = |reason: String| -> ! {
+        fail(&format!(
+            "CREATE DATA for TABLE OF '{}' failed: {reason}",
+            text.trim_end_matches(' ').to_uppercase()
+        ))
+    };
+    let row = match lookup(&text) {
+        Ok(Some(row)) => row,
+        Ok(None) => return std::ptr::null_mut(),
+        Err(reason) => failed(reason),
+    };
+    let table = TypeDesc::Table {
+        row: Box::new(row.desc.clone()),
+    };
+    let built = build(&table).unwrap_or_else(|reason| failed(reason));
+    cache().insert(key, built);
+    allocate(built)
+}
+
+/// Wie `abap_rt_data_create_table`, der Name steht in einem String.
+///
+/// # Safety
+/// `name` ist ein String-Handle aus diesem Crate oder null.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_data_create_table_str(name: *const RtStr) -> *mut DataObject {
+    match name.as_ref() {
+        Some(s) => abap_rt_data_create_table(s.data.as_ptr(), s.data.len() as u64),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Tag des Zeilentyps einer Laufzeit-Tabelle, sonst null.
+///
+/// # Safety
+/// Siehe `runtime_tag`.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_dyn_row_tag(tag: *const u8) -> *const u8 {
+    match runtime_tag(tag).and_then(|d| d.row) {
+        Some(row) => row as *const RtDesc as *const u8,
+        None => std::ptr::null(),
+    }
+}
+
+/// Hängt an eine Laufzeit-Tabelle eine Zeile mit dem Initialwert des Zeilentyps an und liefert ihren Speicher.
+///
+/// # Safety
+/// `data` zeigt auf das Datenobjekt zum Tag, das Tag ist eine Laufzeit-Tabelle.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_dyn_table_append_initial(
+    data: *mut u8,
+    tag: *const u8,
+) -> *mut u8 {
+    let Some(row) = runtime_tag(tag).and_then(|d| d.row) else {
+        crate::abap_rt_type_mismatch();
+    };
+    let table = std::ptr::read_unaligned(data as *const *mut crate::RtTable);
+    crate::abap_rt_table_append(table, std::ptr::null(), 0);
+    let count = crate::abap_rt_table_count(table);
+    let line = crate::abap_rt_table_row(table, count - 1);
+    init(line, row);
+    line
 }
 
 /// Anweisung, die für ein Laufzeit-Tag ohne gleichen Typ im Programm nicht übersetzt ist (FR-032, Stufe 2 offen). Ein
@@ -686,11 +784,44 @@ mod tests {
     }
 
     #[test]
-    fn table_types_are_an_error() {
+    fn table_rows_are_appended_with_the_initial_value() {
         let table = TypeDesc::Table {
-            row: Box::new(TypeDesc::Int4),
+            row: Box::new(head()),
         };
-        assert!(build(&table).unwrap_err().contains("internal tables"));
+        let desc = build(&table).unwrap();
+        assert_eq!(desc.kind(), KIND_TABLE);
+        assert_eq!(desc.size(), 8);
+        let object = allocate(desc);
+        // SAFETY: Datenobjekt und Tag aus `allocate`.
+        unsafe {
+            let data = (*object).data;
+            let tag = (*object).tag as *const u8;
+            let row_tag = abap_rt_dyn_row_tag(tag);
+            assert_eq!(abap_rt_dyn_kind(row_tag), KIND_STRUCT);
+            let line = abap_rt_dyn_table_append_initial(data, tag);
+            let handle = std::ptr::read_unaligned(data as *const *mut crate::RtTable);
+            assert_eq!(crate::abap_rt_table_count(handle), 1);
+            // NR ist NUMC 4: Initialwert '0000'
+            assert_eq!(
+                read_units(line, 4),
+                "0000".encode_utf16().collect::<Vec<_>>()
+            );
+            abap_rt_dyn_clear(data, tag);
+            assert_eq!(crate::abap_rt_table_count(handle), 0);
+            assert!(abap_rt_dyn_row_tag(row_tag).is_null());
+        }
+    }
+
+    #[test]
+    fn table_shapes_compare_their_rows() {
+        let a = TypeDesc::Table {
+            row: Box::new(TypeDesc::Char { len: 3 }),
+        };
+        let b = TypeDesc::Table {
+            row: Box::new(TypeDesc::Char { len: 4 }),
+        };
+        assert!(same_shape(&a, &a.clone()));
+        assert!(!same_shape(&a, &b));
     }
 
     #[test]

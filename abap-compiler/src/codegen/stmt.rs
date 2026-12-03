@@ -4,6 +4,27 @@ use super::create_data::Branches;
 use super::layout::same_ty_ignoring_char_kind;
 use super::*;
 
+/// Text, in dem der Verteiler nach Feldsymbolen ohne festen Typ sucht. Bei Anweisungen mit Rumpf nur der Kopf: Die
+/// Anweisungen im Rumpf werden einzeln verteilt, das Ziel von `LOOP ... ASSIGNING` und `READ TABLE` setzt die
+/// Anweisung selbst (FR-032, Stufe 2).
+fn header_text(s: &Stmt) -> String {
+    match s {
+        Stmt::Loop { table, .. } | Stmt::ReadTable { table, .. } => format!("{table:?}"),
+        Stmt::If { branches, .. } => branches
+            .iter()
+            .map(|(condition, _)| format!("{condition:?}"))
+            .collect(),
+        Stmt::Case { subject, whens, .. } => {
+            let values: Vec<&Vec<Expr>> = whens.iter().map(|(values, _)| values).collect();
+            format!("{subject:?}{values:?}")
+        }
+        Stmt::Do { times, .. } => format!("{times:?}"),
+        Stmt::While { cond, .. } => format!("{cond:?}"),
+        Stmt::Try { .. } => String::new(),
+        _ => format!("{s:?}"),
+    }
+}
+
 impl<'ctx> Codegen<'ctx> {
     // --- Statements --------------------------------------------------------
 
@@ -135,7 +156,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             return self.emit_stmt_plain(s);
         }
-        let text = format!("{s:?}");
+        let text = header_text(s);
         let used: Vec<String> = self
             .dynamic_fs_names()
             .into_iter()
@@ -249,7 +270,12 @@ impl<'ctx> Codegen<'ctx> {
                 *line,
             ),
             Stmt::RaiseFunction { code, line } => self.emit_raise_function(*code, *line),
-            Stmt::CreateData { dref, name, line } => self.emit_create_data(dref, name, *line),
+            Stmt::CreateData {
+                dref,
+                name,
+                table,
+                line,
+            } => self.emit_create_data(dref, name, *table, *line),
             Stmt::AssignDeref { fs, dref, line } => self.emit_assign_deref(fs, dref, *line),
             Stmt::AssignComponentDyn {
                 component,
@@ -453,7 +479,12 @@ impl<'ctx> Codegen<'ctx> {
             } => {
                 let (handle, element) = self.table(table, *line)?;
                 let target_symbol = self.var(target, *line)?.clone();
-                if !target_symbol.fs || target_symbol.ty != element.ty() {
+                // Feldsymbol ohne Typ: Typ-Tag des Zeilentyps (FR-032, Stufe 2)
+                let open = target_symbol.fs && target_symbol.ty == Ty::Dynamic;
+                if let (true, Some(tag_slot)) = (open, target_symbol.tag) {
+                    let descriptor = self.type_descriptor(element.ty(), *line)?;
+                    llvm(self.builder.build_store(tag_slot, descriptor))?;
+                } else if !target_symbol.fs || target_symbol.ty != element.ty() {
                     return err(
                         *line,
                         format!("READ TABLE target '{target}' does not have the line type"),
@@ -1181,6 +1212,19 @@ impl<'ctx> Codegen<'ctx> {
         line: usize,
     ) -> CResult<()> {
         let (h, e) = self.table(table, line)?;
+        self.emit_row_loop(h, body, &mut |cg, row, latch| {
+            cg.enter_loop_row(row, e, target, filter, latch, line)
+        })
+    }
+
+    /// Schleife über die Zeilen der Tabelle `h`. `enter` setzt das Ziel für die Zeile `row`; mit einem Sprung nach
+    /// `latch` überspringt es die Zeile (`WHERE`). Danach folgt der Rumpf.
+    pub(super) fn emit_row_loop(
+        &mut self,
+        h: PointerValue<'ctx>,
+        body: &[Stmt],
+        enter: &mut dyn FnMut(&mut Self, PointerValue<'ctx>, BasicBlock<'ctx>) -> CResult<()>,
+    ) -> CResult<()> {
         let idx = llvm(self.alloca.build_alloca(self.i64t, "loop_idx"))?;
         llvm(self.builder.build_store(idx, self.i64t.const_zero()))?;
         // Anzahl der Zeilen wird beim Start festgelegt; in der Schleife angehängte Zeilen werden nicht durchlaufen
@@ -1206,6 +1250,42 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(bodyb);
         let cur_b = llvm(self.builder.build_load(self.i64t, idx, "lb"))?.into_int_value();
         let row = self.call_ptr(self.rt.table_row, &[h.into(), cur_b.into()])?;
+        enter(self, row, latch)?;
+        self.loops.push(LoopCtx {
+            exit,
+            next: latch,
+            cursor: None,
+        });
+        self.emit_block(body)?;
+        self.loops.pop();
+        self.br_if_open(latch)?;
+
+        self.builder.position_at_end(latch);
+        if let Some(mark) = self.innermost_mark() {
+            self.release_to(mark)?;
+        }
+        let cur_l = llvm(self.builder.build_load(self.i64t, idx, "ll"))?.into_int_value();
+        let inc = llvm(
+            self.builder
+                .build_int_add(cur_l, self.i64t.const_int(1, false), "linc"),
+        )?;
+        llvm(self.builder.build_store(idx, inc))?;
+        llvm(self.builder.build_unconditional_branch(head))?;
+
+        self.builder.position_at_end(exit);
+        Ok(())
+    }
+
+    /// Ziel einer `LOOP`-Zeile setzen (Arbeitsbereich oder Feldsymbol) und `WHERE` prüfen.
+    fn enter_loop_row(
+        &mut self,
+        row: PointerValue<'ctx>,
+        e: Elem,
+        target: &LoopTarget,
+        filter: Option<&LoopFilter>,
+        latch: BasicBlock<'ctx>,
+        line: usize,
+    ) -> CResult<()> {
         match target {
             LoopTarget::Into(wa) => {
                 let (wp, wty) = self.data(wa, line)?;
@@ -1224,6 +1304,14 @@ impl<'ctx> Codegen<'ctx> {
                 if !v.fs {
                     return err(line, format!("ASSIGNING expects a field symbol: '{fs}'"));
                 }
+                // Feldsymbol ohne Typ: Typ-Tag des Zeilentyps (FR-032, Stufe 2)
+                if let (Ty::Dynamic, Some(tag_slot)) = (v.ty, v.tag) {
+                    let slot = v.slot;
+                    let descriptor = self.type_descriptor(e.ty(), line)?;
+                    llvm(self.builder.build_store(tag_slot, descriptor))?;
+                    llvm(self.builder.build_store(slot, row))?;
+                    return self.loop_filter(row, e, filter, latch, line);
+                }
                 if v.ty != e.ty() {
                     return err(
                         line,
@@ -1233,6 +1321,18 @@ impl<'ctx> Codegen<'ctx> {
                 llvm(self.builder.build_store(v.slot, row))?;
             }
         }
+        self.loop_filter(row, e, filter, latch, line)
+    }
+
+    /// `LOOP ... WHERE komp = wert`: Zeilen, die nicht passen, springen nach `latch`.
+    fn loop_filter(
+        &mut self,
+        row: PointerValue<'ctx>,
+        e: Elem,
+        filter: Option<&LoopFilter>,
+        latch: BasicBlock<'ctx>,
+        line: usize,
+    ) -> CResult<()> {
         if let Some(filter) = filter {
             let Elem::Struct(structure) = e else {
                 return err(line, "LOOP WHERE requires structured table lines");
@@ -1264,28 +1364,6 @@ impl<'ctx> Codegen<'ctx> {
             )?;
             self.builder.position_at_end(filtered_body);
         }
-        self.loops.push(LoopCtx {
-            exit,
-            next: latch,
-            cursor: None,
-        });
-        self.emit_block(body)?;
-        self.loops.pop();
-        self.br_if_open(latch)?;
-
-        self.builder.position_at_end(latch);
-        if let Some(mark) = self.innermost_mark() {
-            self.release_to(mark)?;
-        }
-        let cur_l = llvm(self.builder.build_load(self.i64t, idx, "ll"))?.into_int_value();
-        let inc = llvm(
-            self.builder
-                .build_int_add(cur_l, self.i64t.const_int(1, false), "linc"),
-        )?;
-        llvm(self.builder.build_store(idx, inc))?;
-        llvm(self.builder.build_unconditional_branch(head))?;
-
-        self.builder.position_at_end(exit);
         Ok(())
     }
 

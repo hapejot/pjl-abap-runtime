@@ -1,6 +1,7 @@
 # FR-032: `CREATE DATA` mit Typname (voll dynamisch)
 
-Status: Stufe 1 umgesetzt (2026-12-03), Stufe 2 in Arbeit: Teil 1 (Laufzeittypen ohne Gegenstück) umgesetzt. Siehe
+Status: Stufe 1 umgesetzt (2026-12-03), Stufe 2 in Arbeit: Teil 1 (Laufzeittypen ohne Gegenstück) und Teil 2
+(Tabellen) umgesetzt. Siehe
 „Umsetzung Stufe 1“, „Umsetzung Stufe 2“ und `doc/sprache.md`, Abschnitt 5x.
 Beispiel: keines direkt.
 Stelle im Beispiel: keine.
@@ -96,7 +97,9 @@ Festlegung des Nutzers (2026-12-03): alle vier Teile, in dieser Reihenfolge, je 
 **Regeln in der Laufzeit** (eigene Tabelle der Umwandlungen, zweite Umsetzung neben dem Codegen).
 
 - Teil 1 (umgesetzt): Anweisungen auf Laufzeittypen ohne gleichen Typ im Programm (Zuweisung, Vergleich, Rechnung).
-- `CREATE DATA ... TYPE TABLE OF (name)`, Tabellentypen, `LIKE`, `TYPE REF TO`, `LENGTH`, `DECIMALS`.
+- Teil 2 (umgesetzt): `CREATE DATA ... TYPE TABLE OF (name)`, Tabellentypen, `LOOP`/`APPEND`/`READ` über ein
+  Feldsymbol.
+- `LIKE`, `TYPE REF TO`, `LENGTH`, `DECIMALS`.
 - Programmtypen (`TYPES`) als Name, auch dynamisch.
 - `dref->*` direkt in Ausdrücken, `dref->komp`, Zuweisung von Datenreferenzen, `GET REFERENCE`, `REF #( )`.
 - `CATCH cx_root` fängt `CX_SY_CREATE_DATA_ERROR` nicht (bestehende Grenze: nur eine externe Oberklasse).
@@ -174,3 +177,36 @@ Kleinschreibung, für `ASSIGN COMPONENT` auf feste Strukturen) und `abap_rt_str_
 - **Tests:** Unit-Tests in `abap-rt/src/dyn_convert.rs`. Integrationstest `create_data_tests.rs`
   (`types_without_counterpart_convert_by_the_runtime_rules`: `CHAR 37`, `NUMC 6`, `DEC 9,3`). Akzeptanzfall
   `m54_create_data_convert`.
+
+### Teil 2: Tabellen (2026-12-03)
+
+- **Laufzeit:** `RtDesc` beschreibt auch Tabellen (Art `KIND_TABLE` 109, Zeilentyp `row`). Der Speicher ist ein Handle
+  auf `RtTable` wie im Codegen, der Initialwert eine leere Tabelle mit der Zeilengröße des Zeilentyps. `CLEAR` entfernt
+  die Zeilen und behält das Handle. `same_shape` vergleicht Tabellen über ihre Zeilen. DDIC-Tabellentypen aus der
+  Typinformation sind damit anlegbar. Neue Funktionen:
+
+  | Funktion | Signatur | Bedeutung |
+  |---|---|---|
+  | `abap_rt_data_create_table` | `(name: *const u16, len: u64) -> *mut DataObject` | `TYPE TABLE OF (name)`; null: Zeilentyp unbekannt |
+  | `abap_rt_data_create_table_str` | `(name: *const RtStr) -> *mut DataObject` | dasselbe, Name in einem String |
+  | `abap_rt_dyn_row_tag` | `(tag) -> *const u8` | Laufzeit-Tag des Zeilentyps, null bei anderen Tags |
+  | `abap_rt_dyn_table_append_initial` | `(data, tag) -> *mut u8` | neue Zeile mit Initialwert, ihr Speicher |
+
+- **Lowering:** `Stmt::CreateData` hat `table: bool` für `TYPE [STANDARD] TABLE OF`. DDIC-Tabellentypen sind als
+  statischer Name erlaubt. Tabellen gehören zur Typwelt von `CREATE DATA`, wenn ihr Zeilentyp vergleichbar ist.
+  `LOOP AT itab ASSIGNING <r>` mit `<r>` ohne Typ trägt den Zeilentyp in die Typwelt der Feldsymbole ein.
+- **Codegen:** `LOOP` und `READ TABLE` auf ein Feldsymbol mit Laufzeit-Tabelle gehen immer über die Laufzeit
+  (`emit_table_branch`), damit die Zeile ein Laufzeit-Tag bekommt. Die Zeilenschleife ist aus `emit_loop` herausgelöst
+  (`emit_row_loop`) und dient beiden Wegen. `APPEND`, `DESCRIBE` und `lines( )` haben einen Laufzeitweg; `APPEND` geht
+  auch über eine Tabelle gleichen Aufbaus im Programm. `LOOP`/`READ TABLE` mit festem Tabellentyp in ein Feldsymbol ohne
+  Typ setzen das Typ-Tag des Zeilentyps.
+- **Verteiler:** Bei Anweisungen mit Rumpf zählt nur der Kopf (`header_text`). Vorher führte `LOOP AT <t> ASSIGNING <r>`
+  mit weiteren Feldsymbolen im Rumpf zum Fehler „multiple dynamic field symbols in one statement“.
+- **Grenzen:** `LOOP ... WHERE` auf Laufzeit-Tabellen, `READ TABLE ... WITH KEY`, `INSERT`, `DELETE`, `MODIFY`, `SORT`
+  und Tabellenzuweisungen (`itab = <t>`) sind nicht umgesetzt. `LOOP AT <t> INTO wa` verlangt gleichen Aufbau (keine
+  Umwandlung der Zeile).
+- **Tests:** Unit-Tests `table_rows_are_appended_with_the_initial_value`, `table_shapes_compare_their_rows`
+  (`abap-rt/src/dynamic.rs`), `table_of_static_and_dynamic_names`, `tables_with_comparable_rows_are_candidates`
+  (`lower/create_data.rs`), `loop_and_read_into_an_untyped_field_symbol_compile`,
+  `loop_over_a_dynamic_table_with_other_field_symbols_in_the_body_compiles` (`codegen/create_data.rs`). Akzeptanzfall
+  `m54_create_data_table` (eingebauter Zeilentyp, DDIC-Struktur als Zeile, DDIC-Tabellentyp).

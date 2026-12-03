@@ -164,6 +164,8 @@ pub enum Stmt {
     CreateData {
         dref: String,
         name: Expr,
+        /// `TYPE [STANDARD] TABLE OF name`: Tabelle mit dem Zeilentyp `name` (Stufe 2)
+        table: bool,
         line: usize,
     },
     /// `ASSIGN dref->* TO <fs>` (FR-032). Initiale Referenz: `SY-SUBRC` 4, das Feldsymbol bleibt.

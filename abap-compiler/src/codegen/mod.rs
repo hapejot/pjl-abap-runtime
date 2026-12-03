@@ -258,6 +258,11 @@ struct Rt<'ctx> {
     dyn_store_dec: FunctionValue<'ctx>,
     dyn_store_chars: FunctionValue<'ctx>,
     dyn_store_str: FunctionValue<'ctx>,
+    /// Tabellen aus `CREATE DATA` (FR-032, Stufe 2)
+    data_create_table: FunctionValue<'ctx>,
+    data_create_table_str: FunctionValue<'ctx>,
+    dyn_row_tag: FunctionValue<'ctx>,
+    dyn_table_append_initial: FunctionValue<'ctx>,
     dyn_name_eq: FunctionValue<'ctx>,
     str_units: FunctionValue<'ctx>,
     external_call: FunctionValue<'ctx>,
@@ -342,6 +347,8 @@ pub struct Codegen<'ctx> {
     /// Gelesener Wert eines Feldsymbols mit Laufzeit-Tag ohne gleichen Typ (FR-032, Stufe 2): Innerhalb der Anweisung
     /// liefert `eval` diesen Wert statt eines Speicherzugriffs.
     fs_values: HashMap<String, Val<'ctx>>,
+    /// Handle einer Laufzeit-Tabelle in einem Feldsymbol ohne gleichen Typ, für `lines( <fs> )` (FR-032, Stufe 2)
+    fs_tables: HashMap<String, PointerValue<'ctx>>,
     /// Typwelt für dynamische Feldsymbole
     dynamic_types: Vec<Ty>,
     /// Typwelt für Laufzeit-Tags aus `CREATE DATA` (FR-032, `Ir::dyn_candidates`)
@@ -622,6 +629,19 @@ impl<'ctx> Codegen<'ctx> {
             dyn_store_str: f(
                 "abap_rt_dyn_store_str",
                 void.fn_type(&[ptrt.into(), ptrt.into(), ptrt.into()], false),
+            ),
+            data_create_table: f(
+                "abap_rt_data_create_table",
+                ptrt.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
+            data_create_table_str: f(
+                "abap_rt_data_create_table_str",
+                ptrt.fn_type(&[ptrt.into()], false),
+            ),
+            dyn_row_tag: f("abap_rt_dyn_row_tag", ptrt.fn_type(&[ptrt.into()], false)),
+            dyn_table_append_initial: f(
+                "abap_rt_dyn_table_append_initial",
+                ptrt.fn_type(&[ptrt.into(), ptrt.into()], false),
             ),
             dyn_name_eq: f(
                 "abap_rt_dyn_name_eq",
@@ -1027,6 +1047,7 @@ impl<'ctx> Codegen<'ctx> {
             external_names: Vec::new(),
             fs_override: HashMap::new(),
             fs_values: HashMap::new(),
+            fs_tables: HashMap::new(),
             module_fns: HashMap::new(),
             sql_texts: Vec::new(),
             exception_loop_depth: 0,

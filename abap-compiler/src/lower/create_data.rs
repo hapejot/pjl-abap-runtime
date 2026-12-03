@@ -96,10 +96,12 @@ pub(super) fn builtin_classes(prog: &Program, globals: &[AbapClass]) -> Vec<Abap
 
 /// Typ, den der Codegen mit einem Laufzeit-Tag vergleichen kann.
 fn comparable(ty: Ty) -> bool {
-    matches!(
-        ty,
-        Ty::Int | Ty::Char(..) | Ty::Date | Ty::Str | Ty::Packed { .. } | Ty::Struct(_)
-    )
+    match ty {
+        Ty::Int | Ty::Char(..) | Ty::Date | Ty::Str | Ty::Packed { .. } | Ty::Struct(_) => true,
+        // Interne Tabelle (Stufe 2): vergleichbar, wenn der Zeilentyp es ist
+        Ty::Table(row) => !matches!(row, Elem::External(_)) && comparable(row.ty()),
+        _ => false,
+    }
 }
 
 fn push_with_components(ty: Ty, structs: &[StructDef], out: &mut Vec<Ty>) {
@@ -107,10 +109,14 @@ fn push_with_components(ty: Ty, structs: &[StructDef], out: &mut Vec<Ty>) {
         return;
     }
     out.push(ty);
-    if let Ty::Struct(i) = ty {
-        for (_, field) in &structs[i].fields {
-            push_with_components(*field, structs, out);
+    match ty {
+        Ty::Struct(i) => {
+            for (_, field) in &structs[i].fields {
+                push_with_components(*field, structs, out);
+            }
         }
+        Ty::Table(row) => push_with_components(row.ty(), structs, out),
+        _ => {}
     }
 }
 
@@ -176,7 +182,15 @@ impl Lowerer {
         if !toks.get(3).is_some_and(|t| t.is_word("TYPE")) {
             return external(out);
         }
-        let rest = &toks[4..];
+        let mut rest = &toks[4..];
+        // TYPE [STANDARD] TABLE OF name (Stufe 2)
+        if rest.first().is_some_and(|t| t.is_word("STANDARD")) {
+            rest = &rest[1..];
+        }
+        let table = rest.len() > 2 && rest[0].is_word("TABLE") && rest[1].is_word("OF");
+        if table {
+            rest = &rest[2..];
+        }
         let name = match rest {
             // TYPE (name): Literal oder Variable in Klammern
             [open, inner @ .., close]
@@ -197,6 +211,7 @@ impl Lowerer {
         out.push(Stmt::CreateData {
             dref: word(dref),
             name,
+            table,
             line,
         });
         Ok(())
@@ -212,12 +227,6 @@ impl Lowerer {
             return err(line, message.clone());
         }
         if self.ddic_type_names.contains(type_name) {
-            if matches!(self.names.get(type_name), Some(Ty::Table(_))) {
-                return err(
-                    line,
-                    format!("CREATE DATA with the table type '{type_name}' is not supported yet"),
-                );
-            }
             return Ok(type_name.to_uppercase());
         }
         if self.names.contains_key(type_name)
@@ -297,16 +306,41 @@ mod tests {
 
     #[test]
     fn other_forms_stay_external_operations() {
-        let ir = parse_source(
-            "DATA dref TYPE REF TO data.\nDATA x TYPE i.\nCREATE DATA dref LIKE x.\nCREATE DATA dref TYPE TABLE OF i.",
-        )
-        .unwrap();
+        let ir =
+            parse_source("DATA dref TYPE REF TO data.\nDATA x TYPE i.\nCREATE DATA dref LIKE x.")
+                .unwrap();
         let external = ir
             .stmts
             .iter()
             .filter(|s| matches!(s, Stmt::ExternalOperation { name, .. } if name == "create_data"))
             .count();
-        assert_eq!(external, 2);
+        assert_eq!(external, 1);
+    }
+
+    #[test]
+    fn table_of_static_and_dynamic_names() {
+        let stmt = first_create("DATA dref TYPE REF TO data.\nCREATE DATA dref TYPE TABLE OF i.");
+        assert!(
+            matches!(stmt, Stmt::CreateData { name: Expr::Lit(ref n), table: true, .. } if n == "I")
+        );
+        let stmt = first_create(
+            "DATA dref TYPE REF TO data.\nDATA name TYPE string.\n\
+             CREATE DATA dref TYPE STANDARD TABLE OF (name).",
+        );
+        assert!(
+            matches!(stmt, Stmt::CreateData { name: Expr::Var(ref n), table: true, .. } if n == "name")
+        );
+    }
+
+    #[test]
+    fn tables_with_comparable_rows_are_candidates() {
+        let ir = parse_source(
+            "DATA dref TYPE REF TO data.\nDATA itab TYPE TABLE OF i.\nCREATE DATA dref TYPE i.",
+        )
+        .unwrap();
+        assert!(ir
+            .dyn_candidates
+            .contains(&Ty::Table(crate::lower::Elem::Int)));
     }
 
     #[test]

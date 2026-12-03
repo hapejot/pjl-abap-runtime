@@ -302,7 +302,10 @@ impl<'ctx> Codegen<'ctx> {
                 let Expr::Var(name) = table.as_ref() else {
                     return err(line, "lines() expects an internal table");
                 };
-                let (handle, _) = self.table(name, line)?;
+                let handle = match self.fs_tables.get(name) {
+                    Some(handle) => *handle,
+                    None => self.table(name, line)?.0,
+                };
                 let count = self.call_int(self.rt.table_count, &[handle.into()])?;
                 Ok(Val::Int(llvm(
                     self.builder.build_int_truncate(count, self.i32t, "lines"),
