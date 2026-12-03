@@ -8,6 +8,8 @@ sample*
 zabapgit_standalone.prog.abap
 *.exe
 *.sqlite
+# Trace des SAP NW RFC SDK, entsteht bei jedem RFC-Lauf im Arbeitsverzeichnis
+dev_rfc.log
 
 # Aus SAP-Systemen abgeleitete Metadaten: nicht einchecken (systemabhängig, lizenzrechtlich ungeklärt).
 # Ausnahme: die DDIC-Ordner des Projekts (`*/ddic/`) sind Teil des Programms und werden eingecheckt (FR-030).
