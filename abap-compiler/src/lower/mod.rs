@@ -2,6 +2,7 @@
 //! Unbekannte Statements führen zu einem Übersetzungsfehler.
 
 mod block;
+mod create_data;
 mod decl;
 mod function;
 mod ir;
@@ -202,6 +203,12 @@ struct Lowerer {
     functions: Vec<FunctionDef>,
     /// Baustein, dessen Rumpf gerade übersetzt wird (Index in `functions`), für `RAISE` (FR-021)
     current_function: Option<usize>,
+    /// Typen aus `DATA` und `FIELD-SYMBOLS` in allen Rümpfen, für die Typwelt von `CREATE DATA` (FR-032)
+    declared_types: Vec<Ty>,
+    /// Das Programm enthält `CREATE DATA` (FR-032)
+    create_data: bool,
+    /// DDIC-Typnamen (Kleinschreibung), die als Typ übersetzt sind, für `CREATE DATA ... TYPE name` (FR-032)
+    ddic_type_names: BTreeSet<String>,
 }
 
 /// DATA mit einem Datenelement, dessen Domäne eine Klasse als Konvertierungsroutine nennt (FR-005 Stufe 2).
@@ -272,8 +279,20 @@ fn parse_l2_program(
         function_names: BTreeSet::new(),
         functions: Vec::new(),
         current_function: None,
+        declared_types: Vec::new(),
+        create_data: false,
+        ddic_type_names: BTreeSet::new(),
     };
     lw.preload_ddic(ddic);
+    // Eingebaute Ausnahmeklassen für `CREATE DATA` (FR-032), vor den globalen Klassen des Pakets
+    let builtin = create_data::builtin_classes(prog, globals);
+    let all_globals: Vec<AbapClass>;
+    let globals: &[AbapClass] = if builtin.is_empty() {
+        globals
+    } else {
+        all_globals = builtin.into_iter().chain(globals.iter().cloned()).collect();
+        &all_globals
+    };
     // Globale Definitionen aus dem Paket (FR-008): vor dem Programm. Zuerst werden die Indizes aller Klassen und
     // Interfaces reserviert, dann folgen Kopf, Typen und Attribute, danach die Rümpfe. So können sich Klassen per
     // `TYPE REF TO` gegenseitig nennen (FR-008, Zyklen). Rümpfe sehen alle Definitionen, auch die späteren.
@@ -601,7 +620,13 @@ fn parse_l2_program(
             line,
         });
     let stmts: Vec<Stmt> = initial.chain(stmts).collect();
+    let dyn_candidates = if lw.create_data {
+        create_data::candidates(&lw.declared_types, &lw.names, &lw.structs)
+    } else {
+        Vec::new()
+    };
     Ok(Ir {
+        dyn_candidates,
         inactive_events,
         stmts,
         forms,
@@ -972,6 +997,7 @@ impl Lowerer {
                 Ok(abap) => match (lowered_ty(&abap), dynpro_of(&abap)) {
                     (Some(ty), Some(field)) => {
                         self.names.insert(name.clone(), ty);
+                        self.ddic_type_names.insert(name.clone());
                         self.ddic_dynpro_types.insert(name.clone(), field);
                     }
                     _ => {
@@ -1019,6 +1045,7 @@ impl Lowerer {
                 .and_then(|flat| table_layout(name, &flat, &ddic.keys));
             if let Ok(index) = self.define_struct(name, out, 0) {
                 self.names.insert(name.clone(), Ty::Struct(index));
+                self.ddic_type_names.insert(name.clone());
                 if let Some(layout) = layout {
                     self.ddic_layouts.insert(name.clone(), (index, layout));
                 }
@@ -1047,6 +1074,7 @@ impl Lowerer {
                     match elem {
                         Some(elem) => {
                             self.names.insert(name.clone(), Ty::Table(elem));
+                            self.ddic_type_names.insert(name.clone());
                         }
                         None => {
                             let msg = format!(

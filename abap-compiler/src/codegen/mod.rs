@@ -9,6 +9,7 @@
 //! Interne Tabellen sind Handles auf `RtTable`; Feldsymbole sind Zeiger auf Zeilen oder Felder.
 
 mod arith;
+mod create_data;
 mod data;
 mod decl;
 mod emit;
@@ -241,6 +242,17 @@ struct Rt<'ctx> {
     exception_unhandled: FunctionValue<'ctx>,
     /// Registrierung der eingebetteten Typtabelle im Prolog (FR-030, Stufe 3a)
     type_register: FunctionValue<'ctx>,
+    /// Dynamisch angelegte Daten (FR-032), siehe `abap_rt::dynamic`
+    data_create: FunctionValue<'ctx>,
+    data_create_str: FunctionValue<'ctx>,
+    dyn_kind: FunctionValue<'ctx>,
+    dyn_matches: FunctionValue<'ctx>,
+    dyn_component: FunctionValue<'ctx>,
+    dyn_write: FunctionValue<'ctx>,
+    dyn_clear: FunctionValue<'ctx>,
+    dyn_unsupported: FunctionValue<'ctx>,
+    dyn_name_eq: FunctionValue<'ctx>,
+    str_units: FunctionValue<'ctx>,
     external_call: FunctionValue<'ctx>,
     function_exception_unhandled: FunctionValue<'ctx>,
     /// Dynamischer Funktionsaufruf (FR-025): Argumentprüfung im Wrapper, Suche und Aufruf
@@ -322,6 +334,10 @@ pub struct Codegen<'ctx> {
     fs_override: HashMap<String, Ty>,
     /// Typwelt für dynamische Feldsymbole
     dynamic_types: Vec<Ty>,
+    /// Typwelt für Laufzeit-Tags aus `CREATE DATA` (FR-032, `Ir::dyn_candidates`)
+    dyn_candidates: Vec<Ty>,
+    /// Namen der externen Typen (`Ir::dependencies`), für `TYPE REF TO data` (FR-032)
+    external_names: Vec<String>,
     ctx: &'ctx Context,
     pub module: Module<'ctx>,
     builder: Builder<'ctx>,
@@ -532,6 +548,54 @@ impl<'ctx> Codegen<'ctx> {
             type_register: f(
                 "abap_rt_type_register",
                 i32t.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
+            data_create: f(
+                "abap_rt_data_create",
+                ptrt.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
+            data_create_str: f(
+                "abap_rt_data_create_str",
+                ptrt.fn_type(&[ptrt.into()], false),
+            ),
+            dyn_kind: f("abap_rt_dyn_kind", i32t.fn_type(&[ptrt.into()], false)),
+            dyn_matches: f(
+                "abap_rt_dyn_matches",
+                i32t.fn_type(&[ptrt.into(), ptrt.into(), i64t.into()], false),
+            ),
+            dyn_component: f(
+                "abap_rt_dyn_component",
+                i32t.fn_type(
+                    &[
+                        ptrt.into(),
+                        ptrt.into(),
+                        ptrt.into(),
+                        i64t.into(),
+                        i64t.into(),
+                        ptrt.into(),
+                        ptrt.into(),
+                    ],
+                    false,
+                ),
+            ),
+            dyn_write: f(
+                "abap_rt_dyn_write",
+                void.fn_type(&[ptrt.into(), ptrt.into()], false),
+            ),
+            dyn_clear: f(
+                "abap_rt_dyn_clear",
+                void.fn_type(&[ptrt.into(), ptrt.into()], false),
+            ),
+            dyn_unsupported: f(
+                "abap_rt_dyn_unsupported",
+                void.fn_type(&[ptrt.into()], false),
+            ),
+            dyn_name_eq: f(
+                "abap_rt_dyn_name_eq",
+                i32t.fn_type(&[ptrt.into(), i64t.into(), ptrt.into(), i64t.into()], false),
+            ),
+            str_units: f(
+                "abap_rt_str_units",
+                ptrt.fn_type(&[ptrt.into(), ptrt.into()], false),
             ),
             external_call: f(
                 "abap_rt_external_call",
@@ -925,6 +989,8 @@ impl<'ctx> Codegen<'ctx> {
             rt,
             errors: Vec::new(),
             dynamic_types: Vec::new(),
+            dyn_candidates: Vec::new(),
+            external_names: Vec::new(),
             fs_override: HashMap::new(),
             module_fns: HashMap::new(),
             sql_texts: Vec::new(),
@@ -978,6 +1044,8 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_program_body(&mut self, ir: &Ir) -> CResult<()> {
         self.constants = ir.constants.clone();
         self.dynamic_types = ir.dynamic_types.clone();
+        self.dyn_candidates = ir.dyn_candidates.clone();
+        self.external_names = ir.dependencies.clone();
         self.sql_texts = ir.sql_requests.iter().map(abap_sql_ir::encode).collect();
         self.build_layouts(&ir.structs);
         // Klassen: Methoden als Funktionen deklarieren (Objektzeiger als erster Parameter)

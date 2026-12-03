@@ -10,6 +10,7 @@ pub mod convexit;
 pub mod date;
 pub mod ddic;
 pub mod decimal;
+pub mod dynamic;
 pub mod function;
 pub mod packed;
 pub mod rfc;

@@ -1,5 +1,6 @@
 //! Statements und Kontrollfluss.
 
+use super::create_data::Branches;
 use super::layout::same_ty_ignoring_char_kind;
 use super::*;
 
@@ -112,6 +113,19 @@ impl<'ctx> Codegen<'ctx> {
         if matches!(s, Stmt::FieldSymbol { .. } | Stmt::Data { .. }) {
             return self.emit_stmt_plain(s);
         }
+        // ASSIGN dref->* setzt das Ziel selbst (FR-032)
+        if matches!(s, Stmt::AssignDeref { .. }) {
+            return self.emit_stmt_plain(s);
+        }
+        // ASSIGN COMPONENT: das Ziel wird gesetzt, offen ist nur die Struktur (FR-032)
+        if let Stmt::AssignComponent { structure, .. }
+        | Stmt::AssignComponentDyn { structure, .. } = s
+        {
+            if self.is_open_fs(structure) {
+                return self.emit_assign_component_open(&structure.clone(), s);
+            }
+            return self.emit_stmt_plain(s);
+        }
         // ASSIGN setzt den Tag des Ziels selbst; nur die Quelle muss zur Laufzeit geprüft werden
         if let Stmt::AssignFs { fs, source, .. } = s {
             let source_open = self.dynamic_fs_names().contains(source);
@@ -152,7 +166,7 @@ impl<'ctx> Codegen<'ctx> {
         names.into_iter().collect()
     }
 
-    fn emit_specialized(&mut self, name: &str, s: &Stmt) -> CResult<()> {
+    pub(super) fn emit_specialized(&mut self, name: &str, s: &Stmt) -> CResult<()> {
         let tag_slot = self.var(name, 0)?.tag.ok_or_else(|| CompileError {
             line: 0,
             message: format!("Field symbol '{name}' has no type tag"),
@@ -160,6 +174,9 @@ impl<'ctx> Codegen<'ctx> {
         let tag =
             llvm(self.builder.build_load(self.ptrt, tag_slot, "spec_tag"))?.into_pointer_value();
         let end = self.new_block("fs_spec_end")?;
+        // Ein Zweig, der für seinen Typ nicht übersetzbar ist, endet zur Laufzeit mit einem Fehler (FR-032). Scheitert
+        // die Anweisung für jeden Typ, bleibt es beim Übersetzungsfehler.
+        let mut branches = Branches::default();
         for ty in self.dynamic_types.clone() {
             let want = self.type_descriptor(ty, 0)?;
             let t = llvm(self.builder.build_ptr_to_int(tag, self.i64t, "spec_t"))?;
@@ -168,28 +185,20 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_int_compare(IntPredicate::EQ, t, w, "spec_eq"),
             )?;
-            let hit = self.new_block("fs_spec_hit")?;
-            let next = self.new_block("fs_spec_next")?;
-            llvm(self.builder.build_conditional_branch(eq, hit, next))?;
-            self.builder.position_at_end(hit);
-            self.fs_override.insert(name.to_string(), ty);
-            let result = self.emit_stmt_plain(s);
-            self.fs_override.remove(name);
-            if result.is_err() {
-                // Block abschließen, damit der Fehler allein gemeldet wird
-                self.br_if_open(end)?;
-            }
-            result?;
-            self.br_if_open(end)?;
-            self.builder.position_at_end(next);
+            self.emit_typed_branch(name, ty, s, eq, tag, end, &mut branches)?;
         }
-        self.call_void(self.rt.type_mismatch, &[])?;
-        llvm(self.builder.build_unreachable())?;
+        if self.dyn_candidates.is_empty() {
+            self.call_void(self.rt.type_mismatch, &[])?;
+            llvm(self.builder.build_unreachable())?;
+        } else {
+            // Laufzeit-Tags aus CREATE DATA (FR-032)
+            self.emit_runtime_fallback(name, s, tag, end, &mut branches)?;
+        }
         self.builder.position_at_end(end);
-        Ok(())
+        branches.result()
     }
 
-    fn emit_stmt_plain(&mut self, s: &Stmt) -> CResult<()> {
+    pub(super) fn emit_stmt_plain(&mut self, s: &Stmt) -> CResult<()> {
         match s {
             // Allokation erfolgt in `hoist`.
             Stmt::Data { .. } | Stmt::FieldSymbol { .. } => Ok(()),
@@ -229,6 +238,14 @@ impl<'ctx> Codegen<'ctx> {
                 *line,
             ),
             Stmt::RaiseFunction { code, line } => self.emit_raise_function(*code, *line),
+            Stmt::CreateData { dref, name, line } => self.emit_create_data(dref, name, *line),
+            Stmt::AssignDeref { fs, dref, line } => self.emit_assign_deref(fs, dref, *line),
+            Stmt::AssignComponentDyn {
+                component,
+                structure,
+                target,
+                line,
+            } => self.emit_assign_component_dyn_static(component, structure, target, *line),
             Stmt::ExternalOperation { name, .. } => {
                 let operation = self.lit(name);
                 self.call_void(
@@ -387,6 +404,19 @@ impl<'ctx> Codegen<'ctx> {
                     );
                 }
                 let field_ty = layout.fields[field_index].1;
+                // Feldsymbol ohne festen Typ: es bekommt den Tag der Komponente (FR-032)
+                if let (Ty::Dynamic, Some(tag_slot)) = (target_symbol.ty, target_symbol.tag) {
+                    let descriptor = self.type_descriptor(field_ty, *line)?;
+                    let field = llvm(self.builder.build_struct_gep(
+                        layout.st,
+                        base,
+                        field_index as u32,
+                        "assigned_component",
+                    ))?;
+                    llvm(self.builder.build_store(target_symbol.slot, field))?;
+                    llvm(self.builder.build_store(tag_slot, descriptor))?;
+                    return Ok(());
+                }
                 if target_symbol.ty != field_ty {
                     return err(
                         *line,

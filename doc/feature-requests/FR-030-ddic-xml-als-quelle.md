@@ -412,7 +412,9 @@ Rückgabecodes (Konstanten in `typeinfo.rs`): `0` OK, `1` NOT_FOUND, `2` INVALID
     Ordner.
 - **Dokumentation:** `doc/sql-spezifikation.md`, Abschnitt 9 (Beispiel und Erklärung zu `[ddic]`).
 - **Offen:**
-  - ABAP-Anweisungen (`CREATE DATA`, `CASTING`) und Codegen für `abap_rt_type_describe`.
+  - ABAP-Anweisungen (`CREATE DATA`, `CASTING`) und Codegen für `abap_rt_type_describe`. `CREATE DATA` ist seit
+    2026-12-03 in FR-032 umgesetzt (Stufe 1); es nutzt `typeinfo::describe` direkt in der Laufzeit, nicht die C-Funktion
+    `abap_rt_type_describe`. `CASTING` bleibt offen.
   - Diagnose für Programme ohne eingebettete Tabelle braucht einen Startaufruf im Prolog (Codegen für alle Programme).
     Entscheidung des Nutzers.
   - Abweichung „nicht gefunden“ (eingebettet) und Fehler (Ordner) für Namen, die die Laufzeit nicht darstellt.

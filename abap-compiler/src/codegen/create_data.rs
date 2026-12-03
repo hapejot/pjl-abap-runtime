@@ -1,0 +1,707 @@
+//! `CREATE DATA`, `ASSIGN dref->*` und Anweisungen auf Daten mit Laufzeit-Tag (FR-032, Stufe 1).
+//!
+//! Die Laufzeit (`abap_rt::dynamic`) legt Speicher und Beschreibung an. Der Codegen vergleicht ein Laufzeit-Tag mit den
+//! Typen der Typwelt (`Ir::dyn_candidates`) über ihre JSON-Beschreibung und übersetzt die Anweisung für den gleichen
+//! Typ. So gelten die Umwandlungsregeln des Codegens auch für dynamisch angelegte Daten.
+
+use super::*;
+use abap_rt::typeinfo::{Component, TypeDesc};
+
+/// Rückgabecodes von `abap_rt_dyn_component` (siehe `abap_rt::dynamic`).
+const COMPONENT_FOUND: u64 = 0;
+const COMPONENT_NOT_FOUND: u64 = 4;
+
+/// Name der eingebauten Ausnahme bei unbekanntem Typnamen.
+const CREATE_DATA_ERROR: &str = "cx_sy_create_data_error";
+
+/// Zustand, der beim Übersetzen einer Anweisung wächst. Scheitert ein Zweig der Typwelt, wird er zurückgesetzt.
+struct Snapshot<'ctx> {
+    errors: usize,
+    loops: usize,
+    marks: usize,
+    exception_target: Option<BasicBlock<'ctx>>,
+    exception_loop_depth: usize,
+    blocks: Vec<BasicBlock<'ctx>>,
+}
+
+/// Ergebnis der Zweige einer Anweisung mit Feldsymbol ohne festen Typ.
+#[derive(Default)]
+pub(super) struct Branches {
+    /// Mindestens ein Zweig ist übersetzt.
+    succeeded: bool,
+    /// Erster Fehler eines gescheiterten Zweigs
+    first_error: Option<CompileError>,
+}
+
+impl Branches {
+    /// Fehler nur, wenn kein Zweig übersetzbar war: Dann ist die Anweisung für keinen Typ gültig.
+    pub(super) fn result(self) -> CResult<()> {
+        match (self.succeeded, self.first_error) {
+            (false, Some(e)) => Err(e),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Name einer Konstante aus einem Typ: nur Buchstaben, Ziffern und `_`.
+fn shape_name(ty: Ty) -> String {
+    let text: String = format!("{ty:?}")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    format!("abap_shape_{text}")
+}
+
+impl<'ctx> Codegen<'ctx> {
+    /// Referenz `TYPE REF TO data`: im IR ein externer Typ mit dem Namen `data`.
+    fn is_data_ref(&self, ty: Ty) -> bool {
+        matches!(ty, Ty::External(i) if self.external_names.get(i).is_some_and(|n| n == "data"))
+    }
+
+    fn data_ref_slot(&self, dref: &str, what: &str, line: usize) -> CResult<PointerValue<'ctx>> {
+        let (slot, ty) = self.data(dref, line)?;
+        if !self.is_data_ref(ty) {
+            return err(
+                line,
+                format!("{what} expects a reference of type REF TO data: '{dref}'"),
+            );
+        }
+        Ok(slot)
+    }
+
+    /// Beschreibung eines Typs im Format der Laufzeit (`TypeDesc`). Versätze und Breiten sind 0; der Vergleich zur
+    /// Laufzeit beachtet sie nicht. `None` für Typen ohne Beschreibung (Tabellen, Referenzen, `t` mit anderer Länge).
+    pub(super) fn shape_of(&self, ty: Ty) -> Option<TypeDesc> {
+        Some(match ty {
+            Ty::Int => TypeDesc::Int4,
+            Ty::Char(len, CharKind::C) => TypeDesc::Char { len },
+            Ty::Char(len, CharKind::N) => TypeDesc::Num { len },
+            Ty::Char(6, CharKind::T) => TypeDesc::Time,
+            Ty::Date => TypeDesc::Date,
+            Ty::Str => TypeDesc::Str,
+            Ty::Packed { digits, scale } => TypeDesc::Dec { digits, scale },
+            Ty::Struct(i) => {
+                let mut components = Vec::new();
+                for (name, field) in &self.layouts[i].fields {
+                    components.push(Component {
+                        name: name.clone(),
+                        offset: 0,
+                        ty: self.shape_of(*field)?,
+                    });
+                }
+                TypeDesc::Struct {
+                    width: 0,
+                    components,
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// JSON-Beschreibung eines Typs als Konstante im Programm (eine je Typ) und ihre Länge in Bytes.
+    fn shape_const(&self, ty: Ty) -> Option<(PointerValue<'ctx>, u64)> {
+        let json = serde_json::to_string(&self.shape_of(ty)?).ok()?;
+        let name = shape_name(ty);
+        let len = json.len() as u64;
+        if let Some(global) = self.module.get_global(&name) {
+            return Some((global.as_pointer_value(), len));
+        }
+        let constant = self.ctx.const_string(json.as_bytes(), false);
+        let global = self.module.add_global(constant.get_type(), None, &name);
+        global.set_initializer(&constant);
+        global.set_constant(true);
+        Some((global.as_pointer_value(), len))
+    }
+
+    /// Bedingung „Laufzeit-Tag hat den Aufbau von `ty`“. `None`, wenn der Typ keine Beschreibung hat.
+    fn tag_matches(&self, tag: PointerValue<'ctx>, ty: Ty) -> CResult<Option<IntValue<'ctx>>> {
+        let Some((json, len)) = self.shape_const(ty) else {
+            return Ok(None);
+        };
+        let hit = self.call_int(
+            self.rt.dyn_matches,
+            &[tag.into(), json.into(), self.len(len as usize).into()],
+        )?;
+        Ok(Some(llvm(self.builder.build_int_compare(
+            IntPredicate::NE,
+            hit,
+            self.i32t.const_zero(),
+            "dyn_match",
+        ))?))
+    }
+
+    /// Zeiger und Länge eines zeichenartigen Werts (Feld, Literal, String).
+    fn char_units(
+        &self,
+        value: Val<'ctx>,
+        what: &str,
+        line: usize,
+    ) -> CResult<(PointerValue<'ctx>, IntValue<'ctx>)> {
+        match value {
+            Val::Chars(p, n) => Ok((p, self.len(n))),
+            Val::Str(h) => {
+                let len_slot = llvm(self.alloca.build_alloca(self.i64t, "str_len"))?;
+                let p = self.call_ptr(self.rt.str_units, &[h.into(), len_slot.into()])?;
+                let n = llvm(
+                    self.builder
+                        .build_load(self.i64t, len_slot, "str_len_value"),
+                )?
+                .into_int_value();
+                Ok((p, n))
+            }
+            _ => err(line, format!("{what} expects a character-like value")),
+        }
+    }
+
+    /// `CREATE DATA dref TYPE (name)`: Die Laufzeit legt das Datenobjekt an. Ein unbekannter Name löst
+    /// `CX_SY_CREATE_DATA_ERROR` aus; `dref` bleibt dann unverändert.
+    pub(super) fn emit_create_data(&mut self, dref: &str, name: &Expr, line: usize) -> CResult<()> {
+        let slot = self.data_ref_slot(dref, "CREATE DATA", line)?;
+        let object = match self.eval(name, line)? {
+            Val::Str(h) => self.call_ptr(self.rt.data_create_str, &[h.into()])?,
+            other => {
+                let (p, n) = self.char_units(other, "CREATE DATA ... TYPE (name)", line)?;
+                self.call_ptr(self.rt.data_create, &[p.into(), n.into()])?
+            }
+        };
+        let missing = llvm(self.builder.build_is_null(object, "create_data_unknown"))?;
+        let raise = self.new_block("create_data_raise")?;
+        let store = self.new_block("create_data_store")?;
+        llvm(self.builder.build_conditional_branch(missing, raise, store))?;
+        self.builder.position_at_end(raise);
+        self.raise_builtin(CREATE_DATA_ERROR, line)?;
+        self.builder.position_at_end(store);
+        llvm(self.builder.build_store(slot, object))?;
+        Ok(())
+    }
+
+    /// Löst eine Ausnahme der eingebauten Klasse `class` aus (ohne Konstruktor). Der Block endet danach.
+    fn raise_builtin(&mut self, class: &str, line: usize) -> CResult<()> {
+        let Some(index) = self.classes.iter().position(|c| c.name == class) else {
+            return err(
+                line,
+                format!("internal error: built-in class '{class}' is missing"),
+            );
+        };
+        let object = self.new_object(index)?;
+        self.call_void(
+            self.rt.exception_raise,
+            &[
+                object.into(),
+                self.i64t.const_int(index as u64 + 1, false).into(),
+            ],
+        )?;
+        self.propagate_exception()
+    }
+
+    /// Setzt ein Feldsymbol auf `data` mit dem Laufzeit-Tag `tag`. Ein typisiertes Feldsymbol prüft den Aufbau zur
+    /// Laufzeit; bei Ungleichheit ist das ein Laufzeitfehler wie bei `ASSIGN` mit falschem Typ.
+    fn assign_runtime_target(
+        &mut self,
+        fs: &str,
+        data: PointerValue<'ctx>,
+        tag: PointerValue<'ctx>,
+        line: usize,
+    ) -> CResult<()> {
+        let target = self.var(fs, line)?.clone();
+        if !target.fs {
+            return err(line, format!("ASSIGN target '{fs}' is not a field symbol"));
+        }
+        if target.ty == Ty::Dynamic {
+            let Some(tag_slot) = target.tag else {
+                return err(line, format!("Field symbol '{fs}' has no type tag"));
+            };
+            llvm(self.builder.build_store(target.slot, data))?;
+            llvm(self.builder.build_store(tag_slot, tag))?;
+            return Ok(());
+        }
+        let Some(same) = self.tag_matches(tag, target.ty)? else {
+            return err(
+                line,
+                format!("ASSIGN of dynamically created data to field symbol '{fs}' of this type is not supported yet"),
+            );
+        };
+        let ok = self.new_block("dyn_assign_ok")?;
+        let bad = self.new_block("dyn_assign_mismatch")?;
+        llvm(self.builder.build_conditional_branch(same, ok, bad))?;
+        self.builder.position_at_end(bad);
+        self.call_void(self.rt.type_mismatch, &[])?;
+        llvm(self.builder.build_unreachable())?;
+        self.builder.position_at_end(ok);
+        llvm(self.builder.build_store(target.slot, data))?;
+        Ok(())
+    }
+
+    /// `ASSIGN dref->* TO <fs>`. Initiale Referenz: `SY-SUBRC` 4, das Feldsymbol bleibt (Annahme A2 in FR-032).
+    pub(super) fn emit_assign_deref(&mut self, fs: &str, dref: &str, line: usize) -> CResult<()> {
+        let slot = self.data_ref_slot(dref, "ASSIGN dref->*", line)?;
+        let object = llvm(self.builder.build_load(self.ptrt, slot, "dref"))?.into_pointer_value();
+        let initial = llvm(self.builder.build_is_null(object, "dref_initial"))?;
+        let empty = self.new_block("deref_initial")?;
+        let bound = self.new_block("deref_bound")?;
+        let end = self.new_block("deref_end")?;
+        llvm(self.builder.build_conditional_branch(initial, empty, bound))?;
+        self.builder.position_at_end(empty);
+        self.set_sy_subrc(self.i32t.const_int(4, false))?;
+        llvm(self.builder.build_unconditional_branch(end))?;
+        self.builder.position_at_end(bound);
+        // DataObject { data, tag }
+        let object_ty = self
+            .ctx
+            .struct_type(&[self.ptrt.into(), self.ptrt.into()], false);
+        let data_field = llvm(
+            self.builder
+                .build_struct_gep(object_ty, object, 0, "dref_data"),
+        )?;
+        let tag_field = llvm(
+            self.builder
+                .build_struct_gep(object_ty, object, 1, "dref_tag"),
+        )?;
+        let data =
+            llvm(self.builder.build_load(self.ptrt, data_field, "data"))?.into_pointer_value();
+        let tag = llvm(self.builder.build_load(self.ptrt, tag_field, "tag"))?.into_pointer_value();
+        self.assign_runtime_target(fs, data, tag, line)?;
+        self.set_sy_subrc(self.i32t.const_zero())?;
+        llvm(self.builder.build_unconditional_branch(end))?;
+        self.builder.position_at_end(end);
+        Ok(())
+    }
+
+    /// Feldsymbol ohne festen Typ, dessen Typ in dieser Anweisung offen ist.
+    pub(super) fn is_open_fs(&self, name: &str) -> bool {
+        self.var(name, 0)
+            .is_ok_and(|v| v.fs && v.ty == Ty::Dynamic && !self.fs_override.contains_key(name))
+    }
+
+    /// `ASSIGN COMPONENT` mit einer Struktur in einem Feldsymbol ohne festen Typ. Ein Laufzeit-Tag geht über die
+    /// Laufzeit, ein Tag des Codegens über die Zweige der Typwelt wie bisher.
+    pub(super) fn emit_assign_component_open(&mut self, structure: &str, s: &Stmt) -> CResult<()> {
+        if self.dyn_candidates.is_empty() {
+            return self.emit_specialized(structure, s);
+        }
+        let (component, target, line) = match s {
+            Stmt::AssignComponent {
+                component,
+                target,
+                line,
+                ..
+            } => (Expr::Lit(component.clone()), target, *line),
+            Stmt::AssignComponentDyn {
+                component,
+                target,
+                line,
+                ..
+            } => (component.clone(), target, *line),
+            _ => return err(0, "internal error: ASSIGN COMPONENT expected"),
+        };
+        let symbol = self.var(structure, line)?.clone();
+        let Some(tag_slot) = symbol.tag else {
+            return err(line, format!("Field symbol '{structure}' has no type tag"));
+        };
+        let tag =
+            llvm(self.builder.build_load(self.ptrt, tag_slot, "struct_tag"))?.into_pointer_value();
+        let kind = self.call_int(self.rt.dyn_kind, &[tag.into()])?;
+        let runtime = llvm(self.builder.build_int_compare(
+            IntPredicate::SGE,
+            kind,
+            self.i32t.const_zero(),
+            "runtime_tag",
+        ))?;
+        let rt_block = self.new_block("component_runtime")?;
+        let static_block = self.new_block("component_static")?;
+        let end = self.new_block("component_end")?;
+        llvm(
+            self.builder
+                .build_conditional_branch(runtime, rt_block, static_block),
+        )?;
+
+        self.builder.position_at_end(rt_block);
+        let data = llvm(
+            self.builder
+                .build_load(self.ptrt, symbol.slot, "struct_data"),
+        )?
+        .into_pointer_value();
+        let (name_ptr, name_len, index) = match self.eval(&component, line)? {
+            Val::Int(i) => (
+                self.ptrt.const_null(),
+                self.len(0),
+                llvm(
+                    self.builder
+                        .build_int_s_extend(i, self.i64t, "component_index"),
+                )?,
+            ),
+            other => {
+                let (p, n) = self.char_units(other, "ASSIGN COMPONENT", line)?;
+                (p, n, self.i64t.const_all_ones())
+            }
+        };
+        let out_data = llvm(self.alloca.build_alloca(self.ptrt, "component_data"))?;
+        let out_tag = llvm(self.alloca.build_alloca(self.ptrt, "component_tag"))?;
+        let rc = self.call_int(
+            self.rt.dyn_component,
+            &[
+                data.into(),
+                tag.into(),
+                name_ptr.into(),
+                name_len.into(),
+                index.into(),
+                out_data.into(),
+                out_tag.into(),
+            ],
+        )?;
+        let found = llvm(self.builder.build_int_compare(
+            IntPredicate::EQ,
+            rc,
+            self.i32t.const_int(COMPONENT_FOUND, false),
+            "component_found",
+        ))?;
+        let hit = self.new_block("component_hit")?;
+        let miss = self.new_block("component_miss")?;
+        llvm(self.builder.build_conditional_branch(found, hit, miss))?;
+        self.builder.position_at_end(miss);
+        self.set_sy_subrc(self.i32t.const_int(COMPONENT_NOT_FOUND, false))?;
+        llvm(self.builder.build_unconditional_branch(end))?;
+        self.builder.position_at_end(hit);
+        let component_data = llvm(self.builder.build_load(
+            self.ptrt,
+            out_data,
+            "component_data_value",
+        ))?
+        .into_pointer_value();
+        let component_tag = llvm(self.builder.build_load(
+            self.ptrt,
+            out_tag,
+            "component_tag_value",
+        ))?
+        .into_pointer_value();
+        self.assign_runtime_target(target, component_data, component_tag, line)?;
+        self.set_sy_subrc(self.i32t.const_zero())?;
+        llvm(self.builder.build_unconditional_branch(end))?;
+
+        // Tag des Codegens: nur Strukturen der Typwelt kommen in Frage, sonst Laufzeitfehler wie bei ASSIGN
+        self.builder.position_at_end(static_block);
+        let mut branches = Branches::default();
+        let structures: Vec<Ty> = self
+            .dynamic_types
+            .iter()
+            .copied()
+            .filter(|t| matches!(t, Ty::Struct(_)))
+            .collect();
+        for ty in structures {
+            let want = self.type_descriptor(ty, line)?;
+            let t = llvm(self.builder.build_ptr_to_int(tag, self.i64t, "spec_t"))?;
+            let w = llvm(self.builder.build_ptr_to_int(want, self.i64t, "spec_w"))?;
+            let eq = llvm(
+                self.builder
+                    .build_int_compare(IntPredicate::EQ, t, w, "spec_eq"),
+            )?;
+            self.emit_typed_branch(structure, ty, s, eq, tag, end, &mut branches)?;
+        }
+        self.call_void(self.rt.type_mismatch, &[])?;
+        llvm(self.builder.build_unreachable())?;
+        self.builder.position_at_end(end);
+        branches.result()
+    }
+
+    /// `ASSIGN COMPONENT` mit Name oder Position aus einem Ausdruck auf eine Struktur mit festem Typ. Die Komponente
+    /// wird zur Laufzeit gesucht; nicht gefunden: `SY-SUBRC` 4.
+    pub(super) fn emit_assign_component_dyn_static(
+        &mut self,
+        component: &Expr,
+        structure: &str,
+        target: &str,
+        line: usize,
+    ) -> CResult<()> {
+        let (base, ty) = self.data(structure, line)?;
+        let Ty::Struct(index) = ty else {
+            return err(
+                line,
+                format!("'{structure}' is not a statically known structure"),
+            );
+        };
+        let target_symbol = self.var(target, line)?.clone();
+        if !target_symbol.fs {
+            return err(
+                line,
+                format!("ASSIGN target '{target}' is not a field symbol"),
+            );
+        }
+        let layout = self.layouts[index].clone();
+        let value = self.eval(component, line)?;
+        let end = self.new_block("component_end")?;
+        // Kandidaten: Position 0 ist die ganze Struktur (Annahme A3), dann die Komponenten
+        let mut choices: Vec<(Option<usize>, Ty)> = vec![(None, ty)];
+        choices.extend(
+            layout
+                .fields
+                .iter()
+                .enumerate()
+                .map(|(k, (_, t))| (Some(k), *t)),
+        );
+        for (position, (field, field_ty)) in choices.into_iter().enumerate() {
+            let condition = match (&value, field) {
+                (Val::Int(i), _) => llvm(self.builder.build_int_compare(
+                    IntPredicate::EQ,
+                    *i,
+                    self.i32t.const_int(position as u64, false),
+                    "component_position",
+                ))?,
+                (_, None) => continue,
+                (other, Some(k)) => {
+                    let (p, n) = self.char_units(*other, "ASSIGN COMPONENT", line)?;
+                    let field_name = &layout.fields[k].0;
+                    let eq = self.call_int(
+                        self.rt.dyn_name_eq,
+                        &[
+                            p.into(),
+                            n.into(),
+                            self.lit(field_name).into(),
+                            self.len(field_name.encode_utf16().count()).into(),
+                        ],
+                    )?;
+                    llvm(self.builder.build_int_compare(
+                        IntPredicate::NE,
+                        eq,
+                        self.i32t.const_zero(),
+                        "component_name",
+                    ))?
+                }
+            };
+            let hit = self.new_block("component_hit")?;
+            let next = self.new_block("component_next")?;
+            llvm(self.builder.build_conditional_branch(condition, hit, next))?;
+            self.builder.position_at_end(hit);
+            let pointer = match field {
+                None => base,
+                Some(k) => {
+                    llvm(
+                        self.builder
+                            .build_struct_gep(layout.st, base, k as u32, "component"),
+                    )?
+                }
+            };
+            let compatible = target_symbol.ty == Ty::Dynamic || target_symbol.ty == field_ty;
+            if compatible {
+                if let (Ty::Dynamic, Some(tag_slot)) = (target_symbol.ty, target_symbol.tag) {
+                    match self.type_descriptor(field_ty, line) {
+                        Ok(descriptor) => {
+                            llvm(self.builder.build_store(tag_slot, descriptor))?;
+                        }
+                        Err(_) => {
+                            self.call_void(self.rt.type_mismatch, &[])?;
+                            llvm(self.builder.build_unreachable())?;
+                            self.builder.position_at_end(next);
+                            continue;
+                        }
+                    }
+                }
+                llvm(self.builder.build_store(target_symbol.slot, pointer))?;
+                self.set_sy_subrc(self.i32t.const_zero())?;
+                llvm(self.builder.build_unconditional_branch(end))?;
+            } else {
+                self.call_void(self.rt.type_mismatch, &[])?;
+                llvm(self.builder.build_unreachable())?;
+            }
+            self.builder.position_at_end(next);
+        }
+        self.set_sy_subrc(self.i32t.const_int(COMPONENT_NOT_FOUND, false))?;
+        llvm(self.builder.build_unconditional_branch(end))?;
+        self.builder.position_at_end(end);
+        Ok(())
+    }
+
+    fn snapshot(&self) -> Snapshot<'ctx> {
+        let blocks = self
+            .builder
+            .get_insert_block()
+            .and_then(|b| b.get_parent())
+            .map(|f| f.get_basic_blocks())
+            .unwrap_or_default();
+        Snapshot {
+            errors: self.errors.len(),
+            loops: self.loops.len(),
+            marks: self.stmt_marks.len(),
+            exception_target: self.exception_target,
+            exception_loop_depth: self.exception_loop_depth,
+            blocks,
+        }
+    }
+
+    /// Nimmt einen gescheiterten Zweig zurück: Fehler und Zustand wie vorher, neue offene Blöcke enden mit
+    /// `unreachable` (sie haben keinen Vorgänger mehr, siehe `emit_runtime_fallback`).
+    fn discard(&mut self, snapshot: Snapshot<'ctx>, function: FunctionValue<'ctx>) -> CResult<()> {
+        self.errors.truncate(snapshot.errors);
+        self.loops.truncate(snapshot.loops);
+        self.stmt_marks.truncate(snapshot.marks);
+        self.exception_target = snapshot.exception_target;
+        self.exception_loop_depth = snapshot.exception_loop_depth;
+        for block in function.get_basic_blocks() {
+            if !snapshot.blocks.contains(&block) && block.get_terminator().is_none() {
+                self.builder.position_at_end(block);
+                llvm(self.builder.build_unreachable())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Ein Zweig einer Anweisung mit Feldsymbol ohne festen Typ: Bei `condition` läuft die Anweisung mit dem Typ `ty`.
+    /// Die Anweisung entsteht in eigenen Blöcken. Ist sie für diesen Typ nicht übersetzbar, wird der Zweig
+    /// zurückgenommen und endet zur Laufzeit mit einem Fehler (`abap_rt_dyn_unsupported`). Danach steht der Builder im
+    /// Block für den nächsten Zweig.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_typed_branch(
+        &mut self,
+        name: &str,
+        ty: Ty,
+        s: &Stmt,
+        condition: IntValue<'ctx>,
+        tag: PointerValue<'ctx>,
+        end: BasicBlock<'ctx>,
+        branches: &mut Branches,
+    ) -> CResult<()> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|b| b.get_parent())
+            .ok_or_else(|| CompileError {
+                line: 0,
+                message: "internal error: no current function".into(),
+            })?;
+        let hit = self.new_block("fs_spec_hit")?;
+        let next = self.new_block("fs_spec_next")?;
+        llvm(self.builder.build_conditional_branch(condition, hit, next))?;
+        let snapshot = self.snapshot();
+        let body = self.new_block("fs_spec_body")?;
+        self.builder.position_at_end(hit);
+        let enter = llvm(self.builder.build_unconditional_branch(body))?;
+        self.builder.position_at_end(body);
+        self.fs_override.insert(name.to_string(), ty);
+        let result = self.emit_stmt_plain(s);
+        self.fs_override.remove(name);
+        let collected = self.errors.get(snapshot.errors).cloned();
+        match result.err().or(collected) {
+            None => {
+                self.br_if_open(end)?;
+                branches.succeeded = true;
+            }
+            Some(error) => {
+                self.discard(snapshot, function)?;
+                enter.erase_from_basic_block();
+                self.builder.position_at_end(hit);
+                self.call_void(self.rt.dyn_unsupported, &[tag.into()])?;
+                llvm(self.builder.build_unreachable())?;
+                branches.first_error.get_or_insert(error);
+            }
+        }
+        self.builder.position_at_end(next);
+        Ok(())
+    }
+
+    /// Nach den Zweigen der Typwelt (Tags des Codegens): Zweige für Laufzeit-Tags. Je Typ der Typwelt mit gleichem
+    /// Aufbau die übersetzte Anweisung; danach `WRITE` und `CLEAR` über die Laufzeit, sonst ein Laufzeitfehler. Ein Tag
+    /// des Codegens, das keinem Zweig entspricht, ergibt den bisherigen Laufzeitfehler (`CASTING`).
+    pub(super) fn emit_runtime_fallback(
+        &mut self,
+        name: &str,
+        s: &Stmt,
+        tag: PointerValue<'ctx>,
+        end: BasicBlock<'ctx>,
+        branches: &mut Branches,
+    ) -> CResult<()> {
+        for ty in self.dyn_candidates.clone() {
+            let Some(same) = self.tag_matches(tag, ty)? else {
+                continue;
+            };
+            self.emit_typed_branch(name, ty, s, same, tag, end, branches)?;
+        }
+        let symbol = self.var(name, 0)?.clone();
+        let data =
+            llvm(self.builder.build_load(self.ptrt, symbol.slot, "dyn_data"))?.into_pointer_value();
+        match s {
+            Stmt::Write {
+                newline,
+                value: Some(Expr::Var(v)),
+                conversion: None,
+                ..
+            } if v == name => {
+                if *newline {
+                    self.call_void(self.rt.newline, &[])?;
+                } else {
+                    self.call_void(self.rt.newfield, &[])?;
+                }
+                self.call_void(self.rt.dyn_write, &[data.into(), tag.into()])?;
+                llvm(self.builder.build_unconditional_branch(end))?;
+                branches.succeeded = true;
+            }
+            Stmt::Clear {
+                target: Target::Var(v),
+                ..
+            } if v == name => {
+                self.call_void(self.rt.dyn_clear, &[data.into(), tag.into()])?;
+                llvm(self.builder.build_unconditional_branch(end))?;
+                branches.succeeded = true;
+            }
+            _ => {
+                self.call_void(self.rt.dyn_unsupported, &[tag.into()])?;
+                llvm(self.builder.build_unreachable())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::lower::parse_source;
+    use inkwell::context::Context;
+
+    /// Übersetzt bis zur Codeerzeugung (mit Prüfung des Moduls) und liefert die Fehlertexte; leer heißt Erfolg.
+    fn codegen_messages(src: &str) -> Vec<String> {
+        let ir = parse_source(src).unwrap_or_else(|e| panic!("{e:?}"));
+        let ctx = Context::create();
+        let mut cg = crate::codegen::Codegen::new(&ctx);
+        match cg.emit_program(&ir) {
+            Ok(()) => Vec::new(),
+            Err(errors) => errors.into_iter().map(|e| e.message).collect(),
+        }
+    }
+
+    #[test]
+    fn statement_invalid_for_one_type_of_the_field_symbol_compiles() {
+        // Text an `i` ist nicht übersetzbar; der Zweig endet zur Laufzeit mit einem Fehler, der Zweig `c` bleibt.
+        let messages = codegen_messages(
+            "DATA lv TYPE i.\nDATA lc TYPE c LENGTH 3.\nFIELD-SYMBOLS <dyn>.\n\
+             ASSIGN lv TO <dyn>.\nASSIGN lc TO <dyn>.\n<dyn> = 'abc'.",
+        );
+        assert!(messages.is_empty(), "{messages:?}");
+    }
+
+    #[test]
+    fn statement_invalid_for_every_type_stays_a_compile_error() {
+        let messages = codegen_messages(
+            "DATA lv TYPE i.\nFIELD-SYMBOLS <dyn>.\nASSIGN lv TO <dyn>.\n<dyn> = nowhere.",
+        );
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(messages[0].contains("nowhere"), "{messages:?}");
+    }
+
+    #[test]
+    fn create_data_needs_a_data_reference() {
+        let messages = codegen_messages("DATA x TYPE i.\nCREATE DATA x TYPE i.");
+        assert_eq!(
+            messages,
+            ["CREATE DATA expects a reference of type REF TO data: 'x'"]
+        );
+    }
+
+    #[test]
+    fn program_with_create_data_and_candidates_verifies() {
+        let messages = codegen_messages(
+            "TYPES: BEGIN OF ty_s,\n  a TYPE c LENGTH 4,\n  b TYPE i,\nEND OF ty_s.\n\
+             DATA dref TYPE REF TO data.\nDATA s TYPE ty_s.\nFIELD-SYMBOLS <v>.\nFIELD-SYMBOLS <c>.\n\
+             CREATE DATA dref TYPE ('I').\nASSIGN dref->* TO <v>.\n<v> = <v> + 1.\nWRITE <v>.\nCLEAR <v>.\n\
+             IF <v> = 0.\n  WRITE 'zero'.\nENDIF.\nASSIGN COMPONENT 'A' OF STRUCTURE <v> TO <c>.",
+        );
+        assert!(messages.is_empty(), "{messages:?}");
+    }
+}

@@ -1402,6 +1402,29 @@ erreichbar, siehe FR-030). Die echten Typnamen der Parameter. `UCLEN`, `LINES_DE
 NUM-Komponenten als Argument (`DFIES_WA`): Strukturen mit Nicht-CHAR-Komponenten bleiben abgelehnt (R5c). Erzeugung der
 Ordner-Dateien aus dem System (FR-030 Stufe 2) und dynamische Typen zur Laufzeit (Stufe 3).
 
+## 5x. `CREATE DATA` mit Typname (FR-032, Stufe 1)
+
+Umfang: `DATA dref TYPE REF TO data`, `CREATE DATA dref TYPE (name)` und `TYPE name`, `ASSIGN dref->* TO <fs>`,
+`ASSIGN COMPONENT` mit Name oder Position aus einer Variablen. Festlegung des Nutzers: voll dynamisch (Speicher und
+Beschreibung entstehen zur Laufzeit) und fangbare Ausnahme bei unbekanntem Namen.
+
+| Thema | Festlegung | Beleg |
+|---|---|---|
+| Typquelle (D1) | Eingebaute Typen `c`, `n` (Länge 1), `d`, `t`, `i`, `p` (15 Stellen, 0 Nachkommastellen), `string`. Danach die Typinformation der Laufzeit: eingebettete Typtabelle, dann der DDIC-Ordner aus `[ddic]` der Konfiguration (FR-030, Stufe 3b). Ein Typ muss zur Übersetzungszeit nicht bekannt sein. | Festlegung (FR-032). Fälle `m54_create_data_builtin`, `m54_create_data_ddic`, Test `create_data_tests.rs` (Typen nur im Ordner). |
+| Name (D2) | Ohne Rücksicht auf Groß- und Kleinschreibung, nachgestellte Leerzeichen zählen nicht. Literal, `c`-Feld oder `string`. | Annahme A1, nicht gegen SAP geprüft. Fall `m54_create_data_builtin` (`'string'` klein). |
+| Unbekannter Name (D3) | Ausnahme `CX_SY_CREATE_DATA_ERROR` (Oberklasse `CX_SY_CREATE_ERROR`, darüber extern `CX_DYNAMIC_CHECK`). Die Referenz bleibt unverändert. Ungefangen: `UNCAUGHT_EXCEPTION`. Die Klassen legt der Übersetzer nur an, wenn das Programm `CREATE DATA` enthält und sie nicht selbst definiert. | Festlegung des Nutzers. Fälle `m54_create_data_builtin` (gefangen, `dref` unverändert), `m54_create_data_uncaught`. |
+| Nicht anlegbar (D4) | Tabellentyp, INT1/INT2/INT8 aus dem Ordner, Fehler der Typquelle: Laufzeitfehler `CREATE DATA for type '…' failed: …`. Statisch (`TYPE name`): Tabellentyp und Programmtyp (`TYPES`) sind Übersetzungsfehler. | Festlegung (Stufe 2 offen). Fall `m54_error_create_data_program_type`. |
+| Speicher (D5) | Wie im Codegen: Zeichen 2 Bytes, `i` 4 Bytes, `p` `Stellen / 2 + 1` Bytes, `string` ein Handle, Strukturen gepackt. Initialwert wie bei der Deklaration (FR-020). | Unit-Tests `layout_is_packed_like_the_codegen`, `initial_values_are_the_ones_of_the_codegen` (`abap-rt/src/dynamic.rs`). |
+| `ASSIGN dref->*` (D6) | An ein Feldsymbol ohne Typ: Zeiger und Laufzeit-Tag. An ein typisiertes Feldsymbol: Prüfung des Aufbaus zur Laufzeit, sonst Laufzeitfehler `CASTING`. Initiale Referenz: `SY-SUBRC` 4, das Feldsymbol bleibt. | Annahme A2 für die initiale Referenz. Fälle `m54_create_data_deref_initial`, `m54_create_data_casting`, `m54_create_data_ddic` (`<head> TYPE zt_head`). |
+| Anweisungen (D7) | Für Daten mit Laufzeit-Tag wählt das Programm den Zweig eines Typs mit gleichem Aufbau (eingebaute Typen, deklarierte Typen, DDIC-Typen des Projekts, Komponenten). Es gelten die Umwandlungsregeln des Codegens. `WRITE <fs>` und `CLEAR <fs>` gehen auch ohne gleichen Typ. Jede andere Anweisung ohne gleichen Typ: Laufzeitfehler `statement not supported for data of type … created by CREATE DATA`. | Festlegung (Stufe 2 offen). Test `create_data_tests.rs` (`CHAR 37`). |
+| Zweig ohne Übersetzung (D8) | Ist eine Anweisung mit Feldsymbol ohne Typ für einen Typ der Typwelt nicht übersetzbar (zum Beispiel Text an `i`), endet dieser Zweig zur Laufzeit mit einem Fehler. Ist sie für keinen Typ übersetzbar, bleibt es beim Übersetzungsfehler. Das gilt auch für Feldsymbole ohne `CREATE DATA` (vorher war jeder solche Zweig ein Übersetzungsfehler). | Unit-Tests `statement_invalid_for_one_type_of_the_field_symbol_compiles`, `statement_invalid_for_every_type_stays_a_compile_error` (`codegen/create_data.rs`). Fall `m54_create_data_component`. |
+| `ASSIGN COMPONENT` (D9) | Name (ohne Rücksicht auf Groß- und Kleinschreibung) oder Position aus Literal oder Variable. Position 0 ist die ganze Struktur. Nicht gefunden: `SY-SUBRC` 4. Mit Laufzeit-Struktur über die Laufzeit, mit fester Struktur über den Codegen. Ein Feldsymbol ohne Typ bekommt den Typ der Komponente. | Annahme A3 für Position 0. Fälle `m54_create_data_component`, `m54_create_data_ddic`. |
+
+Offen (Stufe 2): Anweisungen auf Laufzeittypen ohne gleichen Typ im Programm, `TYPE TABLE OF`, Tabellentypen, `LIKE`,
+`TYPE REF TO`, `LENGTH`, `DECIMALS`, Programmtypen als Name, `dref->*` in Ausdrücken, `dref->komp`, `<fs>-komp` bei
+Feldsymbolen ohne Typ, Zuweisung von Datenreferenzen, `GET REFERENCE`. `CATCH cx_root` fängt die eingebaute Ausnahme
+nicht (nur eine externe Oberklasse wird verglichen).
+
 ## 6. Ausgabe
 
 - `WRITE` schreibt Felder hintereinander auf dieselbe Zeile. `/` beginnt eine neue Zeile

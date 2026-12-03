@@ -1,0 +1,135 @@
+# FR-032: `CREATE DATA` mit Typname (voll dynamisch)
+
+Status: Stufe 1 umgesetzt (2026-12-03), siehe „Umsetzung Stufe 1“ und `doc/sprache.md`, Abschnitt 5x. Stufe 2 offen.
+Beispiel: keines direkt.
+Stelle im Beispiel: keine.
+Voraussetzung: FR-030 Stufe 3a und 3b (Typinformation nach Name zur Laufzeit, eingebettete Tabelle und Ordner-Quelle),
+FR-031 (Typ-Katalog in `abap-rt`).
+
+## Festlegungen des Nutzers (2026-12-03, verbindlich)
+
+1. **Voll dynamisch.** `CREATE DATA dref TYPE (name)` legt Speicher und Typbeschreibung zur Laufzeit aus der
+   Typinformation an (`abap_rt::typeinfo`, eingebettete Tabelle und DDIC-Ordner). Ein Typ muss zur Übersetzungszeit
+   nicht bekannt sein. Abgelehnt: geschlossene Welt (nur übersetzte Typen) und Annahme nur über Strukturgleichheit.
+2. **Fangbare Ausnahme.** Ein unbekannter Typname löst `CX_SY_CREATE_DATA_ERROR` aus. Sie ist mit `TRY ... CATCH`
+   fangbar. Ungefangen endet das Programm mit dem Laufzeitfehler für nicht behandelte Ausnahmen.
+
+## Echtes ABAP
+
+- `DATA dref TYPE REF TO data.` ist eine generische Datenreferenz.
+- `CREATE DATA dref TYPE (name).` legt ein anonymes Datenobjekt an. `name` ist ein zeichenartiges Feld oder Literal mit
+  dem Typnamen: eingebauter Typ (`I`, `STRING`, `C`, ...), DDIC-Typ oder Programmtyp. Die generischen eingebauten
+  Typen `c`, `n` und `p` bekommen ohne `LENGTH` die Standardlänge (`c` 1, `n` 1, `p` 8 Bytes).
+- Ein unbekannter Name löst `CX_SY_CREATE_DATA_ERROR` aus (Oberklasse `CX_SY_CREATE_ERROR`, darüber
+  `CX_DYNAMIC_CHECK`).
+- `ASSIGN dref->* TO <fs>.` setzt das Feldsymbol auf das Datenobjekt.
+- `ASSIGN COMPONENT comp OF STRUCTURE <fs> TO <f>.` mit Name oder Position der Komponente, auch aus einer Variablen.
+  `SY-SUBRC` ist 0 oder 4.
+
+Nicht gegen ein SAP-System geprüft (Zugriff `sap-adt` war in dieser Sitzung getrennt):
+
+- A1: Groß- und Kleinschreibung des Namens zählt nicht, nachgestellte Leerzeichen zählen nicht.
+- A2: `ASSIGN dref->* TO <fs>` mit initialer Referenz setzt `SY-SUBRC` auf 4 und lässt das Feldsymbol unverändert.
+- A3: `ASSIGN COMPONENT 0 OF STRUCTURE s` weist die ganze Struktur zu.
+
+## Entwurf
+
+### Grundgedanke
+
+Der Codegen kennt untypisierte Feldsymbole bereits (`Ty::Dynamic`). Jede Anweisung mit einem solchen Feldsymbol wird je
+Typ der Typwelt einmal übersetzt, zur Laufzeit wählt ein Typ-Tag den Zweig. Die Umwandlungsregeln (Zahl in Zeichenfeld,
+`n`, `p`, Datum) liegen im Codegen und nicht in der Laufzeit.
+
+`CREATE DATA` erweitert das so:
+
+- **Laufzeit:** Die Laufzeit baut aus der `TypeDesc` eine Laufzeitbeschreibung (`RtDesc`) und den Speicher. Die
+  Speicheranordnung ist dieselbe wie im Codegen: Strukturen sind gepackt (Summe der Komponenten), Zeichen 2 Bytes,
+  `i` 4 Bytes, `p` `packed_bytes(Stellen)`, `string` ein Handle. Der Initialwert ist derselbe wie im Codegen.
+- **Tag:** Das Feldsymbol bekommt die `RtDesc` als Tag. Ein Laufzeit-Tag ist nie gleich einem Tag des Codegens. Die
+  Laufzeit erkennt ihn an der Art im ersten Feld (ab 100).
+- **Typgleichheit zur Laufzeit:** Nach den Zweigen der Typwelt prüft ein weiterer Zweig je bekanntem Typ des Programms,
+  ob der Laufzeit-Tag denselben Aufbau hat (`abap_rt_dyn_matches`, Vergleich mit der JSON-Beschreibung des Typs). Bei
+  Gleichheit läuft der übersetzte Zweig auf dem Laufzeitspeicher. Damit gelten die Umwandlungsregeln des Codegens auch für
+  dynamisch angelegte Daten. Es gibt keine zweite Regel in der Laufzeit.
+- **Generisch in der Laufzeit:** `WRITE` und `CLEAR` des ganzen Feldsymbols und `ASSIGN COMPONENT` arbeiten für jeden
+  Laufzeittyp, auch ohne gleichen Typ im Programm.
+
+### Typwelt für den Vergleich
+
+Nur wenn das Programm `CREATE DATA` enthält (`Ir::create_data`), sonst bleibt der erzeugte Code wie bisher:
+
+- eingebaute Typen: `i`, `string`, `d`, `t`, `c` (1), `n` (1), `p` (15 Stellen, 0 Nachkommastellen),
+- alle Typen von Variablen, Feldsymbolen und Strukturkomponenten des Programms,
+- alle DDIC-Typen des Projekts, die der Compiler abbildet (Elemente und Strukturen).
+
+### Stufe 1 (dieser Schritt)
+
+- `DATA dref TYPE REF TO data` (bleibt intern ein externer Typ mit dem Namen `data`).
+- `CREATE DATA dref TYPE (name)` mit Literal oder zeichenartiger Variable (`c`, `string`).
+- `CREATE DATA dref TYPE name` statisch, für eingebaute Typen und DDIC-Typen. Ein Programmtyp (`TYPES`) ist ein
+  Übersetzungsfehler („not supported yet“).
+- Eingebaute Klassen `CX_SY_CREATE_ERROR` (Oberklasse extern `CX_DYNAMIC_CHECK`) und `CX_SY_CREATE_DATA_ERROR`. Sie werden
+  nur angelegt, wenn das Programm `CREATE DATA` enthält und die Klasse nicht selbst definiert.
+- `ASSIGN dref->* TO <fs>` an ein untypisiertes oder typisiertes Feldsymbol. Typisiert: Prüfung zur Laufzeit, Fehler wie
+  bei `ASSIGN` mit falschem Typ (`CASTING`).
+- `ASSIGN COMPONENT` mit Name oder Position aus Literal oder Variable, auf statische Strukturen und auf Laufzeit-Strukturen.
+- Operationen auf `<fs>` mit Laufzeit-Tag: alle Anweisungen über die Typgleichheit (siehe oben). `WRITE <fs>` und
+  `CLEAR <fs>` generisch für jeden Laufzeittyp.
+
+Fehler zur Laufzeit (Laufzeitfehler, keine Ausnahme):
+
+- Tabellentyp als Typ von `CREATE DATA` (Stufe 2).
+- Ein Typ, den die Laufzeit nicht beschreibt (INT1, INT2, INT8 im Ordner), oder ein Fehler der Ordner-Quelle.
+- Eine andere Anweisung als `WRITE`, `CLEAR` oder `ASSIGN` auf Daten, deren Typ es im Programm nicht gibt (zum Beispiel
+  ein Datenelement `CHAR 37` nur im Ordner).
+
+### Stufe 2 (offen)
+
+- Anweisungen auf Laufzeittypen ohne gleichen Typ im Programm (Zuweisung, Vergleich, Rechnung): generische Umwandlung.
+- `CREATE DATA ... TYPE TABLE OF (name)`, Tabellentypen, `LIKE`, `TYPE REF TO`, `LENGTH`, `DECIMALS`.
+- Programmtypen (`TYPES`) als Name, auch dynamisch.
+- `dref->*` direkt in Ausdrücken, `dref->komp`, Zuweisung von Datenreferenzen, `GET REFERENCE`, `REF #( )`.
+- `CATCH cx_root` fängt `CX_SY_CREATE_DATA_ERROR` nicht (bestehende Grenze: nur eine externe Oberklasse).
+
+## C-ABI (Stufe 1)
+
+| Funktion | Signatur | Bedeutung |
+|---|---|---|
+| `abap_rt_data_create` | `(name: *const u16, len: u64) -> *mut DataObject` | null: Name unbekannt |
+| `abap_rt_dyn_kind` | `(tag: *const u8) -> i32` | Art eines Laufzeit-Tags, sonst -1 |
+| `abap_rt_dyn_matches` | `(tag: *const u8, json: *const u8, len: u64) -> i32` | 1: gleicher Aufbau |
+| `abap_rt_dyn_component` | `(data, tag, name: *const u16, len: u64, index: i64, out_data, out_tag) -> i32` | 0 gefunden, 4 nicht gefunden, 8 keine Laufzeit-Struktur |
+| `abap_rt_dyn_write` | `(data: *const u8, tag: *const u8)` | `WRITE` |
+| `abap_rt_dyn_clear` | `(data: *mut u8, tag: *const u8)` | `CLEAR` |
+| `abap_rt_dyn_unsupported` | `(tag: *const u8) -> !` | Laufzeitfehler |
+
+`DataObject` ist `#[repr(C)] { data: *mut u8, tag: *const RtDesc }`. Die Referenz `dref` zeigt darauf.
+
+Dazu drei Hilfen: `abap_rt_data_create_str(name: *const RtStr)` (Name in einem String),
+`abap_rt_dyn_name_eq(name, len, component, component_len) -> i32` (Komponentenname ohne Rücksicht auf Groß- und
+Kleinschreibung, für `ASSIGN COMPONENT` auf feste Strukturen) und `abap_rt_str_units(h, out_len) -> *const u16`
+(Zeichen eines Strings).
+
+## Umsetzung Stufe 1 (2026-12-03)
+
+- **Laufzeit:** `abap-rt/src/dynamic.rs` (Beschreibung `RtDesc`, Speicher, Initialwerte, Komponenten, Vergleich des
+  Aufbaus, `WRITE`, `CLEAR`, Laufzeitfehler). Die Typinformation kommt aus `typeinfo::describe`; eingebaute Namen gehen
+  vor. Beschreibungen werden je Name gespeichert.
+- **Lowering:** `abap-compiler/src/lower/create_data.rs` (Parsen, eingebaute Klassen, Typwelt `Ir::dyn_candidates`).
+  Neue Anweisungen `Stmt::CreateData`, `Stmt::AssignDeref`, `Stmt::AssignComponentDyn`. Andere Formen von `CREATE DATA`
+  bleiben eine externe Operation wie vorher. `ASSIGN COMPONENT` in ein Feldsymbol ohne Typ trägt die Komponententypen in
+  die Typwelt der Feldsymbole ein (`note_dynamic_type`, gleiche Regel wie `ASSIGN`).
+- **Codegen:** `abap-compiler/src/codegen/create_data.rs`. Der Typvergleich nutzt je Typ eine JSON-Konstante
+  (`abap_shape_*`) und `abap_rt_dyn_matches`. Jeder Zweig wird fehlertolerant übersetzt (`emit_typed_branch`): Ist die
+  Anweisung für einen Typ nicht übersetzbar, wird der Zweig zurückgenommen und endet zur Laufzeit mit einem Fehler.
+  Scheitert sie für jeden Typ, bleibt der Übersetzungsfehler. Das gilt auch für die bisherigen Zweige der Feldsymbole.
+- **Unverändert ohne `CREATE DATA`:** Keine Typwelt, keine eingebauten Klassen, kein zusätzlicher Code. Geändert ist nur
+  D8 (Zweige, die für einen Typ nicht übersetzbar sind) und `ASSIGN COMPONENT` in ein Feldsymbol ohne Typ.
+- **Tests:** Unit-Tests in `abap-rt/src/dynamic.rs`, `lower/create_data.rs` und `codegen/create_data.rs`.
+  Akzeptanzfälle `m54_*` (sieben). Integrationstest `abap-compiler/tests/create_data_tests.rs` (Typen nur im Ordner,
+  `CHAR 37` ohne gleichen Typ).
+- **Beobachtung (nicht Teil von FR-032):** Die Zuweisung einer Ganzzahl an ein `n`-Feld ergibt ` 42 ` statt `0042`
+  (statisch wie dynamisch gleich, `DATA n TYPE n LENGTH 4. n = 42.`). Das sieht nach einem bestehenden Fehler der
+  Umwandlung aus. Der Fall `m54_create_data_ddic` weist deshalb ein Zeichenliteral zu.
+- **Größe des Codes:** Jede Anweisung mit einem Feldsymbol ohne Typ entsteht je Typ der Typwelt einmal. Mit vielen
+  DDIC-Typen wächst das Programm entsprechend. Nicht gemessen.

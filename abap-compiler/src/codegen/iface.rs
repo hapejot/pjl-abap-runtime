@@ -108,22 +108,7 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
 
-        let st = self.classes[c].struct_idx;
-        let size = self.size_of(Ty::Struct(st)) as usize + OBJECT_HEADER;
-        let base = self.call_ptr(self.rt.obj_new, &[self.len(size).into()])?;
-        llvm(
-            self.builder
-                .build_store(base, self.vtables[c].as_pointer_value()),
-        )?;
-        let obj = unsafe {
-            llvm(self.builder.build_gep(
-                self.ctx.i8_type(),
-                base,
-                &[self.len(OBJECT_HEADER)],
-                "obj",
-            ))?
-        };
-        self.init_value(&self.builder, obj, Ty::Struct(st))?;
+        let obj = self.new_object(c)?;
         llvm(self.builder.build_store(slot, obj))?;
         if self.has_method(c, "constructor") {
             self.emit_call_on(Some(obj), c, None, "constructor", args, line)?;
@@ -134,6 +119,29 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
         Ok(())
+    }
+
+    /// Neues Objekt der Klasse `c` mit Methodentabelle im Kopf und Initialwerten der Attribute, ohne Konstruktor.
+    /// Liefert den Zeiger hinter dem Kopf (die Objektreferenz).
+    pub(super) fn new_object(&self, c: usize) -> CResult<PointerValue<'ctx>> {
+        let st = self.classes[c].struct_idx;
+        let size = self.size_of(Ty::Struct(st)) as usize + OBJECT_HEADER;
+        let base = self.call_ptr(self.rt.obj_new, &[self.len(size).into()])?;
+        llvm(
+            self.builder
+                .build_store(base, self.vtables[c].as_pointer_value()),
+        )?;
+        // SAFETY: `base` zeigt auf `size` Bytes, der Kopf liegt davor.
+        let obj = unsafe {
+            llvm(self.builder.build_gep(
+                self.ctx.i8_type(),
+                base,
+                &[self.len(OBJECT_HEADER)],
+                "obj",
+            ))?
+        };
+        self.init_value(&self.builder, obj, Ty::Struct(st))?;
+        Ok(obj)
     }
 
     /// Offsets der Interfaces, Interface-Liste der Klassen und die Methodentabellen je Klasse.

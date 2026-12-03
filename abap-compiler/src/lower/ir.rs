@@ -150,6 +150,28 @@ pub enum Stmt {
         target: String,
         line: usize,
     },
+    /// `ASSIGN COMPONENT comp OF STRUCTURE s TO <fs>` mit Name oder Position in einem Ausdruck (FR-032). Eine Zahl
+    /// ist die Position (1 die erste Komponente), ein zeichenartiger Wert der Name. `SY-SUBRC` 0 oder 4.
+    AssignComponentDyn {
+        component: Expr,
+        structure: String,
+        target: String,
+        line: usize,
+    },
+    /// `CREATE DATA dref TYPE (name)` oder `TYPE name` (FR-032). `name` ist der Ausdruck mit dem Typnamen; beim
+    /// statischen Namen ein Literal. Die Laufzeit legt Speicher und Beschreibung an, ein unbekannter Name löst
+    /// `CX_SY_CREATE_DATA_ERROR` aus.
+    CreateData {
+        dref: String,
+        name: Expr,
+        line: usize,
+    },
+    /// `ASSIGN dref->* TO <fs>` (FR-032). Initiale Referenz: `SY-SUBRC` 4, das Feldsymbol bleibt.
+    AssignDeref {
+        fs: String,
+        dref: String,
+        line: usize,
+    },
     ReadTable {
         table: String,
         target: String,
@@ -668,6 +690,9 @@ pub struct Ir {
     /// Typtabelle des Projekt-DDIC als JSON (FR-030, Stufe 3a). `None`, wenn das Projekt keinen abbildbaren Typ hat.
     /// Der Codegen legt sie als Konstante ab und registriert sie im Prolog.
     pub type_table: Option<String>,
+    /// Typwelt für Daten aus `CREATE DATA` (FR-032): Typen, deren Zweig der Codegen für ein Laufzeit-Tag gleichen
+    /// Aufbaus wählt. Leer, wenn das Programm kein `CREATE DATA` enthält; dann bleibt der Code wie ohne FR-032.
+    pub dyn_candidates: Vec<Ty>,
 }
 
 /// Variable mit einer Konvertierungsklasse aus der Domäne (FR-005 Stufe 2). `name` und `class` in Kleinschreibung.

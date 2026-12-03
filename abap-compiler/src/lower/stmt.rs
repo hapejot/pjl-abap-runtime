@@ -141,6 +141,7 @@ impl Lowerer {
                     self.ty_of(&toks[3..], line)?
                 };
                 self.data_types.insert(name.clone(), ty);
+                self.note_declared_type(ty);
                 // Konvertierungsroutine der Domäne des Datenelements (FR-005, Stufe 1). Eine unbekannte
                 // Routine ist ein Fehler, kein stiller Fallback.
                 self.variable_conversions.remove(&name);
@@ -212,6 +213,7 @@ impl Lowerer {
                 };
                 // Feldsymbol ist für LIKE wie eine Variable verwendbar
                 self.data_types.insert(name.clone(), ty);
+                self.note_declared_type(ty);
                 out.push(Stmt::FieldSymbol { name, ty, line });
                 Ok(())
             }
@@ -269,6 +271,11 @@ impl Lowerer {
                     let Some(to_index) = toks.iter().position(|token| token.is_word("TO")) else {
                         return err(line, "ASSIGN expects TO");
                     };
+                    // ASSIGN dref->* TO <fs> (FR-032)
+                    if let Some(stmt) = self.lower_assign_deref(toks, line) {
+                        out.push(stmt);
+                        return Ok(());
+                    }
                     if to_index == 1 && toks.get(to_index + 1).is_some() {
                         out.push(Stmt::ExternalOperation {
                             name: "assign".into(),
@@ -284,11 +291,7 @@ impl Lowerer {
                         && toks[3].text.starts_with('<')
                     {
                         if let Some(source_ty) = self.data_types.get(&word(&toks[1])).copied() {
-                            if matches!(source_ty, Ty::Int | Ty::Char(..) | Ty::Str | Ty::Struct(_))
-                                && !self.dynamic_types.contains(&source_ty)
-                            {
-                                self.dynamic_types.push(source_ty);
-                            }
+                            self.note_dynamic_type(source_ty);
                         }
                         out.push(Stmt::AssignFs {
                             fs: word(&toks[3]),
@@ -316,16 +319,9 @@ impl Lowerer {
                         line,
                         message: "ASSIGN COMPONENT without component".into(),
                     })?;
-                let component = match literal_content(&component_token.text) {
-                    Some(component) => component.to_lowercase(),
-                    None => {
-                        out.push(Stmt::ExternalOperation {
-                            name: "assign_component_dynamic".into(),
-                            line,
-                        });
-                        return Ok(());
-                    }
-                };
+                let literal = literal_content(&component_token.text)
+                    .filter(|_| component_token.kind == Kind::Literal)
+                    .map(|component| component.to_lowercase());
                 if structure_index <= component_index + 1
                     || !toks[component_index + 2..structure_index]
                         .iter()
@@ -350,12 +346,43 @@ impl Lowerer {
                         line,
                         message: "ASSIGN expects field symbol".into(),
                     })?;
-                out.push(Stmt::AssignComponent {
-                    component,
-                    structure: word(structure),
-                    target: word(target),
-                    line,
-                });
+                // Ziel ohne festen Typ: die möglichen Komponententypen gehören zur Typwelt der Feldsymbole (FR-032)
+                if self.data_types.get(&word(target)) == Some(&Ty::Dynamic) {
+                    if let Some(Ty::Struct(index)) = self.data_types.get(&word(structure)).copied()
+                    {
+                        let fields: Vec<(String, Ty)> = self.structs[index].fields.clone();
+                        for (name, field_ty) in fields {
+                            if literal.as_ref().is_none_or(|wanted| *wanted == name) {
+                                self.note_dynamic_type(field_ty);
+                            }
+                        }
+                        if literal.is_none() {
+                            self.note_dynamic_type(Ty::Struct(index));
+                        }
+                    }
+                }
+                match literal {
+                    Some(component) => out.push(Stmt::AssignComponent {
+                        component,
+                        structure: word(structure),
+                        target: word(target),
+                        line,
+                    }),
+                    // Name oder Position aus einer Variablen oder Zahl (FR-032). Die Tokens bis OF sind der Ausdruck.
+                    None => {
+                        let of_index = toks[component_index + 1..structure_index]
+                            .iter()
+                            .rposition(|token| token.is_word("OF"))
+                            .map(|offset| component_index + 1 + offset)
+                            .unwrap_or(structure_index);
+                        out.push(Stmt::AssignComponentDyn {
+                            component: parse_expr(&toks[component_index + 1..of_index], line)?,
+                            structure: word(structure),
+                            target: word(target),
+                            line,
+                        });
+                    }
+                }
                 Ok(())
             }
             "READ" if toks.get(1).is_some_and(|token| token.is_word("TABLE")) => {
@@ -674,11 +701,7 @@ impl Lowerer {
             }
             "CREATE" => {
                 if toks.get(1).is_some_and(|token| token.is_word("DATA")) {
-                    out.push(Stmt::ExternalOperation {
-                        name: "create_data".into(),
-                        line,
-                    });
-                    return Ok(());
+                    return self.lower_create_data(toks, line, out);
                 }
                 if toks.len() < 3 || !toks[1].is_word("OBJECT") || toks[2].kind != Kind::Word {
                     return err(line, "CREATE OBJECT expects an object name");
