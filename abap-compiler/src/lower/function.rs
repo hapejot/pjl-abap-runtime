@@ -100,11 +100,13 @@ fn parse_call_exceptions(body: &[Token], line: usize) -> Result<Vec<FuncExceptio
 
 /// `CALL FUNCTION 'name' DESTINATION 'dest' ...` (FR-023, Stufe 1). `toks` beginnen beim Schlüsselwort `DESTINATION`.
 /// Der Baustein ist nicht in den Quellen definiert, daher gibt es hier keine Prüfung gegen lokale Bausteine. Die
-/// Destination muss ein Zeichenliteral sein; Variablen sind offen (siehe FR-023).
+/// Destination muss ein Zeichenliteral sein; Variablen sind offen (siehe FR-023). `interface` ist die Schnittstelle aus
+/// dem DDIC-Ordner (FR-030, Stufe 1) oder `None`, wenn der Codegen sie am System liest.
 fn lower_call_function_remote(
     name: &str,
     toks: &[Token],
     line: usize,
+    interface: Option<Vec<crate::rfc::RemoteParam>>,
 ) -> Result<Stmt, CompileError> {
     let Some(destination) = toks.get(1).and_then(|token| literal_content(&token.text)) else {
         return err(
@@ -118,6 +120,7 @@ fn lower_call_function_remote(
         destination: destination.to_string(),
         params,
         exceptions,
+        interface,
         line,
     })
 }
@@ -684,7 +687,14 @@ impl Lowerer {
             .first()
             .is_some_and(|token| token.is_word("DESTINATION"))
         {
-            return lower_call_function_remote(name, toks, line);
+            // FR-030, Stufe 1: liegt die Schnittstelle im DDIC-Ordner, gilt sie ohne Verbindung. Fehlt sie, liest der
+            // Codegen die Schnittstelle am System über die Destination.
+            let interface = match self.ddic_remote.get(&name.to_uppercase()) {
+                Some(Ok(list)) => Some(list.clone()),
+                Some(Err(message)) => return err(line, message.clone()),
+                None => None,
+            };
+            return lower_call_function_remote(name, toks, line, interface);
         }
         if !self.function_names.contains(name) {
             return err(
@@ -853,6 +863,75 @@ mod tests {
             ir.stmts.last(),
             Some(Stmt::CallFunctionRemote { params, .. }) if params.len() == 1
         ));
+    }
+
+    /// DDIC-Ordner mit `<gruppe>.fugr.xml` für `RFC_TEST` (IMPORTING `x` TYPE `zrfc_x`) und dem Datenelement `zrfc_x`
+    /// (CHAR 4), wenn `with_dtel` gesetzt ist.
+    fn folder_with_rfc_test(with_dtel: bool) -> crate::ddic::Ddic {
+        let src = concat!(
+            r#"<abapGit><asx:abap xmlns:asx="http://www.sap.com/abapxml"><asx:values>"#,
+            r#"<FUNCTIONS><item><FUNCNAME>RFC_TEST</FUNCNAME><IMPORT><RSIMP>"#,
+            r#"<PARAMETER>X</PARAMETER><TYP>ZRFC_X</TYP></RSIMP></IMPORT></item></FUNCTIONS>"#,
+            r#"</asx:values></asx:abap></abapGit>"#
+        );
+        let files = if with_dtel {
+            vec![(
+                "zrfc_x.dtel.xml".to_string(),
+                "<DD04V><ROLLNAME>ZRFC_X</ROLLNAME><DATATYPE>CHAR</DATATYPE><LENG>000004</LENG></DD04V>"
+                    .to_string(),
+            )]
+        } else {
+            Vec::new()
+        };
+        let mut ddic = crate::ddic::from_files(&files);
+        ddic.functions = crate::fugr_xml::read_functions("ddic/zrfc.fugr.xml", src).expect("reads");
+        ddic
+    }
+
+    #[test]
+    fn call_function_destination_takes_the_interface_from_the_ddic_folder() {
+        let ir = crate::lower::parse_source_with(
+            "DATA lv TYPE zrfc_x.\nCALL FUNCTION 'rfc_test' DESTINATION 'H20_TEST' EXPORTING x = lv.\n",
+            &folder_with_rfc_test(true),
+        )
+        .expect("the interface of the folder is enough, no system is asked");
+        assert!(matches!(
+            ir.stmts.last(),
+            Some(Stmt::CallFunctionRemote { interface: Some(list), .. })
+                if list.len() == 1 && list[0].name == "X" && list[0].length == 8
+        ));
+    }
+
+    #[test]
+    fn call_function_destination_without_an_interface_in_the_folder_asks_the_system() {
+        let ir = crate::lower::parse_source_with(
+            "CALL FUNCTION 'RFC_PING' DESTINATION 'H20_TEST'.\n",
+            &folder_with_rfc_test(true),
+        )
+        .expect("no folder entry for this name");
+        assert!(matches!(
+            ir.stmts.last(),
+            Some(Stmt::CallFunctionRemote {
+                interface: None,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn call_function_destination_reports_a_missing_type_of_the_folder_interface_at_the_call() {
+        let errors = crate::lower::parse_source_with(
+            "CALL FUNCTION 'RFC_TEST' DESTINATION 'H20_TEST' EXPORTING x = 'AB'.\n",
+            &folder_with_rfc_test(false),
+        )
+        .expect_err("the type ZRFC_X is not in the folder");
+        assert!(
+            errors.iter().any(|e| {
+                e.message.contains("'ZRFC_X'")
+                    && e.message.contains("zrfc_x.dtel.xml or zrfc_x.tabl.xml")
+            }),
+            "{errors:?}"
+        );
     }
 
     #[test]

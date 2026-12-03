@@ -1360,6 +1360,41 @@ lehnt sie ab, der Wrapper liest sie als Text, FR-030; Änderung nicht im Umfang 
 `'RFC_PING'` gegen `CHAR 30` wird als Längenabweichung abgelehnt (vermutet: ABAP füllt auf, nicht belegt); R2 gegen die
 Doku belegen; R11, R12 und R21 (Ausnahme bei TABLES) im Volltext belegen; R22 belegen.
 
+## 5w. Schnittstelle von Remote-Bausteinen aus dem DDIC-Ordner (FR-030, Stufe 1)
+
+Umfang: `CALL FUNCTION … DESTINATION` wird ohne Verbindung zum System übersetzt, wenn die Schnittstelle des Bausteins
+im DDIC-Ordner des Projekts liegt. Die Prüfregeln (R5 bis R24, 5v) gelten unverändert. Hier geht es nur um die Quelle
+der Schnittstelle. Ist keine Datei vorhanden, bleibt es beim Lesen über die Destination.
+
+| Thema | Festlegung | Beleg |
+|---|---|---|
+| Ablage (W1) | Die Schnittstelle steht in `<gruppe>.fugr.xml` im DDIC-Ordner (`--ddic <ordner>`), unmittelbar in diesem Ordner. Eine `--source` (Verzeichnis oder ZIP) liefert keine Schnittstellen, weil dort die Funktionsgruppen des Exports liegen (`src/zfg.fugr.xml`). | Festlegung (Auftrag, FR-030 Stufe 1). Test `remote_interface_file_of_the_ddic_folder_is_read_into_the_ddic` (`project.rs`). |
+| Format (W2) | abapGit-FUGR-XML mit dem Abschnitt `FUNCTIONS`, wie `fugrgen` ihn schreibt. Der Quelltext ist nicht nötig, und der Leser übergeht die übrigen Abschnitte. Gelesen wird mit `fugr_xml::read_functions`, ohne eigenen Leser. | Festlegung. Der bestehende Leser liest nur `FUNCTIONS` und braucht keinen Quelltext (`fugr_xml.rs`). |
+| Suche (W3) | Der Baustein wird über `FUNCNAME` gesucht, nicht über den Dateinamen. Ein Baustein, der in zwei Dateien steht (auch im selben Verzeichnis), ist ein Fehler mit beiden Fundstellen. | Festlegung. Unit-Test `remote_function_in_two_sources_is_an_error_naming_both` (`project.rs`). |
+| Vorrang und Fallback (W4) | Liegt der Baustein im Ordner, gilt nur diese Schnittstelle, ohne Verbindung. Liegt er nicht im Ordner, liest der Übersetzer sie über die Destination wie bisher (R5, R6). | Festlegung (Auftrag). Unverändert: Fall `m42_error_rfc_unreachable` (kein Ordner). |
+| Typen (W5) | Skalar: Datenelement (`DTEL`) mit Art und Länge, direkt oder über die Domäne. Ist kein Datenelement da, eine Struktur (`TABL`, RFC-Typ STRUCTURE). TABLES: `DBSTRUCT` ist die Zeilenstruktur, `TYP` ein Tabellentyp (`TTYP`, Zeilenart Struktur). | Festlegung. Abbildung in `wire_type` (`rfc.rs`): CHAR 0, DATS 1, DEC 2, TIMS 3, NUM 6, INT4 8, STRING 29. |
+| Länge (W6) | `ucLength` wie in R18: zwei Bytes je Zeichen. CHAR und NUMC sind `2 · LENG`, TIMS 12, DATS 16. Bei den übrigen Typen ist die Länge 0 und wird nicht geprüft. | Festlegung. Belegt durch den SDK-Header (R18). |
+| Fehlender Typ (W7) | Fehlt ein Typ im Ordner, ist es ein Übersetzungsfehler am Aufruf. Die Meldung nennt den Typ und die Datei, die fehlt: `DDIC type 'DFIES' of TABLES parameter 'DFIES_TAB' in function module '…' is not in the DDIC folder of the project (expected file dfies.tabl.xml)`. | Festlegung (Auftrag). Fall `m52_error_remote_ddic_row_missing`. |
+| Nicht abbildbarer Typ (W8) | Ein Typ wie RAW oder FLTP macht die Schnittstelle dieses Bausteins unbrauchbar. Der Fehler kommt beim Aufruf dieses Bausteins, mit dem Grund aus `ddic.rs`. Andere Bausteine sind nicht betroffen. | Festlegung. Unit-Test `interface_from_ddic_reports_an_unsupported_type_with_its_reason`. Der Fehler gilt für den ganzen Baustein, nicht für den einzelnen Parameter (offen). |
+| Unbekannter Parameter (W9) | Wie R5: Ein Name, den die Ordner-Schnittstelle nicht kennt, ist ein Übersetzungsfehler. | Fall `m52_error_remote_param_unknown`. |
+| Zeilenprüfung (W10) | Der Abgleich der Zeile folgt R20 bis R24, nur mit der Struktur aus dem Ordner. Die Zeile `DFIES` hat 49 Komponenten (37 CHAR, 12 NUMC). | Fall `m52_remote_ddic_offline` (Zeile vollständig). Fall `m52_error_remote_ddic_row_extra_component` (Komponente `ZUSATZ` gibt es nicht). |
+| Ohne Verbindung (W11) | Die Übersetzung mit Ordner-Schnittstelle öffnet keine Verbindung. Der Akzeptanzfall läuft ohne Feature `rfc` und ohne `ABAPC_RFC_DESTINATION`. Der Aufruf steht in einem Zweig `IF 1 = 2`, damit der Lauf keinen Aufruf braucht. | Belegt: `m52_remote_ddic_offline` ist im Standardlauf grün. Die Ausgabe `translated without a system` ist eine eigene Vorgabe des Falls (der Zweig läuft nie, die Zeile wird nach dem `ENDIF` geschrieben). |
+| Testdateien (W12) | `m52_*/ddic/ddif_fieldinfo.fugr.xml` (DDIF_FIELDINFO_GET) und `dfies.tabl.xml` (DFIES) sind aus der Messung in FR-030 erzeugt. Die Feldliste von DFIES (49 Komponenten) steht in der Meldung des Übersetzers gegen die Destination und ist vollständig übernommen. Die Typnamen der Parameter (`ZRFC_*`) sind Testnamen und nicht gemessen. `UCLEN` (BYTE), `LINES_DESCR` (TABLE) und `FIXED_VALUES` (TABLES) fehlen, weil ihr Typ nicht abbildbar oder nicht gemessen ist. | Belegt: Feldliste und Schnittstelle in FR-030 (Messung Schritt 1). Nicht belegt: Typnamen und vollständige Parameterliste. Gegen das System nicht nachgeprüft (siehe offen). |
+| Ausnahmen (W13) | Die Ausnahmen des Bausteins stehen in der Datei. Die Namen werden nicht gegen `EXCEPTIONS` geprüft, wie in 5v. | Festlegung, unverändert gegenüber R10 bis R12. |
+| Pflichtangabe (W14) | `OPTIONAL` steht in der Datei, wird aber nicht geprüft (wie R5a). | 5v, R5a. |
+
+Akzeptanzfälle (Präfix `m52_`): `m52_remote_ddic_offline` (Übersetzung ohne System, Lauf gibt den Text aus),
+`m52_error_remote_ddic_row_missing` (W7, Zeilentyp fehlt), `m52_error_remote_ddic_row_extra_component` (W10, Komponente
+unbekannt), `m52_error_remote_param_unknown` (W9). Unit-Tests: `rfc.rs` (`interface_from_ddic_*`), `project.rs`
+(`remote_*`, `fugr_files_are_not_ddic_files_*`), `lower/function.rs` (`call_function_destination_takes_the_interface_from_the_ddic_folder`,
+`call_function_destination_without_an_interface_in_the_folder_asks_the_system`,
+`call_function_destination_reports_a_missing_type_of_the_folder_interface_at_the_call`).
+
+Offen: Kontrolle der Feldliste und der Parameterliste gegen das System (die Destination war in dieser Umgebung nicht
+erreichbar, siehe FR-030). Die echten Typnamen der Parameter. `UCLEN`, `LINES_DESCR` und `FIXED_VALUES`. Struktur mit
+NUM-Komponenten als Argument (`DFIES_WA`): Strukturen mit Nicht-CHAR-Komponenten bleiben abgelehnt (R5c). Erzeugung der
+Ordner-Dateien aus dem System (FR-030 Stufe 2) und dynamische Typen zur Laufzeit (Stufe 3).
+
 ## 6. Ausgabe
 
 - `WRITE` schreibt Felder hintereinander auf dieselbe Zeile. `/` beginnt eine neue Zeile

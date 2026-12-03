@@ -651,19 +651,28 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// `CALL FUNCTION 'name' DESTINATION 'dest' ...` (FR-023, Stufen 1 und 2). Der Baustein wird zur Übersetzungszeit im
-    /// Zielsystem gelesen; jeder Aktualparameter wird gegen seine Beschreibung geprüft (Name, Richtung, Typ, Länge).
+    /// Zielsystem gelesen, außer die Schnittstelle liegt schon aus dem DDIC-Ordner vor (`interface`, FR-030 Stufe 1).
+    /// Jeder Aktualparameter wird gegen seine Beschreibung geprüft (Name, Richtung, Typ, Länge).
     /// Die Laufzeitfunktion `abap_rt_rfc_call` setzt SY-SUBRC bzw. meldet einen Laufzeitfehler.
     pub(super) fn emit_call_function_remote(
         &mut self,
         name: &str,
         destination: &str,
+        interface: Option<&[crate::rfc::RemoteParam]>,
         actuals: &[FuncActual],
         exceptions: &[FuncException],
         line: usize,
     ) -> CResult<()> {
-        let interface = match crate::rfc::remote_interface(destination, name) {
-            Ok(list) => list,
-            Err(message) => return err(line, message),
+        let system_interface;
+        let interface: &[crate::rfc::RemoteParam] = match interface {
+            Some(list) => list,
+            None => {
+                system_interface = match crate::rfc::remote_interface(destination, name) {
+                    Ok(list) => list,
+                    Err(message) => return err(line, message),
+                };
+                &system_interface
+            }
         };
         // Schritt 1: alle Aktualparameter prüfen, bevor Code für den Aufruf entsteht.
         // Je Aktualparameter: Art des Aufrufers, Name, Datenzeiger, Art, Länge, Komponenten (Name, Art, Länge, Versatz).

@@ -4,6 +4,9 @@ Status: Stufe 1 und Stufe 2 für `TABLES` mit CHAR- und NUM-Komponenten sind umg
 Beispiel: keines direkt. Ziel: Aufrufe von Bausteinen in einem angebundenen SAP-System.
 Stelle im Beispiel: keine.
 Voraussetzung: FR-021 (Schnittstellenmodell, `EXCEPTIONS`, `SY-SUBRC`).
+Hinweis (FR-030, Stufe 1, 2026-12-03): Liegt die Schnittstelle des Bausteins als `<gruppe>.fugr.xml` im DDIC-Ordner des
+Projekts, übersetzt `CALL FUNCTION … DESTINATION` ohne Verbindung zum System (`doc/sprache.md`, 5w). Fehlt die Datei, bleibt
+die Abfrage am System über die Destination.
 Lizenz: vorhanden (Nutzer, 2026-12-01). Ein SAP-System ist anschließbar.
 
 ## Problem

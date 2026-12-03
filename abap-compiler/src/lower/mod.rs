@@ -182,6 +182,9 @@ struct Lowerer {
     /// Satzlayout der DDIC-Tabellen für den Datei-Adapter (Kleinschreibung) mit dem Strukturindex, unter dem die
     /// Tabelle definiert ist. Eine lokale TYPES-Struktur mit gleichem Namen erhält kein Layout (`attach_layouts`).
     ddic_layouts: HashMap<String, (usize, abap_sql_ir::TableLayout)>,
+    /// Schnittstellen der Remote-Bausteine aus dem DDIC-Ordner (FR-030, Stufe 1), Name in Großbuchstaben. Ein Fehler
+    /// (fehlender Typ, nicht abbildbarer Typ) kommt erst, wenn ein Aufruf den Baustein nennt.
+    ddic_remote: HashMap<String, Result<Vec<crate::rfc::RemoteParam>, String>>,
     /// MODULE-Blöcke des Programms
     modules: Vec<ModuleDef>,
     /// Verweise auf Dynpros und GUI-Status aus den Anweisungen
@@ -256,6 +259,7 @@ fn parse_l2_program(
         ddic_dynpro_types: HashMap::new(),
         ddic_unsupported: HashMap::new(),
         ddic_layouts: HashMap::new(),
+        ddic_remote: HashMap::new(),
         variable_conversions: HashMap::new(),
         class_variables: Vec::new(),
         pending_class_conversions: Vec::new(),
@@ -888,6 +892,12 @@ impl Lowerer {
     /// Trägt DDIC-Datenelemente, -Strukturen und -Tabellentypen als bekannte Typen ein (FR-007).
     /// Nicht abbildbare Typen kommen in `ddic_unsupported` und werden beim Gebrauch gemeldet.
     fn preload_ddic(&mut self, ddic: &Ddic) {
+        // Schnittstellen der Remote-Bausteine aus dem DDIC-Ordner (FR-030, Stufe 1): ohne Verbindung zum System
+        for function in &ddic.functions {
+            let result = crate::rfc::interface_from_ddic(function, ddic);
+            self.ddic_remote
+                .insert(function.name.to_uppercase(), result);
+        }
         fn ty(t: &DdicType) -> Option<Ty> {
             Some(match t {
                 DdicType::Char(n) => Ty::Char(*n, CharKind::C),
@@ -2024,6 +2034,7 @@ INCLUDE zinc.
             conversions: vec![("zkonv_nr".into(), routine.into())],
             table_types: Vec::new(),
             skipped: Vec::new(),
+            functions: Vec::new(),
         }
     }
 

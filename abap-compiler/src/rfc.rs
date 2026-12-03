@@ -10,6 +10,10 @@
 //! Übersetzungszeit geprüft. Strukturkomponenten werden nicht gelesen; geprüft wird nur, dass alle Komponenten des
 //! ABAP-Typs Zeichen sind.
 //!
+//! Quelle der Schnittstelle (FR-030, Stufe 1): Liegt der Baustein in einer `<gruppe>.fugr.xml` im DDIC-Ordner des
+//! Projekts, kommt die Schnittstelle von dort (`interface_from_ddic`), ohne Verbindung. Sonst liest der Übersetzer sie
+//! über die Destination (`remote_interface`), wie bisher.
+//!
 //! Richtungen aus Sicht des Bausteins (wie im Wrapper und im SDK-Header): `Import` ist ABAP `EXPORTING` des
 //! Aufrufers, `Export` ist ABAP `IMPORTING`, `Changing` ist `CHANGING`, `Table` ist `TABLES`.
 //!
@@ -20,6 +24,8 @@
 //! Komponenten, die nur eine Seite hat, sind Übersetzungsfehler. Die Reihenfolge der Komponenten ist frei (Annahme,
 //! siehe `doc/sprache.md`, 5v, R22).
 
+use crate::ddic::{Ddic, DdicType, TableType};
+use crate::fugr_xml::{ParamKind, XmlFunction, XmlParam};
 use crate::lower::FuncKw;
 
 #[cfg(feature = "rfc")]
@@ -410,6 +416,164 @@ pub fn row_type_message(destination: &str, function: &str, param: &str, cause: &
     format!(
         "Row type of TABLES parameter '{param}' of function module '{function}' cannot be read in destination '{destination}': {cause}"
     )
+}
+
+/// Meldung, wenn ein Typ im DDIC-Ordner des Projekts fehlt. Sie nennt den Typ und die Datei, die dazu fehlt.
+pub fn missing_type_message(function: &str, owner: &str, typ: &str, file: &str) -> String {
+    format!(
+        "DDIC type '{typ}' of {owner} in function module '{function}' is not in the DDIC folder of the project (expected file {file})"
+    )
+}
+
+/// Schnittstelle eines Remote-Bausteins aus dem DDIC-Ordner des Projekts (FR-030, Stufe 1). Quelle sind die
+/// Parameter aus `<gruppe>.fugr.xml` (Abschnitt `FUNCTIONS`) und die Typen aus den DDIC-Dateien des Ordners:
+/// Datenelemente (`DTEL`), Strukturen (`TABL`) und Tabellentypen (`TTYP`). Ergebnis wie bei `remote_interface`, aber
+/// ohne Verbindung zum System. Ein Typ, der im Ordner fehlt, ist ein Fehler mit dem Typnamen und der Datei.
+///
+/// Richtungen wie bei `remote_interface`: Ein `IMPORTING` im Baustein ist `Import` (ABAP `EXPORTING` des
+/// Aufrufers). Die Länge ist in Bytes wie `ucLength` (zwei je Zeichen); sie wird nur bei CHAR, NUM und TIMS geprüft.
+pub fn interface_from_ddic(
+    function: &XmlFunction,
+    ddic: &Ddic,
+) -> Result<Vec<RemoteParam>, String> {
+    let fname = function.name.to_uppercase();
+    function
+        .params
+        .iter()
+        .map(|p| param_from_ddic(&fname, p, ddic))
+        .collect()
+}
+
+fn param_from_ddic(function: &str, p: &XmlParam, ddic: &Ddic) -> Result<RemoteParam, String> {
+    let name = p.name.to_uppercase();
+    let dir = match p.kind {
+        ParamKind::Importing => SapDir::Import,
+        ParamKind::Exporting => SapDir::Export,
+        ParamKind::Changing => SapDir::Changing,
+        ParamKind::Tables => SapDir::Table,
+    };
+    if dir == SapDir::Table {
+        // Zeilentyp: DBSTRUCT ist die Struktur selbst, TYP ein Tabellentyp mit Standardzugriff (wie in FR-021).
+        let owner = format!("TABLES parameter '{name}'");
+        let row = if p.dbstruct.is_empty() {
+            table_type_row(function, &owner, &p.typ, ddic)?
+        } else {
+            p.dbstruct.clone()
+        };
+        return Ok(RemoteParam {
+            row: struct_components(function, &owner, &row, ddic)?,
+            name,
+            rfc_type: 5,
+            dir,
+            length: 0,
+        });
+    }
+    let (rfc_type, length) = scalar_type(function, &name, &p.typ, ddic)?;
+    Ok(RemoteParam {
+        name,
+        rfc_type,
+        dir,
+        length,
+        row: Vec::new(),
+    })
+}
+
+/// Zeilentyp eines Tabellentyps aus dem Ordner (`TTYP`, Zeilenart Struktur). Fehlt die Datei, ist das ein Fehler.
+fn table_type_row(function: &str, owner: &str, typ: &str, ddic: &Ddic) -> Result<String, String> {
+    let key = typ.to_lowercase();
+    match ddic.table_types.iter().find(|(name, _)| *name == key) {
+        Some((_, TableType::Standard { row })) => Ok(row.clone()),
+        Some((_, TableType::Unsupported(reason))) => Err(format!(
+            "Table type '{}' of {owner} in function module '{function}' {reason}",
+            typ.to_uppercase()
+        )),
+        None => Err(missing_type_message(
+            function,
+            owner,
+            &typ.to_uppercase(),
+            &format!("{key}.ttyp.xml"),
+        )),
+    }
+}
+
+/// Komponenten einer Struktur aus dem Ordner als Zeilentyp. Fehlt die Struktur, ist das ein Fehler mit dem Namen.
+fn struct_components(
+    function: &str,
+    owner: &str,
+    row: &str,
+    ddic: &Ddic,
+) -> Result<Vec<RemoteComponent>, String> {
+    let key = row.to_lowercase();
+    let Some((_, fields)) = ddic.structs.iter().find(|(name, _)| *name == key) else {
+        return Err(missing_type_message(
+            function,
+            owner,
+            &row.to_uppercase(),
+            &format!("{key}.tabl.xml"),
+        ));
+    };
+    fields
+        .iter()
+        .map(|(field, ty)| {
+            let (rfc_type, length) = wire_type(ty).map_err(|reason| {
+                format!(
+                    "Component '{}' of row type '{}' of {owner} in function module '{function}' {reason}",
+                    field.to_uppercase(),
+                    row.to_uppercase()
+                )
+            })?;
+            Ok(RemoteComponent {
+                name: field.to_uppercase(),
+                rfc_type,
+                uc_length: length as u32,
+            })
+        })
+        .collect()
+}
+
+/// RFC-Typ und Länge (`ucLength`) eines skalaren Parameters aus dem Ordner. Datenelement vor Struktur. Ein
+/// Tabellentyp als skalarer Parameter ist ein Fehler.
+fn scalar_type(function: &str, param: &str, typ: &str, ddic: &Ddic) -> Result<(i32, i32), String> {
+    let key = typ.to_lowercase();
+    let owner = format!("parameter '{param}'");
+    if let Some((_, ty)) = ddic.elements.iter().find(|(name, _)| *name == key) {
+        return wire_type(ty).map_err(|reason| {
+            format!(
+                "Type '{}' of {owner} in function module '{function}' {reason}",
+                typ.to_uppercase()
+            )
+        });
+    }
+    if ddic.structs.iter().any(|(name, _)| *name == key) {
+        return Ok((17, 0));
+    }
+    if ddic.table_types.iter().any(|(name, _)| *name == key) {
+        return Err(format!(
+            "Type '{}' of {owner} in function module '{function}' is a table type, which is only supported for TABLES",
+            typ.to_uppercase()
+        ));
+    }
+    Err(missing_type_message(
+        function,
+        &owner,
+        &typ.to_uppercase(),
+        &format!("{key}.dtel.xml or {key}.tabl.xml"),
+    ))
+}
+
+/// RFC-Typ und `ucLength` eines DDIC-Typs. `Err` mit dem Grund (wie in `ddic.rs`), wenn der Typ nicht abbildbar ist.
+/// Die Länge ist 2 je Zeichen (`ucLength`); bei den übrigen Typen ohne Längenprüfung ist sie 0.
+fn wire_type(ty: &DdicType) -> Result<(i32, i32), String> {
+    Ok(match ty {
+        DdicType::Char(n) => (0, (*n as i32) * 2),
+        DdicType::Numc(n) => (6, (*n as i32) * 2),
+        DdicType::Date => (1, 16),
+        DdicType::Time => (3, 12),
+        DdicType::Int => (8, 0),
+        DdicType::Packed { .. } => (2, 0),
+        DdicType::Str => (29, 0),
+        DdicType::Unsupported(reason) => return Err(reason.clone()),
+    })
 }
 
 #[cfg(feature = "rfc")]
@@ -888,5 +1052,158 @@ mod tests {
         let comps = vec![("DATUM".to_string(), AbapKind::Date, 8usize)];
         let err = check_struct_components("S_IN", &comps).unwrap_err();
         assert!(err.contains("'DATUM'") && err.contains("'S_IN'"), "{err}");
+    }
+
+    /// Schnittstelle wie in einer `*.fugr.xml`: `IMPORTING TABNAME TYPE ZRFC_TABNAME`, `EXPORTING DFIES_WA TYPE DFIES`,
+    /// `TABLES DFIES_TAB` mit `DBSTRUCT DFIES`.
+    const FM_FUNCTIONS: &str = r#"<FUNCTIONS><item><FUNCNAME>DDIF_TEST</FUNCNAME><IMPORT><RSIMP><PARAMETER>TABNAME</PARAMETER><TYP>ZRFC_TABNAME</TYP></RSIMP></IMPORT><EXPORT><RSEXP><PARAMETER>DFIES_WA</PARAMETER><TYP>DFIES</TYP></RSEXP></EXPORT><TABLES><RSTBL><PARAMETER>DFIES_TAB</PARAMETER><DBSTRUCT>DFIES</DBSTRUCT></RSTBL></TABLES></item></FUNCTIONS>"#;
+
+    /// Der erste Baustein einer `*.fugr.xml` mit dem Abschnitt `FUNCTIONS` `functions` (Hülle wie bei abapGit).
+    fn first_function(functions: &str) -> XmlFunction {
+        let src = format!(
+            r#"<abapGit><asx:abap xmlns:asx="http://www.sap.com/abapxml"><asx:values>{functions}</asx:values></asx:abap></abapGit>"#
+        );
+        crate::fugr_xml::read_functions("ddic/zf.fugr.xml", &src)
+            .expect("reads")
+            .remove(0)
+    }
+
+    /// Datenelement mit Länge (Art CHAR), wie `dtel.xml` im Ordner.
+    fn dtel_char(name: &str, len: &str) -> (String, String) {
+        (
+            format!("{name}.dtel.xml"),
+            format!(
+                "<DD04V><ROLLNAME>{}</ROLLNAME><DATATYPE>CHAR</DATATYPE><LENG>{len}</LENG></DD04V>",
+                name.to_uppercase()
+            ),
+        )
+    }
+
+    /// Struktur mit Feldern `(Name, Art, Länge)`, wie `tabl.xml` im Ordner (Art und Länge direkt in DD03P).
+    fn tabl(name: &str, fields: &[(&str, &str, &str)]) -> (String, String) {
+        let rows: String = fields
+            .iter()
+            .map(|(f, t, l)| {
+                format!("<DD03P><FIELDNAME>{f}</FIELDNAME><DATATYPE>{t}</DATATYPE><LENG>{l}</LENG></DD03P>")
+            })
+            .collect();
+        (
+            format!("{name}.tabl.xml"),
+            format!(
+                "<DD02V><TABNAME>{}</TABNAME></DD02V><DD03P_TABLE>{rows}</DD03P_TABLE>",
+                name.to_uppercase()
+            ),
+        )
+    }
+
+    /// DDIC-Ordner mit der Struktur DFIES (3 Felder) und dem Datenelement ZRFC_TABNAME.
+    fn folder_with_dfies() -> Ddic {
+        crate::ddic::from_files(&[
+            tabl(
+                "dfies",
+                &[
+                    ("TABNAME", "CHAR", "000030"),
+                    ("POSITION", "NUMC", "000004"),
+                    ("LANGU", "CHAR", "000001"),
+                ],
+            ),
+            dtel_char("zrfc_tabname", "000030"),
+        ])
+    }
+
+    #[test]
+    fn interface_from_ddic_takes_directions_types_and_the_row_type_from_the_folder() {
+        let list = interface_from_ddic(&first_function(FM_FUNCTIONS), &folder_with_dfies())
+            .expect("interface");
+        // Parameter in Dokumentreihenfolge: IMPORTING (Baustein), EXPORTING (Baustein), TABLES
+        assert_eq!(
+            list[0],
+            RemoteParam {
+                name: "TABNAME".to_string(),
+                rfc_type: 0,
+                dir: SapDir::Import,
+                length: 60,
+                row: Vec::new(),
+            }
+        );
+        assert_eq!(list[1].name, "DFIES_WA");
+        assert_eq!((list[1].dir, list[1].rfc_type), (SapDir::Export, 17));
+        assert_eq!(list[2].name, "DFIES_TAB");
+        assert_eq!((list[2].dir, list[2].rfc_type), (SapDir::Table, 5));
+        let row: Vec<(&str, i32, u32)> = list[2]
+            .row
+            .iter()
+            .map(|c| (c.name.as_str(), c.rfc_type, c.uc_length))
+            .collect();
+        // NUMC 4 ist NUM mit ucLength 8 (zwei je Stelle), wie in der Messung von FR-030
+        assert_eq!(
+            row,
+            vec![("TABNAME", 0, 60), ("POSITION", 6, 8), ("LANGU", 0, 2)]
+        );
+    }
+
+    #[test]
+    fn interface_from_ddic_reports_a_missing_row_structure_by_name_and_file() {
+        let src = r#"<FUNCTIONS><item><FUNCNAME>DDIF_TEST</FUNCNAME><TABLES><RSTBL><PARAMETER>DFIES_TAB</PARAMETER><DBSTRUCT>DFIES</DBSTRUCT></RSTBL></TABLES></item></FUNCTIONS>"#;
+        let ddic = crate::ddic::from_files(&[dtel_char("zrfc_tabname", "000030")]);
+        let err = interface_from_ddic(&first_function(src), &ddic).expect_err("row type missing");
+        assert!(err.contains("'DFIES'"), "{err}");
+        assert!(err.contains("dfies.tabl.xml"), "{err}");
+        assert!(err.contains("TABLES parameter 'DFIES_TAB'"), "{err}");
+    }
+
+    #[test]
+    fn interface_from_ddic_reports_a_missing_scalar_type_by_name_and_file() {
+        let ddic = crate::ddic::from_files(&[tabl("dfies", &[("LANGU", "CHAR", "000001")])]);
+        let err =
+            interface_from_ddic(&first_function(FM_FUNCTIONS), &ddic).expect_err("type missing");
+        assert!(err.contains("'ZRFC_TABNAME'"), "{err}");
+        assert!(
+            err.contains("zrfc_tabname.dtel.xml or zrfc_tabname.tabl.xml"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn interface_from_ddic_resolves_a_row_type_given_by_a_table_type() {
+        let src = r#"<FUNCTIONS><item><FUNCNAME>DDIF_TEST</FUNCNAME><TABLES><RSTBL><PARAMETER>T</PARAMETER><TYP>ZT_DFIES</TYP></RSTBL></TABLES></item></FUNCTIONS>"#;
+        let ttyp = (
+            "zt_dfies.ttyp.xml".to_string(),
+            "<DD40V><TYPENAME>ZT_DFIES</TYPENAME><ROWTYPE>DFIES</ROWTYPE><ROWKIND>S</ROWKIND><ACCESSMODE>T</ACCESSMODE></DD40V>".to_string(),
+        );
+        let files = vec![ttyp, tabl("dfies", &[("LANGU", "CHAR", "000001")])];
+        let list = interface_from_ddic(&first_function(src), &crate::ddic::from_files(&files))
+            .expect("interface");
+        assert_eq!(list[0].rfc_type, 5);
+        assert_eq!(list[0].row.len(), 1);
+        assert_eq!(list[0].row[0].name, "LANGU");
+    }
+
+    #[test]
+    fn interface_from_ddic_names_a_missing_table_type_file() {
+        let src = r#"<FUNCTIONS><item><FUNCNAME>DDIF_TEST</FUNCNAME><TABLES><RSTBL><PARAMETER>T</PARAMETER><TYP>ZT_DFIES</TYP></RSTBL></TABLES></item></FUNCTIONS>"#;
+        let err = interface_from_ddic(&first_function(src), &folder_with_dfies())
+            .expect_err("table type missing");
+        assert!(err.contains("'ZT_DFIES'"), "{err}");
+        assert!(err.contains("zt_dfies.ttyp.xml"), "{err}");
+    }
+
+    #[test]
+    fn interface_from_ddic_reports_an_unsupported_type_with_its_reason() {
+        let src = r#"<FUNCTIONS><item><FUNCNAME>DDIF_TEST</FUNCNAME><IMPORT><RSIMP><PARAMETER>UCLEN</PARAMETER><TYP>ZRFC_RAW</TYP></RSIMP></IMPORT></item></FUNCTIONS>"#;
+        let raw = (
+            "zrfc_raw.dtel.xml".to_string(),
+            "<DD04V><ROLLNAME>ZRFC_RAW</ROLLNAME><DATATYPE>RAW</DATATYPE><LENG>000001</LENG></DD04V>".to_string(),
+        );
+        let err = interface_from_ddic(&first_function(src), &crate::ddic::from_files(&[raw]))
+            .expect_err("RAW is not supported");
+        assert!(
+            err.contains("'ZRFC_RAW'") && err.contains("'UCLEN'"),
+            "{err}"
+        );
+        assert!(
+            err.contains("has DDIC type RAW, which is not supported yet"),
+            "{err}"
+        );
     }
 }

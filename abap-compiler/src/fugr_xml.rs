@@ -333,7 +333,7 @@ impl ParamKind {
 }
 
 /// Ein Parameter aus `IMPORT/RSIMP`, `EXPORT/RSEXP`, `CHANGING/RSCHA` oder `TABLES/RSTBL`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XmlParam {
     pub kind: ParamKind,
     pub name: String,
@@ -351,7 +351,7 @@ pub struct XmlParam {
 }
 
 /// Ein Baustein aus dem Abschnitt `FUNCTIONS` der Gruppen-XML.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XmlFunction {
     /// Name wie in der XML (`FUNCNAME`).
     pub name: String,

@@ -1,0 +1,1 @@
+Component 'ZUSATZ' of the row type of TABLES parameter 'DFIES_TAB' does not exist in SAP

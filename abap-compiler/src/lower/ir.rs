@@ -269,12 +269,15 @@ pub enum Stmt {
     },
     /// `CALL FUNCTION 'NAME' DESTINATION 'DEST' ...` (FR-023, Stufe 1). Der Baustein liegt in einem SAP-System
     /// (Destination aus `sapnwrfc.ini`), nicht in den Quellen. `name` ist in Großbuchstaben, wie SAP ihn führt.
-    /// Die Schnittstelle wird zur Übersetzungszeit dort gelesen (siehe `rfc`).
+    /// Die Schnittstelle wird zur Übersetzungszeit dort gelesen (siehe `rfc`). Liegt sie im DDIC-Ordner des Projekts
+    /// (`<gruppe>.fugr.xml`, FR-030 Stufe 1), steht sie in `interface`, und der Codegen liest sie nicht am System.
+    /// Ohne Eintrag (`None`) liest der Codegen sie über die Destination.
     CallFunctionRemote {
         name: String,
         destination: String,
         params: Vec<FuncActual>,
         exceptions: Vec<FuncException>,
+        interface: Option<Vec<crate::rfc::RemoteParam>>,
         line: usize,
     },
     /// `RAISE name` im Rumpf eines Bausteins (FR-021). `code` ist die Position der Ausnahme in der

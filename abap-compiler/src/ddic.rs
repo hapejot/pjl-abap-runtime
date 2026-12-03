@@ -68,6 +68,10 @@ pub struct Ddic {
     /// Objekte, die gar nicht lesbar waren, mit Grund. Nicht abbildbare Typen stehen dagegen mit
     /// `Unsupported` in den Listen und werden erst beim Gebrauch gemeldet.
     pub skipped: Vec<String>,
+    /// Schnittstellen von Remote-Bausteinen aus `*.fugr.xml` im DDIC-Ordner (FR-030, Stufe 1). Jeder Eintrag ist ein
+    /// Baustein aus dem Abschnitt `FUNCTIONS`, ohne Quelltext. `from_files` füllt sie nicht; sie kommen aus
+    /// `project::merge_sources`.
+    pub functions: Vec<crate::fugr_xml::XmlFunction>,
 }
 
 /// Abbildung eines DDIC-Datentyps auf einen Compilertyp. `block` ist der XML-Abschnitt mit LENG,
@@ -301,6 +305,7 @@ pub fn from_files(files: &[(String, String)]) -> Ddic {
         conversions: conversions.into_iter().collect(),
         table_types,
         skipped: Vec::new(),
+        functions: Vec::new(),
     }
 }
 

@@ -17,6 +17,7 @@ fn ddic() -> Ddic {
         conversions: vec![],
         table_types: vec![],
         skipped: vec![],
+        functions: vec![],
     }
 }
 
@@ -97,6 +98,7 @@ fn ddic_fr007() -> Ddic {
             ),
         ],
         skipped: vec![],
+        functions: vec![],
     }
 }
 

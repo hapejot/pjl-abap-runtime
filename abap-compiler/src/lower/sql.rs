@@ -2739,6 +2739,7 @@ mod tests {
             conversions: vec![],
             table_types: vec![],
             skipped: vec![],
+            functions: vec![],
         }
     }
 

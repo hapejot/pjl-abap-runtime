@@ -1,0 +1,1 @@
+DDIC type 'DFIES' of TABLES parameter 'DFIES_TAB'

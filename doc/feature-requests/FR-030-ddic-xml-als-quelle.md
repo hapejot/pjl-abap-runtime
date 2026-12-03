@@ -1,6 +1,6 @@
 # FR-030: DDIC-XML (abapGit) als einzige Typquelle, Erzeugung aus einem Zielsystem bei Bedarf
 
-Status: offen (Plan, 2026-12-03)
+Status: Stufe 1 umgesetzt (2026-12-03, Stand unten). Stufe 2 und Stufe 3 offen.
 Beispiel: alle Beispiele mit DDIC-Ordner (poc-crm, poc-finance, cbam und die Akzeptanzfälle mit `ddic/`).
 Stelle im Beispiel: keine.
 Voraussetzung: FR-023 (RFC-Aufrufe, Stufe 2 umgesetzt), FR-022 (Dateiadapter mit DDIC-Layout).
@@ -134,3 +134,44 @@ Befunde und Abweichungen:
   yet“ ab, obwohl der Wrapper NUM als Text liest (Messung oben). Die Regel ist vor einer Änderung zu bestätigen. Nicht
   Teil dieses Umfangs.
 - Befund 2 (nur ein System) bleibt offen.
+
+## Stand der Umsetzung (Stufe 1, 2026-12-03)
+
+Umgesetzt: Der Compiler liest die Schnittstelle von `CALL FUNCTION … DESTINATION` aus dem DDIC-Ordner des Projekts, ohne
+Verbindung. Die Regeln stehen in `doc/sprache.md`, 5w (W1 bis W14).
+
+- **Format (Festlegung 1):** abapGit-FUGR-XML `<gruppe>.fugr.xml` mit dem Abschnitt `FUNCTIONS`, wie `fugrgen` ihn schreibt.
+  Kein Quelltext. Die Datei liegt im DDIC-Ordner (`--ddic`). Eine `--source` liefert keine Schnittstellen, weil dort die
+  Funktionsgruppen des Exports liegen (`src/zfg.fugr.xml`).
+- **Leser:** der bestehende `fugr_xml::read_functions`. Er liest nur `FUNCTIONS`, braucht keinen Quelltext und keine
+  `INCLUDES`. Ein eigener, schmaler Leser wäre eine zweite Stelle für dasselbe Format. Der Baustein wird über `FUNCNAME`
+  gesucht; ein Name in zwei Dateien ist ein Fehler.
+- **Typen:** Datenelement (`DTEL`), Struktur (`TABL`) und Tabellentyp (`TTYP`) aus demselben Ordner. Die Zeile von TABLES
+  kommt aus der Struktur (`DBSTRUCT`) oder dem Tabellentyp (`TYP`). Fehlt ein Typ, ist es ein Übersetzungsfehler am Aufruf,
+  mit Typname und fehlender Datei (`expected file dfies.tabl.xml`).
+- **Fallback:** Liegt der Baustein nicht im Ordner, bleibt es beim Lesen über die Destination (`remote_interface`). Der
+  Fall ohne Ordner ist unverändert (`m42_error_rfc_unreachable`).
+- **Vorrang:** Eine Ordner-Schnittstelle gilt ohne Abgleich mit dem System. Ein Typ, den der Compiler nicht abbildet (RAW,
+  FLTP), macht die Schnittstelle dieses Bausteins unbrauchbar, bis er geändert wird.
+
+Testdaten (Aufgabe 3): `tests/acceptance/m52_remote_ddic_offline/ddic/` mit `ddif_fieldinfo.fugr.xml` (DDIF_FIELDINFO_GET) und
+`dfies.tabl.xml`. Die Feldliste von DFIES (49 Komponenten, 37 CHAR, 12 NUMC) ist aus der Meldung des Übersetzers in
+Schritt 1 übernommen (siehe oben), per Skript extrahiert, nicht abgetippt. Die Typnamen der Parameter (`ZRFC_TABNAME`,
+`ZRFC_FIELDNAME`, `ZRFC_LANGU`, `ZRFC_LFIELDNAME`, `ZRFC_FLAG`, `ZRFC_DDOBJTYPE`) sind Testnamen, nicht gemessen. Die Dateien
+der Fehlerfälle sind Kopien mit Abweichungen (`m52_error_*`). Nicht in der Testdatei: `UCLEN` (BYTE, RAW ist nicht
+abbildbar), `LINES_DESCR` (TABLE) und `FIXED_VALUES` (TABLES), weil ihr Typ nicht gemessen ist. Kein Export aus dem System
+und keine Daten aus `libraries/` oder `sample-archives/`.
+
+Akzeptanzfälle: `m52_remote_ddic_offline` (ohne Feature, ohne Destination grün), `m52_error_remote_ddic_row_missing`,
+`m52_error_remote_ddic_row_extra_component`, `m52_error_remote_param_unknown`.
+
+Offen:
+- **Kontrolle gegen das System:** In dieser Umgebung war die Destination nicht erreichbar. Die Meldung des Wrappers war
+  „Parameter ASHOST, GWHOST, MSHOST, WSPORT or TCPPORT is missing“. Das betrifft auch die bestehenden Fälle `m42_*` mit
+  Feature `rfc` (7 von 427). Die Feldliste ist deshalb nicht gegen H20 nachgeprüft. Die Kontrolle ist möglich, sobald die
+  Verbindung steht: Dieselbe Übersetzung ohne Schnittstellendatei liest die Schnittstelle vom System.
+- Echte Typnamen der Parameter (Datenelemente). `UCLEN`, `LINES_DESCR`, `FIXED_VALUES` in die Testdatei aufnehmen, sobald
+  ihr Typ gemessen ist.
+- Ausnahmen des Bausteins werden nicht gegen `EXCEPTIONS` geprüft (wie in FR-023).
+- Stufe 2 (`ddicfetch`, Erzeugung der Ordner-Dateien aus dem System) und Stufe 3 (dynamische Typen zur Laufzeit).
+- Die Regel in `CLAUDE.md` (DDIC-Daten nicht einchecken) ist noch nicht nachgezogen (nicht im Auftrag).

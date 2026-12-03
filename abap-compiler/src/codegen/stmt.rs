@@ -218,8 +218,16 @@ impl<'ctx> Codegen<'ctx> {
                 destination,
                 params,
                 exceptions,
+                interface,
                 line,
-            } => self.emit_call_function_remote(name, destination, params, exceptions, *line),
+            } => self.emit_call_function_remote(
+                name,
+                destination,
+                interface.as_deref(),
+                params,
+                exceptions,
+                *line,
+            ),
             Stmt::RaiseFunction { code, line } => self.emit_raise_function(*code, *line),
             Stmt::ExternalOperation { name, .. } => {
                 let operation = self.lit(name);

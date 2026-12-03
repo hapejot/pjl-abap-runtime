@@ -695,11 +695,27 @@ fn is_ddic_file(name: &str) -> bool {
         || name.ends_with(".ttyp.xml")
 }
 
+/// Ist der Dateiname eine Schnittstelle von Remote-Bausteinen im DDIC-Ordner (`<gruppe>.fugr.xml`, FR-030, Stufe 1)?
+fn is_remote_file(name: &str) -> bool {
+    name.ends_with(".fugr.xml")
+}
+
 /// DDIC-XML-Dateien aus einem Verzeichnis mit Fundstelle (FR-009). Nur die Dateien unmittelbar in diesem
 /// Verzeichnis, sortiert nach Dateiname.
 fn ddic_files_dir(dir: &Path) -> Result<Vec<(String, String)>, String> {
+    xml_files_dir(dir, is_ddic_file)
+}
+
+/// Schnittstellen von Remote-Bausteinen (`*.fugr.xml`) unmittelbar im DDIC-Ordner (`--ddic`, FR-030, Stufe 1). Nur dieser
+/// Ordner: In einer `--source` liegen die Funktionsgruppen des Exports (`src/zfg.fugr.xml`), die keine Remote-Bausteine sind.
+fn remote_files_dir(dir: &Path) -> Result<Vec<(String, String)>, String> {
+    xml_files_dir(dir, is_remote_file)
+}
+
+/// XML-Dateien unmittelbar in einem Verzeichnis, die `keep` annimmt, mit Fundstelle. Sortiert nach Dateiname.
+fn xml_files_dir(dir: &Path, keep: fn(&str) -> bool) -> Result<Vec<(String, String)>, String> {
     let mut files = Vec::new();
-    for path in sorted_files_in(dir, is_ddic_file)? {
+    for path in sorted_files_in(dir, keep)? {
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         files.push((path.to_string_lossy().to_string(), text));
@@ -745,30 +761,36 @@ pub fn load_ddic(zip_path: &Path) -> Result<Ddic, String> {
 pub struct SourceParts {
     pub ddic: Vec<(String, String)>,
     pub globals: Vec<(String, ClassDef)>,
+    /// Schnittstellen von Remote-Bausteinen (`*.fugr.xml`, FR-030, Stufe 1), mit Fundstelle. Nur aus dem DDIC-Ordner
+    /// (`--ddic`), nie aus einer `--source`.
+    pub remote: Vec<(String, String)>,
 }
 
 impl SourceParts {
     /// Alles aus einer Quelle (`--source`): ZIP-Export oder Verzeichnis. Ein Pfad, der kein Verzeichnis ist,
-    /// wird als ZIP gelesen.
+    /// wird als ZIP gelesen. Schnittstellen von Remote-Bausteinen kommen nur über `--ddic`.
     pub fn read(path: &Path) -> Result<Self, String> {
         if path.is_dir() {
             Ok(Self {
                 ddic: ddic_files_dir(path)?,
                 globals: global_files_dir(path)?,
+                remote: Vec::new(),
             })
         } else {
             Ok(Self {
                 ddic: ddic_files_zip(path)?,
                 globals: global_files_zip(path)?,
+                remote: Vec::new(),
             })
         }
     }
 
-    /// Nur die DDIC-Dateien eines Verzeichnisses (`--ddic`).
+    /// Nur die DDIC-Dateien eines Verzeichnisses (`--ddic`), dazu die Schnittstellen der Remote-Bausteine (FR-030).
     pub fn ddic_dir(dir: &Path) -> Result<Self, String> {
         Ok(Self {
             ddic: ddic_files_dir(dir)?,
             globals: Vec::new(),
+            remote: remote_files_dir(dir)?,
         })
     }
 
@@ -777,6 +799,7 @@ impl SourceParts {
         Ok(Self {
             ddic: Vec::new(),
             globals: global_files_dir(dir)?,
+            remote: Vec::new(),
         })
     }
 }
@@ -827,13 +850,33 @@ pub fn merge_sources(parts: Vec<SourceParts>) -> Result<(Ddic, Vec<ClassDef>), S
             claim_key(&mut global_seen, key, index, origin, "Global object")?;
         }
     }
+    // Schnittstellen der Remote-Bausteine (FR-030, Stufe 1): jeder Baustein nur einmal, über alle Quellen. Die Datei
+    // muss lesbar sein, auch wenn der Baustein nie aufgerufen wird (wie bei den übrigen DDIC-Dateien).
+    let mut remote_seen: BTreeMap<String, String> = BTreeMap::new();
+    let mut functions = Vec::new();
+    for part in &parts {
+        for (origin, text) in &part.remote {
+            for function in crate::fugr_xml::read_functions(origin, text)? {
+                let key = function.name.to_uppercase();
+                if let Some(first) = remote_seen.get(&key) {
+                    return Err(format!(
+                        "Remote function module '{key}' is defined more than once: {first} and {origin}"
+                    ));
+                }
+                remote_seen.insert(key, origin.clone());
+                functions.push(function);
+            }
+        }
+    }
     let mut ddic_files = Vec::new();
     let mut globals = Vec::new();
     for part in parts {
         ddic_files.extend(part.ddic);
         globals.extend(part.globals.into_iter().map(|(_, def)| def));
     }
-    Ok((ddic::from_files(&ddic_files), globals))
+    let mut ddic = ddic::from_files(&ddic_files);
+    ddic.functions = functions;
+    Ok((ddic, globals))
 }
 
 #[cfg(test)]
@@ -1213,6 +1256,15 @@ mod source_merge_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Eine `*.fugr.xml`-Datei mit einem Baustein `name` und einem Parameter `IMPORTING p TYPE zn`.
+    fn remote_fugr(name: &str) -> String {
+        format!(
+            "<abapGit><asx:abap xmlns:asx=\"http://www.sap.com/abapxml\"><asx:values><FUNCTIONS><item><FUNCNAME>{name}</FUNCNAME>\
+             <IMPORT><RSIMP><PARAMETER>P</PARAMETER><TYP>ZN</TYP></RSIMP></IMPORT>\
+             </item></FUNCTIONS></asx:values></asx:abap></abapGit>"
+        )
+    }
+
     #[test]
     fn duplicate_inside_one_source_is_not_checked_across_sources() {
         let part = SourceParts {
@@ -1221,6 +1273,7 @@ mod source_merge_tests {
                 ("b/zn.dtel.xml".to_string(), dtel("ZN", "000006")),
             ],
             globals: Vec::new(),
+            remote: Vec::new(),
         };
         assert!(merge_sources(vec![part]).is_ok());
     }
@@ -1230,6 +1283,7 @@ mod source_merge_tests {
         let a = SourceParts {
             ddic: vec![("a/zn.dtel.xml".to_string(), dtel("ZN", "000004"))],
             globals: Vec::new(),
+            remote: Vec::new(),
         };
         let b = SourceParts {
             ddic: vec![(
@@ -1237,8 +1291,55 @@ mod source_merge_tests {
                 "<DD02V><TABNAME>ZN</TABNAME></DD02V>".to_string(),
             )],
             globals: Vec::new(),
+            remote: Vec::new(),
         };
         assert!(merge_sources(vec![a, b]).is_ok());
+    }
+
+    #[test]
+    fn remote_interface_file_of_the_ddic_folder_is_read_into_the_ddic() {
+        let part = SourceParts {
+            remote: vec![("ddic/zf.fugr.xml".to_string(), remote_fugr("RFC_X"))],
+            ..SourceParts::default()
+        };
+        let (ddic, _) = merge_sources(vec![part]).expect("merges");
+        let names: Vec<&str> = ddic.functions.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["RFC_X"]);
+        assert_eq!(ddic.functions[0].params.len(), 1);
+    }
+
+    #[test]
+    fn remote_function_in_two_sources_is_an_error_naming_both() {
+        let a = SourceParts {
+            remote: vec![("a/zf.fugr.xml".to_string(), remote_fugr("RFC_X"))],
+            ..SourceParts::default()
+        };
+        let b = SourceParts {
+            remote: vec![("b/zg.fugr.xml".to_string(), remote_fugr("rfc_x"))],
+            ..SourceParts::default()
+        };
+        let err = merge_sources(vec![a, b]).expect_err("duplicate");
+        assert_eq!(
+            err,
+            "Remote function module 'RFC_X' is defined more than once: a/zf.fugr.xml and b/zg.fugr.xml"
+        );
+    }
+
+    #[test]
+    fn remote_interface_file_with_a_bad_xml_is_an_error_naming_the_file() {
+        let part = SourceParts {
+            remote: vec![("ddic/zf.fugr.xml".to_string(), "<a>\n</b>".to_string())],
+            ..SourceParts::default()
+        };
+        let err = merge_sources(vec![part]).expect_err("bad XML");
+        assert!(err.starts_with("ddic/zf.fugr.xml:2: "), "{err}");
+    }
+
+    #[test]
+    fn fugr_files_are_not_ddic_files_so_a_zip_export_keeps_its_function_groups_out() {
+        assert!(is_remote_file("zf.fugr.xml"));
+        assert!(!is_ddic_file("zf.fugr.xml"));
+        assert!(!is_remote_file("zn.dtel.xml"));
     }
 
     #[test]
