@@ -61,9 +61,10 @@ impl Layout {
         self.width
     }
 
-    /// Feld mit diesem Namen (Kleinbuchstaben), falls vorhanden.
+    /// Feld mit diesem Namen, falls vorhanden. Groß- und Kleinschreibung spielt keine Rolle (wie bei `resolve`).
     pub fn field(&self, name: &str) -> Option<&LayoutField> {
-        self.fields.iter().find(|f| f.name == name)
+        let key = name.to_lowercase();
+        self.fields.iter().find(|f| f.name == key)
     }
 
     /// Initialwert der Struktur als Text: die Initialwerte der Felder hintereinander. Ein Feld ohne Textwert
@@ -289,6 +290,18 @@ mod tests {
         .unwrap();
         // CHAR 2 leer (2 Leerzeichen), NUM 3 mit Nullen (000), DATE 00000000 (8 Nullen)
         assert_eq!(layout.initial_text().unwrap(), "  00000000000");
+    }
+
+    #[test]
+    fn field_is_found_by_name_without_regard_to_case() {
+        let layout = Layout::from_fields(fields(&[
+            ("a", AbapType::Char(2)),
+            ("menge", AbapType::Int4),
+        ]))
+        .unwrap();
+        let menge = layout.field("MENGE").expect("field exists");
+        assert_eq!((menge.offset, menge.width), (2, 10));
+        assert!(layout.field("fehlt").is_none());
     }
 
     #[test]

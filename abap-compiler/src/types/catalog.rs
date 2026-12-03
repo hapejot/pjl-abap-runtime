@@ -52,6 +52,25 @@ impl<S: TypeSource> TypeCatalog<S> {
         Ok(ty)
     }
 
+    /// Layout einer Struktur: Felder mit Name, Typ und Versatz in Zeichen. Ein Name, der keine Struktur ist (Element,
+    /// Tabelle), ergibt `TypeError::WrongKind`.
+    pub fn layout_of(&self, name: &str) -> Result<Layout, TypeError> {
+        match self.resolve(name)? {
+            AbapType::Struct(layout) => Ok(layout),
+            other => Err(wrong_kind(name, "a structure", &other)),
+        }
+    }
+
+    /// Zeilentyp eines Namens: bei einer Tabelle der Zeilentyp, bei einer Struktur die Struktur selbst (eine Zeile ist
+    /// eine flache Struktur). Andere Typen ergeben `TypeError::WrongKind`.
+    pub fn row_type(&self, name: &str) -> Result<AbapType, TypeError> {
+        match self.resolve(name)? {
+            AbapType::Table(row) => Ok(*row),
+            ty @ AbapType::Struct(_) => Ok(ty),
+            other => Err(wrong_kind(name, "a table or a structure", &other)),
+        }
+    }
+
     /// Baut den Typ aus der Rohbeschreibung. Der Name ist schon in Kleinbuchstaben und steht auf dem Stapel.
     fn build(&self, key: &str) -> Result<AbapType, TypeError> {
         let raw = self
@@ -77,6 +96,15 @@ impl<S: TypeSource> TypeCatalog<S> {
                 reason,
             }),
         }
+    }
+}
+
+/// Fehler für einen Namen, der nicht die verlangte Art hat.
+fn wrong_kind(name: &str, expected: &str, found: &AbapType) -> TypeError {
+    TypeError::WrongKind {
+        name: name.to_lowercase(),
+        expected: expected.into(),
+        found: found.describe(),
     }
 }
 
@@ -388,6 +416,82 @@ mod tests {
             catalog.resolve("zt").unwrap_err(),
             TypeError::NotFlat {
                 component: "txt".into()
+            }
+        );
+    }
+
+    #[test]
+    fn layout_of_returns_the_layout_of_a_structure() {
+        let catalog = TypeCatalog::new(FakeSource::new(vec![(
+            "zt",
+            RawType::Struct(vec![
+                ("a".into(), DdicType::Char(2)),
+                ("b".into(), DdicType::Int),
+            ]),
+        )]));
+        let layout = catalog.layout_of("ZT").unwrap();
+        assert_eq!(layout.field("b").unwrap().offset, 2);
+        assert_eq!(layout.width(), 12);
+    }
+
+    #[test]
+    fn layout_of_an_element_is_a_wrong_kind() {
+        let catalog =
+            TypeCatalog::new(FakeSource::new(vec![("ze_nr", element(DdicType::Numc(4)))]));
+        assert_eq!(
+            catalog.layout_of("ze_nr").unwrap_err(),
+            TypeError::WrongKind {
+                name: "ze_nr".into(),
+                expected: "a structure".into(),
+                found: "NUM(4)".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn layout_of_a_table_is_a_wrong_kind() {
+        let catalog = TypeCatalog::new(FakeSource::new(vec![
+            ("ztt", RawType::TableType { row: "zt".into() }),
+            ("zt", RawType::Struct(vec![("a".into(), DdicType::Char(1))])),
+        ]));
+        assert!(matches!(
+            catalog.layout_of("ztt").unwrap_err(),
+            TypeError::WrongKind { name, expected, .. } if name == "ztt" && expected == "a structure"
+        ));
+    }
+
+    #[test]
+    fn row_type_of_a_table_is_its_row_structure() {
+        let catalog = TypeCatalog::new(FakeSource::new(vec![
+            ("ztt", RawType::TableType { row: "zt".into() }),
+            ("zt", RawType::Struct(vec![("a".into(), DdicType::Char(1))])),
+        ]));
+        let row = catalog.row_type("ztt").unwrap();
+        assert!(matches!(&row, AbapType::Struct(l) if l.width() == 1));
+        assert_eq!(row, catalog.resolve("zt").unwrap());
+    }
+
+    #[test]
+    fn row_type_of_a_structure_is_the_structure_itself() {
+        let catalog = TypeCatalog::new(FakeSource::new(vec![(
+            "zt",
+            RawType::Struct(vec![("a".into(), DdicType::Char(1))]),
+        )]));
+        assert_eq!(
+            catalog.row_type("zt").unwrap(),
+            catalog.resolve("zt").unwrap()
+        );
+    }
+
+    #[test]
+    fn row_type_of_an_element_is_a_wrong_kind() {
+        let catalog = TypeCatalog::new(FakeSource::new(vec![("ze", element(DdicType::Char(2)))]));
+        assert_eq!(
+            catalog.row_type("ze").unwrap_err(),
+            TypeError::WrongKind {
+                name: "ze".into(),
+                expected: "a table or a structure".into(),
+                found: "CHAR(2)".into(),
             }
         );
     }

@@ -19,6 +19,13 @@ pub enum TypeError {
     NotDigits { target: String, value: String },
     /// Ein Kürzen würde ein UTF-16-Surrogatpaar teilen.
     SplitSurrogate { target: String },
+    /// Der Name ist ein Typ, aber von der falschen Art (z. B. Layout einer Tabelle oder Zeilentyp eines Elements).
+    /// `expected` und `found` sind Beschreibungen der Art, z. B. `a structure` und `NUM(4)`.
+    WrongKind {
+        name: String,
+        expected: String,
+        found: String,
+    },
     /// Die Quelle konnte einen Namen nicht lesen (z. B. Verbindungsfehler eines späteren Systemzugriffs).
     Source { name: String, message: String },
 }
@@ -52,6 +59,11 @@ impl fmt::Display for TypeError {
                 f,
                 "value would be cut inside a UTF-16 surrogate pair when fitted into {target}"
             ),
+            TypeError::WrongKind {
+                name,
+                expected,
+                found,
+            } => write!(f, "type '{name}' is {found}, expected {expected}"),
             TypeError::Source { name, message } => {
                 write!(f, "reading type '{name}' failed: {message}")
             }
@@ -74,6 +86,19 @@ mod tests {
         assert_eq!(
             e.to_string(),
             "unknown type 'zfehlt': expected zfehlt.dtel.xml, zfehlt.tabl.xml, zfehlt.ttyp.xml or zfehlt.doma.xml"
+        );
+    }
+
+    #[test]
+    fn wrong_kind_message_names_the_found_and_the_expected_kind() {
+        let e = TypeError::WrongKind {
+            name: "ze_nr".into(),
+            expected: "a structure".into(),
+            found: "NUM(4)".into(),
+        };
+        assert_eq!(
+            e.to_string(),
+            "type 'ze_nr' is NUM(4), expected a structure"
         );
     }
 

@@ -73,7 +73,7 @@ Festlegung 1 und braucht die Zustimmung des Nutzers.
 
 - **A1 Längen in Bytes.** Zeichenarten (Char, Num, Date, Time) haben 2 Byte je Zeichen (UTF-16). Int1, Int2, Int4, Int8 haben
   ihre Binärgröße (1, 2, 4, 8 Byte). Dec hat die Bytezahl aus dem DDIC (`INTLEN`). Überholt: Seit der Umsetzung nach der
-  Messung ist die Bytezahl von DEC aus der Ziffernzahl abgeleitet (`dec_bytes`), nicht aus `INTLEN`.
+  Messung ist die Bytezahl von DEC aus der Ziffernzahl abgeleitet (`dec_bytes`), nicht aus `INTLEN`. Überholt durch die Festlegung vom 2026-12-03: Bytelängen entfallen.
 - **A2 Dec ohne Zeichenlänge.** `DdicType::Packed` enthält nur Bytezahl und Nachkommastellen, nicht die Ziffernzahl (`LENG`).
   Die Ziffernzahl ist aus `INTLEN` nicht eindeutig rekonstruierbar (LENG 10 und 11 ergeben beide 6 Byte). Deshalb trägt
   `AbapType::Dec` die Bytezahl und die Nachkommastellen, nicht die Länge in Ziffern. Abweichung vom Auftrag, siehe offene Punkte.
@@ -122,7 +122,8 @@ Die Prüfung erfolgt über Unit-Tests in `abap-compiler/src/types/` (`#[cfg(test
   so verfährt, ist nicht belegt.
 - **O7 Verdrahtung:** Übersetzung, RFC (`rfc.rs`), Dateiadapter (`abap-rt/src/sql/`) und Laufzeit nutzen das Modul noch nicht.
   Die Doppelung mit `abap-rt` bleibt bis Stufe 3 bestehen.
-- **O8 Stand der Feldlängen:** Die Bytes je Typ sind Annahmen (A1). Ein Abgleich mit der Doku des Datentyps steht aus.
+- **O8 Stand der Feldlängen:** Die Bytes je Typ (A1) entfallen seit der Festlegung vom 2026-12-03. Offen bleiben die Längen von
+  INT1, INT2 und INT8 in Zeichen. Ein Abgleich mit der Doku des Datentyps steht aus.
 
 ## Umsetzung nach der Messung (2026-12-03)
 
@@ -152,12 +153,26 @@ mehr, wo sie hier abweicht. Der Messabschnitt darunter ist unverändert.
 | Aussage | Status |
 |---|---|
 | Versätze für Strukturen in Zeichen, aus den physischen Längen (Stellen für DEC und INT4) | Arbeitshypothese (Annahme), nicht belegt. Bytes oder Zeichen für Datei und RFC offen (O2). |
-| Bytelänge DEC = LENG / 2 + 1, aus der Ziffernzahl abgeleitet | gestützt (91 Messzeilen mit INTLEN = LENG / 2 + 1), nicht belegt |
+| Bytelänge DEC = LENG / 2 + 1, aus der Ziffernzahl abgeleitet | gestützt (91 Messzeilen mit INTLEN = LENG / 2 + 1), nicht belegt. Entfällt seit der Festlegung vom 2026-12-03. |
 | LENG bei DEC zählt alle Ziffern einschließlich Nachkommastellen | gestützt, nicht belegt (Annahme zur LENG-Bedeutung, wie in der Messung) |
 | INT4 hat 10 Stellen als feste Breite | gemessen (13 von 13), als feste Breite übernommen. Doku-Konvention nicht belegt. |
 | Initialwert eines Strings ist leer, Einpassen kürzt nicht | ABAP-Standard nach Kenntnis, nicht gegen sap-specialist oder ABAP-Doku geprüft |
 
-Offen bleiben O3 (Domänen), O4 (Namensgleichheit), O7 (Verdrahtung) und O8 (Feldlängen in Bytes, INT1, INT2, INT8).
+Offen bleiben O3 (Domänen), O4 (Namensgleichheit), O7 (Verdrahtung) und O8 (Feldlängen von INT1, INT2, INT8).
+
+## Festlegung zu Bytelängen (2026-12-03, Annahme entfällt)
+
+Die Übergabe an den RFC-Wrapper erfolgt als Text. Der SDK kodiert die gepackte Darstellung selbst. Dateien und Akzeptanzfälle
+nutzen Text ebenfalls. Das Modul braucht deshalb keine Bytelängen. Umgesetzt:
+
+- Entfernt: `AbapType::byte_len()`, `dec_bytes()`, die Summe der Bytes einer Struktur und die Tests dazu (Bytezahl je Typ,
+  Messpaare von `dec_bytes`).
+- Bleibt: Länge in Zeichen und Stellen (`AbapType::char_len()`, `Layout`). Die Ziffernzahl von DEC (LENG) ist die physische Länge.
+- Überholt: A1 (Längen in Bytes), die Bytelänge von DEC in der Tabelle „Annahmen dieser Umsetzung“, die Bytes in O8 und der
+  Teil der Stufe-1-Beschreibung, der „Längen (Zeichen, Bytes)“ nennt.
+- Unverändert: Messung Schritt C und die Annahmen zu LENG. Die Messwerte zu INTLEN bleiben als Messergebnis stehen.
+- Offen: Ob die Übergabe an den RFC-Wrapper in Zeichen aus dem Layout genügt, wird bei der Verdrahtung (O2, Stufe 2) geprüft.
+  Ob OFFSET in DFIES Bytes oder Zeichen meint, ist nicht gemessen.
 
 ## Messung Schritt C (2026-12-03)
 

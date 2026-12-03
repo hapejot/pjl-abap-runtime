@@ -10,13 +10,6 @@ use super::{Layout, TypeError};
 /// INT4-Feldern (LENG 10, INTLEN 4). Eine feste Eigenschaft des eingebauten Typs, keine Angabe aus der Quelle.
 pub const INT4_DIGITS: usize = 10;
 
-/// Bytezahl der gepackten Darstellung einer DEC-Zahl mit `digits` Ziffern: `digits / 2 + 1` (Ziffern, je zwei in
-/// einem Byte, plus ein Halbbyte für das Vorzeichen). Die Regel stützt sich auf die Messung (91 DEC-Felder mit
-/// INTLEN = LENG / 2 + 1). Sie ist nicht aus der SAP-Doku belegt (FR-031, Annahme).
-pub fn dec_bytes(digits: usize) -> usize {
-    digits / 2 + 1
-}
-
 /// Ein aufgelöster ABAP-Typ.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AbapType {
@@ -28,16 +21,16 @@ pub enum AbapType {
     Date,
     /// Uhrzeit (TIMS), 6 Zeichen
     Time,
-    /// 1-Byte-Ganzzahl (INT1)
+    /// Ganzzahl (INT1)
     Int1,
-    /// 2-Byte-Ganzzahl (INT2)
+    /// Ganzzahl (INT2)
     Int2,
-    /// 4-Byte-Ganzzahl (INT4, Typ `i`)
+    /// Ganzzahl (INT4, Typ `i`)
     Int4,
-    /// 8-Byte-Ganzzahl (INT8)
+    /// Ganzzahl (INT8)
     Int8,
-    /// Gepackte Dezimalzahl: Ziffernzahl (LENG, einschließlich Nachkommastellen) und Nachkommastellen. Die Bytezahl
-    /// ist daraus abgeleitet (`dec_bytes`), nicht aus der Quelle (FR-031, Entscheidung A).
+    /// Gepackte Dezimalzahl: Ziffernzahl (LENG, einschließlich Nachkommastellen) und Nachkommastellen. Die Ziffernzahl
+    /// ist die physische Länge (FR-031, Entscheidung A).
     Dec { digits: usize, scale: usize },
     /// Zeichenkette variabler Länge (STRG). Keine feste Größe: das Einpassen kürzt nicht (FR-031, Festlegung 5).
     Str,
@@ -85,22 +78,6 @@ impl AbapType {
             AbapType::Dec { digits, .. } => Some(*digits),
             AbapType::Struct(l) => Some(l.width()),
             _ => None,
-        }
-    }
-
-    /// Länge in Bytes. Zeichenarten zählen 2 Byte je Zeichen (UTF-16). Ganzzahlen haben ihre Binärgröße, gepackte
-    /// Zahlen die aus der Ziffernzahl abgeleitete Bytezahl (`dec_bytes`). Eine Struktur ist die Summe ihrer
-    /// Komponenten. `None` für Strings und Tabellen.
-    pub fn byte_len(&self) -> Option<usize> {
-        match self {
-            AbapType::Int1 => Some(1),
-            AbapType::Int2 => Some(2),
-            AbapType::Int4 => Some(4),
-            AbapType::Int8 => Some(8),
-            AbapType::Dec { digits, .. } => Some(dec_bytes(*digits)),
-            AbapType::Struct(l) => l.fields().iter().map(|f| f.ty.byte_len()).sum(),
-            AbapType::Str | AbapType::Table(_) => None,
-            other => other.char_len().map(|n| 2 * n),
         }
     }
 
@@ -199,27 +176,17 @@ mod tests {
     }
 
     #[test]
-    fn character_lengths_are_in_characters_and_bytes_in_utf16() {
+    fn character_lengths_are_the_declared_lengths() {
         assert_eq!(AbapType::Char(3).char_len(), Some(3));
-        assert_eq!(AbapType::Char(3).byte_len(), Some(6));
-        assert_eq!(AbapType::Num(4).byte_len(), Some(8));
+        assert_eq!(AbapType::Num(4).char_len(), Some(4));
         assert_eq!(AbapType::Date.char_len(), Some(8));
-        assert_eq!(AbapType::Time.byte_len(), Some(12));
-    }
-
-    #[test]
-    fn integer_lengths_are_binary_sizes() {
-        assert_eq!(AbapType::Int1.byte_len(), Some(1));
-        assert_eq!(AbapType::Int2.byte_len(), Some(2));
-        assert_eq!(AbapType::Int4.byte_len(), Some(4));
-        assert_eq!(AbapType::Int8.byte_len(), Some(8));
+        assert_eq!(AbapType::Time.char_len(), Some(6));
     }
 
     #[test]
     fn int4_is_ten_digits_wide_whatever_the_source_says() {
         assert_eq!(INT4_DIGITS, 10);
         assert_eq!(AbapType::Int4.char_len(), Some(10));
-        assert_eq!(AbapType::Int4.byte_len(), Some(4));
     }
 
     #[test]
@@ -230,31 +197,13 @@ mod tests {
     }
 
     #[test]
-    fn packed_length_is_the_digit_count_and_bytes_are_derived() {
+    fn packed_length_is_the_digit_count() {
         let dec = AbapType::Dec {
             digits: 11,
             scale: 2,
         };
         assert_eq!(dec.char_len(), Some(11));
-        assert_eq!(dec.byte_len(), Some(6));
         assert_eq!(dec.describe(), "DEC(11, 2)");
-    }
-
-    #[test]
-    fn packed_byte_count_matches_the_measured_pairs() {
-        // Paare (LENG, INTLEN) aus der Messtabelle in FR-031 (Messung Schritt C, H20). Nur gemessene Werte.
-        for (digits, bytes) in [
-            (1, 1),
-            (3, 2),
-            (4, 3),
-            (5, 3),
-            (11, 6),
-            (15, 8),
-            (21, 11),
-            (28, 15),
-        ] {
-            assert_eq!(dec_bytes(digits), bytes, "LENG {digits}");
-        }
     }
 
     #[test]
@@ -270,14 +219,11 @@ mod tests {
         assert_ne!(ten, eleven);
         assert_eq!(ten.char_len(), Some(10));
         assert_eq!(eleven.char_len(), Some(11));
-        // Beide ergeben 6 Bytes, der Unterschied liegt in der Ziffernzahl.
-        assert_eq!(ten.byte_len(), eleven.byte_len());
     }
 
     #[test]
     fn string_has_no_fixed_length() {
         assert_eq!(AbapType::Str.char_len(), None);
-        assert_eq!(AbapType::Str.byte_len(), None);
         assert_eq!(text(AbapType::Str.initial().unwrap()), "");
     }
 
