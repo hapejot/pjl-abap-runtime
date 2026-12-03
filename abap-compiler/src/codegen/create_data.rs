@@ -5,6 +5,9 @@
 //! Typ. So gelten die Umwandlungsregeln des Codegens auch für dynamisch angelegte Daten.
 
 use super::*;
+use abap_rt::dynamic::{
+    KIND_CHAR, KIND_DATE, KIND_DEC, KIND_INT, KIND_NUM, KIND_STRING, KIND_TIME,
+};
 use abap_rt::typeinfo::{Component, TypeDesc};
 
 /// Rückgabecodes von `abap_rt_dyn_component` (siehe `abap_rt::dynamic`).
@@ -42,6 +45,26 @@ impl Branches {
         }
     }
 }
+
+/// Lesart eines Laufzeit-Datenobjekts, dessen Typ das Programm nicht kennt (FR-032, Stufe 2).
+#[derive(Clone, Copy, Debug)]
+enum ReadMode {
+    /// `i`: die Bytes direkt
+    Int,
+    /// Zahl über `abap_rt_dyn_to_dec` (Text muss eine Zahl sein)
+    Dec,
+    /// String über `abap_rt_dyn_to_str`
+    Str,
+}
+
+/// Arten des Laufzeit-Tags und ihre Lesarten in der Reihenfolge der Versuche. Text wird zuerst als String gelesen,
+/// als Zahl nur, wenn die Anweisung mit einem String nicht übersetzbar ist (zum Beispiel `<c> + 1`).
+const GENERIC_GROUPS: &[(&[i32], &[ReadMode])] = &[
+    (&[KIND_INT], &[ReadMode::Int, ReadMode::Dec, ReadMode::Str]),
+    (&[KIND_DEC], &[ReadMode::Dec, ReadMode::Str]),
+    (&[KIND_CHAR, KIND_NUM], &[ReadMode::Str, ReadMode::Dec]),
+    (&[KIND_DATE, KIND_TIME, KIND_STRING], &[ReadMode::Str]),
+];
 
 /// Name einer Konstante aus einem Typ: nur Buchstaben, Ziffern und `_`.
 fn shape_name(ty: Ty) -> String {
@@ -395,7 +418,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_int_compare(IntPredicate::EQ, t, w, "spec_eq"),
             )?;
-            self.emit_typed_branch(structure, ty, s, eq, tag, end, &mut branches)?;
+            self.emit_typed_branch(structure, ty, s, eq, tag, end, &mut branches, None)?;
         }
         self.call_void(self.rt.type_mismatch, &[])?;
         llvm(self.builder.build_unreachable())?;
@@ -544,10 +567,44 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// Übersetzungsversuch in eigenen Blöcken, ausgehend vom leeren Block `hit`. Erfolg: Sprung nach `end`, Ergebnis
+    /// `None`. Fehler: Der Versuch wird zurückgenommen, der Builder steht wieder am Ende des leeren Blocks `hit`, das
+    /// Ergebnis ist der erste Fehler.
+    fn attempt(
+        &mut self,
+        hit: BasicBlock<'ctx>,
+        end: BasicBlock<'ctx>,
+        build: &mut dyn FnMut(&mut Self) -> CResult<()>,
+    ) -> CResult<Option<CompileError>> {
+        let function = hit.get_parent().ok_or_else(|| CompileError {
+            line: 0,
+            message: "internal error: no current function".into(),
+        })?;
+        let snapshot = self.snapshot();
+        let body = self.new_block("fs_spec_body")?;
+        self.builder.position_at_end(hit);
+        let enter = llvm(self.builder.build_unconditional_branch(body))?;
+        self.builder.position_at_end(body);
+        let result = build(self);
+        let collected = self.errors.get(snapshot.errors).cloned();
+        match result.err().or(collected) {
+            None => {
+                self.br_if_open(end)?;
+                Ok(None)
+            }
+            Some(error) => {
+                self.discard(snapshot, function)?;
+                enter.erase_from_basic_block();
+                self.builder.position_at_end(hit);
+                Ok(Some(error))
+            }
+        }
+    }
+
     /// Ein Zweig einer Anweisung mit Feldsymbol ohne festen Typ: Bei `condition` läuft die Anweisung mit dem Typ `ty`.
     /// Die Anweisung entsteht in eigenen Blöcken. Ist sie für diesen Typ nicht übersetzbar, wird der Zweig
-    /// zurückgenommen und endet zur Laufzeit mit einem Fehler (`abap_rt_dyn_unsupported`). Danach steht der Builder im
-    /// Block für den nächsten Zweig.
+    /// zurückgenommen; zur Laufzeit geht es dann in `fallback` weiter, ohne `fallback` endet er mit einem Fehler
+    /// (`abap_rt_dyn_unsupported`). Danach steht der Builder im Block für den nächsten Zweig.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_typed_branch(
         &mut self,
@@ -558,42 +615,177 @@ impl<'ctx> Codegen<'ctx> {
         tag: PointerValue<'ctx>,
         end: BasicBlock<'ctx>,
         branches: &mut Branches,
+        fallback: Option<BasicBlock<'ctx>>,
     ) -> CResult<()> {
-        let function = self
-            .builder
-            .get_insert_block()
-            .and_then(|b| b.get_parent())
-            .ok_or_else(|| CompileError {
-                line: 0,
-                message: "internal error: no current function".into(),
-            })?;
         let hit = self.new_block("fs_spec_hit")?;
         let next = self.new_block("fs_spec_next")?;
         llvm(self.builder.build_conditional_branch(condition, hit, next))?;
-        let snapshot = self.snapshot();
-        let body = self.new_block("fs_spec_body")?;
-        self.builder.position_at_end(hit);
-        let enter = llvm(self.builder.build_unconditional_branch(body))?;
-        self.builder.position_at_end(body);
-        self.fs_override.insert(name.to_string(), ty);
-        let result = self.emit_stmt_plain(s);
-        self.fs_override.remove(name);
-        let collected = self.errors.get(snapshot.errors).cloned();
-        match result.err().or(collected) {
-            None => {
-                self.br_if_open(end)?;
-                branches.succeeded = true;
-            }
+        let failed = self.attempt(hit, end, &mut |cg| {
+            cg.fs_override.insert(name.to_string(), ty);
+            let result = cg.emit_stmt_plain(s);
+            cg.fs_override.remove(name);
+            result
+        })?;
+        match failed {
+            None => branches.succeeded = true,
             Some(error) => {
-                self.discard(snapshot, function)?;
-                enter.erase_from_basic_block();
-                self.builder.position_at_end(hit);
-                self.call_void(self.rt.dyn_unsupported, &[tag.into()])?;
-                llvm(self.builder.build_unreachable())?;
+                match fallback {
+                    Some(block) => {
+                        llvm(self.builder.build_unconditional_branch(block))?;
+                    }
+                    None => {
+                        self.call_void(self.rt.dyn_unsupported, &[tag.into()])?;
+                        llvm(self.builder.build_unreachable())?;
+                    }
+                }
                 branches.first_error.get_or_insert(error);
             }
         }
         self.builder.position_at_end(next);
+        Ok(())
+    }
+
+    /// Wert eines Laufzeit-Datenobjekts für `eval`, gelesen nach `mode`.
+    fn dyn_read(
+        &mut self,
+        mode: ReadMode,
+        data: PointerValue<'ctx>,
+        tag: PointerValue<'ctx>,
+    ) -> CResult<Val<'ctx>> {
+        Ok(match mode {
+            ReadMode::Int => Val::Int(
+                llvm(self.builder.build_load(self.i32t, data, "dyn_int"))?.into_int_value(),
+            ),
+            ReadMode::Dec => {
+                Val::Dec(self.call_ptr(self.rt.dyn_to_dec, &[data.into(), tag.into()])?)
+            }
+            ReadMode::Str => {
+                Val::Str(self.call_ptr(self.rt.dyn_to_str, &[data.into(), tag.into()])?)
+            }
+        })
+    }
+
+    /// Zuweisung an ein Laufzeit-Datenobjekt nach den Umwandlungsregeln der Laufzeit.
+    fn dyn_store(
+        &mut self,
+        data: PointerValue<'ctx>,
+        tag: PointerValue<'ctx>,
+        value: Val<'ctx>,
+        line: usize,
+    ) -> CResult<()> {
+        match value {
+            Val::Int(i) => {
+                self.call_void(self.rt.dyn_store_int, &[data.into(), tag.into(), i.into()])
+            }
+            Val::Dec(h) => {
+                self.call_void(self.rt.dyn_store_dec, &[data.into(), tag.into(), h.into()])
+            }
+            Val::Str(h) => {
+                self.call_void(self.rt.dyn_store_str, &[data.into(), tag.into(), h.into()])
+            }
+            Val::Chars(p, n) => self.call_void(
+                self.rt.dyn_store_chars,
+                &[data.into(), tag.into(), p.into(), self.len(n).into()],
+            ),
+            _ => err(
+                line,
+                "Only elementary values can be assigned to data created by CREATE DATA",
+            ),
+        }
+    }
+
+    /// Anweisung für ein Laufzeit-Tag ohne gleichen Typ im Programm. Das Feldsymbol wird vorab nach `mode` gelesen
+    /// (`fs_values`); eine Zuweisung an das Feldsymbol schreibt über die Laufzeit. Eine reine Zuweisung, deren Wert das
+    /// Feldsymbol nicht liest, liest es nicht vorab.
+    fn emit_generic_stmt(
+        &mut self,
+        name: &str,
+        s: &Stmt,
+        mode: ReadMode,
+        data: PointerValue<'ctx>,
+        tag: PointerValue<'ctx>,
+    ) -> CResult<()> {
+        let mention = format!("\"{name}\"");
+        let assign = match s {
+            Stmt::Assign {
+                target: Target::Var(v),
+                value,
+                line,
+            } if v == name => Some((value, *line)),
+            _ => None,
+        };
+        let reads = assign.is_none_or(|(value, _)| format!("{value:?}").contains(&mention));
+        if reads {
+            let value = self.dyn_read(mode, data, tag)?;
+            self.fs_values.insert(name.to_string(), value);
+        }
+        let result = match assign {
+            Some((value, line)) => self
+                .eval(value, line)
+                .and_then(|v| self.dyn_store(data, tag, v, line)),
+            None => self.emit_stmt_plain(s),
+        };
+        self.fs_values.remove(name);
+        result
+    }
+
+    /// Zweige nach der Art des Laufzeit-Tags. Je Art werden die Lesarten der Reihe nach versucht (zur
+    /// Übersetzungszeit); die erste übersetzbare gilt. Schleifen, die ihre Bedingung wiederholt prüfen, sind
+    /// ausgenommen: Der vorab gelesene Wert wäre dort veraltet.
+    fn emit_generic_branches(
+        &mut self,
+        name: &str,
+        s: &Stmt,
+        data: PointerValue<'ctx>,
+        tag: PointerValue<'ctx>,
+        end: BasicBlock<'ctx>,
+        branches: &mut Branches,
+    ) -> CResult<()> {
+        if !matches!(
+            s,
+            Stmt::While { .. } | Stmt::Loop { .. } | Stmt::SqlLoop { .. }
+        ) {
+            let kind = self.call_int(self.rt.dyn_kind, &[tag.into()])?;
+            for (kinds, modes) in GENERIC_GROUPS {
+                let mut condition = self.ctx.bool_type().const_zero();
+                for k in *kinds {
+                    let eq = llvm(self.builder.build_int_compare(
+                        IntPredicate::EQ,
+                        kind,
+                        self.i32t.const_int(*k as u64, true),
+                        "dyn_kind_eq",
+                    ))?;
+                    condition = llvm(self.builder.build_or(condition, eq, "dyn_kind_any"))?;
+                }
+                let hit = self.new_block("dyn_generic_hit")?;
+                let next = self.new_block("dyn_generic_next")?;
+                llvm(self.builder.build_conditional_branch(condition, hit, next))?;
+                let mut done = false;
+                for mode in *modes {
+                    let failed = self.attempt(hit, end, &mut |cg| {
+                        cg.emit_generic_stmt(name, s, *mode, data, tag)
+                    })?;
+                    match failed {
+                        None => {
+                            done = true;
+                            break;
+                        }
+                        Some(error) => {
+                            branches.first_error.get_or_insert(error);
+                        }
+                    }
+                }
+                if done {
+                    branches.succeeded = true;
+                } else {
+                    self.call_void(self.rt.dyn_unsupported, &[tag.into()])?;
+                    llvm(self.builder.build_unreachable())?;
+                }
+                self.builder.position_at_end(next);
+            }
+        }
+        self.call_void(self.rt.dyn_unsupported, &[tag.into()])?;
+        llvm(self.builder.build_unreachable())?;
         Ok(())
     }
 
@@ -608,12 +800,16 @@ impl<'ctx> Codegen<'ctx> {
         end: BasicBlock<'ctx>,
         branches: &mut Branches,
     ) -> CResult<()> {
+        // Ist die Anweisung für einen Typ gleichen Aufbaus nicht übersetzbar, gelten die Regeln der Laufzeit
+        let generic = self.new_block("dyn_generic")?;
         for ty in self.dyn_candidates.clone() {
             let Some(same) = self.tag_matches(tag, ty)? else {
                 continue;
             };
-            self.emit_typed_branch(name, ty, s, same, tag, end, branches)?;
+            self.emit_typed_branch(name, ty, s, same, tag, end, branches, Some(generic))?;
         }
+        llvm(self.builder.build_unconditional_branch(generic))?;
+        self.builder.position_at_end(generic);
         let symbol = self.var(name, 0)?.clone();
         let data =
             llvm(self.builder.build_load(self.ptrt, symbol.slot, "dyn_data"))?.into_pointer_value();
@@ -641,10 +837,7 @@ impl<'ctx> Codegen<'ctx> {
                 llvm(self.builder.build_unconditional_branch(end))?;
                 branches.succeeded = true;
             }
-            _ => {
-                self.call_void(self.rt.dyn_unsupported, &[tag.into()])?;
-                llvm(self.builder.build_unreachable())?;
-            }
+            _ => self.emit_generic_branches(name, s, data, tag, end, branches)?,
         }
         Ok(())
     }

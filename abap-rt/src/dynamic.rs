@@ -20,6 +20,7 @@ use std::io::Write;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::decimal::Dec;
+use crate::dyn_convert;
 use crate::typeinfo::{self, TypeDesc};
 use crate::{RtStr, BLANK};
 
@@ -515,6 +516,97 @@ pub unsafe extern "C" fn abap_rt_dyn_unsupported(tag: *const u8) -> ! {
         )),
         None => crate::abap_rt_type_mismatch(),
     }
+}
+
+/// Wert eines Laufzeit-Datenobjekts für die Umwandlungsregeln (`dyn_convert`). Ein Tag des Codegens ist ein
+/// Typkonflikt.
+unsafe fn source(data: *const u8, tag: *const u8) -> dyn_convert::Value {
+    let Some(desc) = runtime_tag(tag) else {
+        crate::abap_rt_type_mismatch();
+    };
+    dyn_convert::read(data, &desc.desc).unwrap_or_else(|reason| fail(&reason))
+}
+
+/// Schreibt `value` nach den Umwandlungsregeln in das Laufzeit-Datenobjekt.
+unsafe fn store(data: *mut u8, tag: *const u8, value: &dyn_convert::Value) {
+    let Some(desc) = runtime_tag(tag) else {
+        crate::abap_rt_type_mismatch();
+    };
+    if let Err(reason) = dyn_convert::write(data, &desc.desc, value) {
+        fail(&reason)
+    }
+}
+
+/// Lesen als String nach der Regel für das Ziel `string` (Feld `c` ohne nachgestellte Leerzeichen).
+///
+/// # Safety
+/// `data` zeigt auf das Datenobjekt zum Tag (siehe `runtime_tag`).
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_dyn_to_str(data: *const u8, tag: *const u8) -> *mut RtStr {
+    let units = dyn_convert::to_str(&source(data, tag));
+    Box::into_raw(Box::new(RtStr { data: units }))
+}
+
+/// Lesen als Dezimalzahl (Handle, freigegeben mit der Marke der Anweisung). Text muss eine Zahl sein, sonst
+/// Laufzeitfehler.
+///
+/// # Safety
+/// `data` zeigt auf das Datenobjekt zum Tag (siehe `runtime_tag`).
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_dyn_to_dec(data: *const u8, tag: *const u8) -> *mut Dec {
+    match dyn_convert::number(&source(data, tag)) {
+        Ok(value) => crate::decimal::handle(value),
+        Err(reason) => fail(&reason),
+    }
+}
+
+/// Zuweisung einer ganzen Zahl an ein Laufzeit-Datenobjekt.
+///
+/// # Safety
+/// `data` zeigt auf das Datenobjekt zum Tag (siehe `runtime_tag`).
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_dyn_store_int(data: *mut u8, tag: *const u8, value: i32) {
+    store(data, tag, &dyn_convert::Value::Int(value));
+}
+
+/// Zuweisung einer Dezimalzahl (Handle) an ein Laufzeit-Datenobjekt.
+///
+/// # Safety
+/// `data` zeigt auf das Datenobjekt zum Tag, `value` ist ein Handle aus `decimal`.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_dyn_store_dec(data: *mut u8, tag: *const u8, value: *const Dec) {
+    store(data, tag, &dyn_convert::Value::Dec((*value).clone()));
+}
+
+/// Zuweisung eines Zeichenfelds oder Literals (Typ `c`) an ein Laufzeit-Datenobjekt.
+///
+/// # Safety
+/// `data` zeigt auf das Datenobjekt zum Tag, `ptr` auf `len` UTF-16-Einheiten oder ist null.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_dyn_store_chars(
+    data: *mut u8,
+    tag: *const u8,
+    ptr: *const u16,
+    len: u64,
+) {
+    let value = dyn_convert::Value::Text {
+        units: crate::units(ptr, len).to_vec(),
+        kind: dyn_convert::TextKind::Char,
+    };
+    store(data, tag, &value);
+}
+
+/// Zuweisung eines Strings an ein Laufzeit-Datenobjekt.
+///
+/// # Safety
+/// `data` zeigt auf das Datenobjekt zum Tag, `h` ist ein String-Handle oder null.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_dyn_store_str(data: *mut u8, tag: *const u8, h: *const RtStr) {
+    let value = dyn_convert::Value::Text {
+        units: h.as_ref().map(|s| s.data.clone()).unwrap_or_default(),
+        kind: dyn_convert::TextKind::Str,
+    };
+    store(data, tag, &value);
 }
 
 #[cfg(test)]

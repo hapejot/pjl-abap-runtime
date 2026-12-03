@@ -167,6 +167,17 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn emit_specialized(&mut self, name: &str, s: &Stmt) -> CResult<()> {
+        // Eine innere Anweisung (im Rumpf von IF oder CASE) liest den Wert neu; ein Wert der äußeren Anweisung kann
+        // inzwischen geändert sein (FR-032, Stufe 2)
+        let outer = self.fs_values.remove(name);
+        let result = self.emit_specialized_branches(name, s);
+        if let Some(value) = outer {
+            self.fs_values.insert(name.to_string(), value);
+        }
+        result
+    }
+
+    fn emit_specialized_branches(&mut self, name: &str, s: &Stmt) -> CResult<()> {
         let tag_slot = self.var(name, 0)?.tag.ok_or_else(|| CompileError {
             line: 0,
             message: format!("Field symbol '{name}' has no type tag"),
@@ -185,7 +196,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_int_compare(IntPredicate::EQ, t, w, "spec_eq"),
             )?;
-            self.emit_typed_branch(name, ty, s, eq, tag, end, &mut branches)?;
+            self.emit_typed_branch(name, ty, s, eq, tag, end, &mut branches, None)?;
         }
         if self.dyn_candidates.is_empty() {
             self.call_void(self.rt.type_mismatch, &[])?;

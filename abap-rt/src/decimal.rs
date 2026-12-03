@@ -315,7 +315,7 @@ thread_local! {
     static TEMPS: std::cell::RefCell<Vec<*mut Dec>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-fn handle(value: Dec) -> *mut Dec {
+pub(crate) fn handle(value: Dec) -> *mut Dec {
     let p = Box::into_raw(Box::new(value));
     TEMPS.with(|t| t.borrow_mut().push(p));
     p

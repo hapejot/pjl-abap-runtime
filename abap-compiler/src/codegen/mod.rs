@@ -251,6 +251,13 @@ struct Rt<'ctx> {
     dyn_write: FunctionValue<'ctx>,
     dyn_clear: FunctionValue<'ctx>,
     dyn_unsupported: FunctionValue<'ctx>,
+    /// Umwandlungsregeln der Laufzeit für Laufzeit-Tags ohne gleichen Typ (FR-032, Stufe 2)
+    dyn_to_str: FunctionValue<'ctx>,
+    dyn_to_dec: FunctionValue<'ctx>,
+    dyn_store_int: FunctionValue<'ctx>,
+    dyn_store_dec: FunctionValue<'ctx>,
+    dyn_store_chars: FunctionValue<'ctx>,
+    dyn_store_str: FunctionValue<'ctx>,
     dyn_name_eq: FunctionValue<'ctx>,
     str_units: FunctionValue<'ctx>,
     external_call: FunctionValue<'ctx>,
@@ -332,6 +339,9 @@ struct Rt<'ctx> {
 pub struct Codegen<'ctx> {
     /// Aktuell festgelegter Typ dynamischer Feldsymbole innerhalb einer spezialisierten Anweisung
     fs_override: HashMap<String, Ty>,
+    /// Gelesener Wert eines Feldsymbols mit Laufzeit-Tag ohne gleichen Typ (FR-032, Stufe 2): Innerhalb der Anweisung
+    /// liefert `eval` diesen Wert statt eines Speicherzugriffs.
+    fs_values: HashMap<String, Val<'ctx>>,
     /// Typwelt für dynamische Feldsymbole
     dynamic_types: Vec<Ty>,
     /// Typwelt für Laufzeit-Tags aus `CREATE DATA` (FR-032, `Ir::dyn_candidates`)
@@ -588,6 +598,30 @@ impl<'ctx> Codegen<'ctx> {
             dyn_unsupported: f(
                 "abap_rt_dyn_unsupported",
                 void.fn_type(&[ptrt.into()], false),
+            ),
+            dyn_to_str: f(
+                "abap_rt_dyn_to_str",
+                ptrt.fn_type(&[ptrt.into(), ptrt.into()], false),
+            ),
+            dyn_to_dec: f(
+                "abap_rt_dyn_to_dec",
+                ptrt.fn_type(&[ptrt.into(), ptrt.into()], false),
+            ),
+            dyn_store_int: f(
+                "abap_rt_dyn_store_int",
+                void.fn_type(&[ptrt.into(), ptrt.into(), i32t.into()], false),
+            ),
+            dyn_store_dec: f(
+                "abap_rt_dyn_store_dec",
+                void.fn_type(&[ptrt.into(), ptrt.into(), ptrt.into()], false),
+            ),
+            dyn_store_chars: f(
+                "abap_rt_dyn_store_chars",
+                void.fn_type(&[ptrt.into(), ptrt.into(), ptrt.into(), i64t.into()], false),
+            ),
+            dyn_store_str: f(
+                "abap_rt_dyn_store_str",
+                void.fn_type(&[ptrt.into(), ptrt.into(), ptrt.into()], false),
             ),
             dyn_name_eq: f(
                 "abap_rt_dyn_name_eq",
@@ -992,6 +1026,7 @@ impl<'ctx> Codegen<'ctx> {
             dyn_candidates: Vec::new(),
             external_names: Vec::new(),
             fs_override: HashMap::new(),
+            fs_values: HashMap::new(),
             module_fns: HashMap::new(),
             sql_texts: Vec::new(),
             exception_loop_depth: 0,

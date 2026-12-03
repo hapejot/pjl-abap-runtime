@@ -402,6 +402,10 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(Val::Str(sliced))
             }
             Expr::Var(name) => {
+                // Feldsymbol mit Laufzeit-Tag ohne gleichen Typ: Wert über die Laufzeit gelesen (FR-032, Stufe 2)
+                if let Some(value) = self.fs_values.get(name) {
+                    return Ok(*value);
+                }
                 // sy-ucomm, sy-dynnr, sy-subrc und sy-dbcnt sind Globals; die übrigen SY-Felder haben feste Werte
                 if let Some(component) = name
                     .strip_prefix("sy-")

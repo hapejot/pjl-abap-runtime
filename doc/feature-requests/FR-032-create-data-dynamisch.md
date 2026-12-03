@@ -1,6 +1,7 @@
 # FR-032: `CREATE DATA` mit Typname (voll dynamisch)
 
-Status: Stufe 1 umgesetzt (2026-12-03), siehe „Umsetzung Stufe 1“ und `doc/sprache.md`, Abschnitt 5x. Stufe 2 offen.
+Status: Stufe 1 umgesetzt (2026-12-03), Stufe 2 in Arbeit: Teil 1 (Laufzeittypen ohne Gegenstück) umgesetzt. Siehe
+„Umsetzung Stufe 1“, „Umsetzung Stufe 2“ und `doc/sprache.md`, Abschnitt 5x.
 Beispiel: keines direkt.
 Stelle im Beispiel: keine.
 Voraussetzung: FR-030 Stufe 3a und 3b (Typinformation nach Name zur Laufzeit, eingebettete Tabelle und Ordner-Quelle),
@@ -31,6 +32,12 @@ Nicht gegen ein SAP-System geprüft (Zugriff `sap-adt` war in dieser Sitzung get
 - A1: Groß- und Kleinschreibung des Namens zählt nicht, nachgestellte Leerzeichen zählen nicht.
 - A2: `ASSIGN dref->* TO <fs>` mit initialer Referenz setzt `SY-SUBRC` auf 4 und lässt das Feldsymbol unverändert.
 - A3: `ASSIGN COMPONENT 0 OF STRUCTURE s` weist die ganze Struktur zu.
+- A4 (Stufe 2): `p` nach `c`: rechtsbündig, Vorzeichenstelle am Ende (`-` oder Leerzeichen). Ist das Ziel zu kurz,
+  werden Nachkommastellen kaufmännisch gerundet, reicht es auch ohne sie nicht: Überlauf.
+- A5 (Stufe 2): `i` und `p` nach `string`: ohne führende Leerzeichen, Vorzeichenstelle am Ende (`5` ergibt `'5 '`,
+  `-17` ergibt `'17-'`).
+- A6 (Stufe 2): Text nach Zahl: Leerzeichen am Rand, Vorzeichen vor oder nach den Ziffern, `.` als Dezimaltrennzeichen,
+  nur Leerzeichen ergibt 0. Andere Schreibweisen (Exponent, Tausendertrenner) sind ein Laufzeitfehler.
 
 ## Entwurf
 
@@ -50,7 +57,7 @@ Typ der Typwelt einmal übersetzt, zur Laufzeit wählt ein Typ-Tag den Zweig. Di
 - **Typgleichheit zur Laufzeit:** Nach den Zweigen der Typwelt prüft ein weiterer Zweig je bekanntem Typ des Programms,
   ob der Laufzeit-Tag denselben Aufbau hat (`abap_rt_dyn_matches`, Vergleich mit der JSON-Beschreibung des Typs). Bei
   Gleichheit läuft der übersetzte Zweig auf dem Laufzeitspeicher. Damit gelten die Umwandlungsregeln des Codegens auch für
-  dynamisch angelegte Daten. Es gibt keine zweite Regel in der Laufzeit.
+  dynamisch angelegte Daten. (Stufe 1. Ab Stufe 2 gelten ohne gleichen Typ die Regeln der Laufzeit, siehe unten.)
 - **Generisch in der Laufzeit:** `WRITE` und `CLEAR` des ganzen Feldsymbols und `ASSIGN COMPONENT` arbeiten für jeden
   Laufzeittyp, auch ohne gleichen Typ im Programm.
 
@@ -83,9 +90,12 @@ Fehler zur Laufzeit (Laufzeitfehler, keine Ausnahme):
 - Eine andere Anweisung als `WRITE`, `CLEAR` oder `ASSIGN` auf Daten, deren Typ es im Programm nicht gibt (zum Beispiel
   ein Datenelement `CHAR 37` nur im Ordner).
 
-### Stufe 2 (offen)
+### Stufe 2
 
-- Anweisungen auf Laufzeittypen ohne gleichen Typ im Programm (Zuweisung, Vergleich, Rechnung): generische Umwandlung.
+Festlegung des Nutzers (2026-12-03): alle vier Teile, in dieser Reihenfolge, je Teil ein Commit. Umwandlung:
+**Regeln in der Laufzeit** (eigene Tabelle der Umwandlungen, zweite Umsetzung neben dem Codegen).
+
+- Teil 1 (umgesetzt): Anweisungen auf Laufzeittypen ohne gleichen Typ im Programm (Zuweisung, Vergleich, Rechnung).
 - `CREATE DATA ... TYPE TABLE OF (name)`, Tabellentypen, `LIKE`, `TYPE REF TO`, `LENGTH`, `DECIMALS`.
 - Programmtypen (`TYPES`) als Name, auch dynamisch.
 - `dref->*` direkt in Ausdrücken, `dref->komp`, Zuweisung von Datenreferenzen, `GET REFERENCE`, `REF #( )`.
@@ -133,3 +143,34 @@ Kleinschreibung, für `ASSIGN COMPONENT` auf feste Strukturen) und `abap_rt_str_
   Umwandlung aus. Der Fall `m54_create_data_ddic` weist deshalb ein Zeichenliteral zu.
 - **Größe des Codes:** Jede Anweisung mit einem Feldsymbol ohne Typ entsteht je Typ der Typwelt einmal. Mit vielen
   DDIC-Typen wächst das Programm entsprechend. Nicht gemessen.
+
+## Umsetzung Stufe 2
+
+### Teil 1: Laufzeittypen ohne Gegenstück (2026-12-03)
+
+- **Laufzeit:** `abap-rt/src/dyn_convert.rs` mit den Umwandlungsregeln (Quelle `i`, `p`, Text; Ziel `c`, `n`, `d`,
+  `t`, `i`, `p`, `string`), kaufmännischem Runden und dem Lesen von Zahlen aus Text. Neue Funktionen in
+  `abap-rt/src/dynamic.rs`:
+
+  | Funktion | Signatur | Bedeutung |
+  |---|---|---|
+  | `abap_rt_dyn_to_str` | `(data, tag) -> *mut RtStr` | Wert als String (Regel für das Ziel `string`) |
+  | `abap_rt_dyn_to_dec` | `(data, tag) -> *mut Dec` | Wert als Zahl, Text muss eine Zahl sein |
+  | `abap_rt_dyn_store_int` | `(data, tag, value: i32)` | Zuweisung einer ganzen Zahl |
+  | `abap_rt_dyn_store_dec` | `(data, tag, value: *const Dec)` | Zuweisung einer Zahl |
+  | `abap_rt_dyn_store_chars` | `(data, tag, ptr: *const u16, len: u64)` | Zuweisung eines `c`-Werts |
+  | `abap_rt_dyn_store_str` | `(data, tag, h: *const RtStr)` | Zuweisung eines Strings |
+
+- **Codegen:** `emit_runtime_fallback` hat nach den Typen gleichen Aufbaus einen allgemeinen Teil
+  (`emit_generic_branches`). Je Art des Laufzeit-Tags wird die Anweisung mit einer Lesart übersetzt: Der Wert des
+  Feldsymbols steht in `fs_values`, `eval` nimmt ihn statt eines Speicherzugriffs; eine Zuweisung an das Feldsymbol geht
+  an `abap_rt_dyn_store_*`. Die Lesarten werden zur Übersetzungszeit der Reihe nach versucht (Text erst als String,
+  dann als Zahl). Scheitert der Zweig eines Typs gleichen Aufbaus, geht es zur Laufzeit im allgemeinen Teil weiter statt
+  mit einem Laufzeitfehler (Beispiel: `string` aus `CREATE DATA`, `<s> = 5`).
+- **Grenzen:** `WHILE`, `LOOP` und `SELECT`-Schleifen mit einem solchen Feldsymbol bleiben ein Laufzeitfehler (der vorab
+  gelesene Wert wäre in der wiederholten Bedingung veraltet). Andere Schreibziele als das ganze Feldsymbol (Teilfeld,
+  `CONCATENATE ... INTO <fs>`) gehen nicht. `p` nach `i` rundet hier kaufmännisch, der Codegen schneidet ab (bestehende
+  Abweichung, nicht Teil von FR-032).
+- **Tests:** Unit-Tests in `abap-rt/src/dyn_convert.rs`. Integrationstest `create_data_tests.rs`
+  (`types_without_counterpart_convert_by_the_runtime_rules`: `CHAR 37`, `NUMC 6`, `DEC 9,3`). Akzeptanzfall
+  `m54_create_data_convert`.

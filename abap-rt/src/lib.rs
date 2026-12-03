@@ -10,6 +10,7 @@ pub mod convexit;
 pub mod date;
 pub mod ddic;
 pub mod decimal;
+pub mod dyn_convert;
 pub mod dynamic;
 pub mod function;
 pub mod packed;
@@ -314,7 +315,7 @@ pub extern "C" fn abap_rt_int_to_str(value: i32) -> *mut RtStr {
 ///
 /// Kein Fehler und kein Abbruch bei Überlauf. Die Umwandlung ist keine Ausgabe mit `WRITE`.
 /// Das Ergebnis hat immer genau `len` Zeichen (bei `len` = 0 ist es leer).
-fn int_to_char_field(value: i32, len: usize) -> Vec<u16> {
+pub(crate) fn int_to_char_field(value: i32, len: usize) -> Vec<u16> {
     if len == 0 {
         return Vec::new();
     }
