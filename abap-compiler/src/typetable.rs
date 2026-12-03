@@ -11,10 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use abap_rt::typeinfo::{Component, TypeDesc, TypeTable, TABLE_VERSION};
+use abap_rt::types::{AbapType, DirSource, TypeCatalog};
 
 use crate::ddic::Ddic;
-
-use super::{AbapType, DirSource, TypeCatalog};
 
 /// JSON-Text der Typtabelle für alle Typen des Projekt-DDIC. `None`, wenn das Projekt keinen abbildbaren Typ hat. Dann
 /// gibt es im Programm weder Konstante noch Registrierung.

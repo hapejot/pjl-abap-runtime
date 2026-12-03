@@ -7,12 +7,13 @@
 //! der Übersetzer meldet den Fehler erst, wenn der Typ benutzt wird (mit Typ- und Feldname).
 //! `.INCLUDE` wird flach an der Stelle des Includes aufgelöst (FR-007 Stufe 2). Tabellentypen mit
 //! Zeilenart Struktur und Standardzugriff werden übernommen; andere Tabellentypen sind nicht unterstützt.
+//!
+//! Das Modul liegt in `abap-rt` (FR-031, FR-030 Stufe 3b, Schritt 1), damit der Compiler und die Laufzeit denselben
+//! Leser nutzen. Es hängt nur von der Standardbibliothek ab. Die Schnittstellen der Remote-Bausteine (`XmlFunction`)
+//! stehen hier, weil `Ddic` sie hält. Ihr Leser (`fugr_xml`) bleibt im Compiler.
 
 use std::collections::BTreeMap;
-
-use tracing::info;
-
-use crate::inspect::model::{xml_blocks, xml_value};
+use std::path::{Path, PathBuf};
 
 /// Typ eines DDIC-Felds, soweit der Compiler ihn abbildet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,8 +76,8 @@ pub struct Ddic {
     pub skipped: Vec<String>,
     /// Schnittstellen von Remote-Bausteinen aus `*.fugr.xml` im DDIC-Ordner (FR-030, Stufe 1). Jeder Eintrag ist ein
     /// Baustein aus dem Abschnitt `FUNCTIONS`, ohne Quelltext. `from_files` füllt sie nicht; sie kommen aus
-    /// `project::merge_sources`.
-    pub functions: Vec<crate::fugr_xml::XmlFunction>,
+    /// `project::merge_sources` des Compilers.
+    pub functions: Vec<XmlFunction>,
 }
 
 /// Abbildung eines DDIC-Datentyps auf einen Compilertyp. `block` ist der XML-Abschnitt mit LENG,
@@ -257,7 +258,6 @@ pub fn from_files(files: &[(String, String)]) -> Ddic {
             .into_iter()
             .map(|block| raw_component(block, &elements))
             .collect();
-        info!("insert {name}");
         raw_structs.insert(name, comps);
     }
     let mut structs = Vec::new();
@@ -316,6 +316,124 @@ pub fn from_files(files: &[(String, String)]) -> Ddic {
         skipped: Vec::new(),
         functions: Vec::new(),
     }
+}
+
+/// Zerlegt einen XML-Text in die Blöcke mit dem Tag `tag`, ohne die Tags selbst. Verschachtelung desselben Tags wird
+/// nicht unterschieden; abapGit schreibt sie nicht.
+pub fn xml_blocks<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let mut blocks = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find(&open) {
+        let content = &rest[start + open.len()..];
+        let Some(end) = content.find(&close) else {
+            break;
+        };
+        blocks.push(&content[..end]);
+        rest = &content[end + close.len()..];
+    }
+    blocks
+}
+
+/// Text des ersten Elements `tag` im Block, in Großbuchstaben und ohne umgebenden Leerraum. `None`, wenn das Element
+/// fehlt oder leer ist.
+pub fn xml_value(block: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = block.find(&open)? + open.len();
+    let end = block[start..].find(&close)? + start;
+    let value = block[start..end].trim();
+    (!value.is_empty()).then(|| value.to_uppercase())
+}
+
+/// Parameterart einer Schnittstelle, wie sie die XML gliedert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParamKind {
+    Importing,
+    Exporting,
+    Changing,
+    /// `TABLES` (FR-021 Stufe 2): interne Tabelle, Typ aus `DBSTRUCT` oder `TYP` (FR-026, Regel 4 aufgehoben).
+    Tables,
+}
+
+impl ParamKind {
+    /// Schlüsselwort in der Kopfzeile.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            ParamKind::Importing => "IMPORTING",
+            ParamKind::Exporting => "EXPORTING",
+            ParamKind::Changing => "CHANGING",
+            ParamKind::Tables => "TABLES",
+        }
+    }
+}
+
+/// Ein Parameter aus `IMPORT/RSIMP`, `EXPORT/RSEXP`, `CHANGING/RSCHA` oder `TABLES/RSTBL`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XmlParam {
+    pub kind: ParamKind,
+    pub name: String,
+    /// DDIC-Typ (`TYP`). Bei `TABLES` leer, wenn `DBSTRUCT` gesetzt ist.
+    pub typ: String,
+    pub optional: bool,
+    /// `DEFAULT` als ABAP-Literal, so wie es im Element steht (FR-029, F7). Leer, wenn keins angegeben ist. Namen und
+    /// Konstanten werden beim Lesen abgelehnt.
+    pub default: String,
+    /// DDIC-Struktur der Tabelle (`DBSTRUCT`, nur bei `TABLES`). Bei `TABLES` ist genau eines von `DBSTRUCT` und `TYP`
+    /// gesetzt (FR-027 nicht betroffen; FR-021 Stufe 2, Festlegung 1).
+    pub dbstruct: String,
+    /// Zeile des Elements in der XML.
+    pub line: usize,
+}
+
+/// Ein Baustein aus dem Abschnitt `FUNCTIONS` der Gruppen-XML.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XmlFunction {
+    /// Name wie in der XML (`FUNCNAME`).
+    pub name: String,
+    /// Zeile des `item`-Elements in der XML.
+    pub line: usize,
+    /// Parameter in Dokumentreihenfolge.
+    pub params: Vec<XmlParam>,
+    /// Ausnahmen in Dokumentreihenfolge.
+    pub exceptions: Vec<String>,
+}
+
+/// Ist der Dateiname eine DDIC-Datei des abapGit-Exports (TABL, DTEL, DOMA, TTYP)?
+pub fn is_ddic_file(name: &str) -> bool {
+    name.ends_with(".tabl.xml")
+        || name.ends_with(".dtel.xml")
+        || name.ends_with(".doma.xml")
+        || name.ends_with(".ttyp.xml")
+}
+
+/// DDIC-XML-Dateien unmittelbar in einem Verzeichnis, mit Fundstelle (Pfad) und Text. Sortiert nach Dateiname.
+pub fn dir_files(dir: &Path) -> Result<Vec<(String, String)>, String> {
+    xml_files_in(dir, is_ddic_file)
+}
+
+/// DDIC-Definitionen aus einem Verzeichnis mit abapGit-XML-Dateien. Nur die Dateien unmittelbar in diesem Verzeichnis.
+pub fn load_dir(dir: &Path) -> Result<Ddic, String> {
+    Ok(from_files(&dir_files(dir)?))
+}
+
+/// XML-Dateien unmittelbar in einem Verzeichnis, die `keep` annimmt, mit Fundstelle (Pfad) und Text. Sortiert nach
+/// Pfad. Lesefehler nennen den Pfad.
+pub fn xml_files_in(dir: &Path, keep: fn(&str) -> bool) -> Result<Vec<(String, String)>, String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| keep(&p.to_string_lossy()))
+        .collect();
+    paths.sort();
+    let mut files = Vec::new();
+    for path in paths {
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        files.push((path.to_string_lossy().to_string(), text));
+    }
+    Ok(files)
 }
 
 #[cfg(test)]

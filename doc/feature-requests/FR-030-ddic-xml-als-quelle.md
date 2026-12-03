@@ -1,6 +1,6 @@
 # FR-030: DDIC-XML (abapGit) als einzige Typquelle, Erzeugung aus einem Zielsystem bei Bedarf
 
-Status: Stufe 1 umgesetzt (2026-12-03, Stand unten). Stufe 2 umgesetzt (2026-12-03, Stand am Ende). Stufe 3a umgesetzt (2026-12-03, Design und Stand im Abschnitt „Stufe 3a: Design“): eingebettete Typtabelle und Laufzeit-Schnittstelle. Stufe 3b (Ordner-Quelle) und ABAP-Anweisungen offen.
+Status: Stufe 1 umgesetzt (2026-12-03, Stand unten). Stufe 2 umgesetzt (2026-12-03, Stand am Ende). Stufe 3a umgesetzt (2026-12-03, Design und Stand im Abschnitt „Stufe 3a: Design“): eingebettete Typtabelle und Laufzeit-Schnittstelle. Stufe 3b Schritt 1 umgesetzt (2026-12-03): DDIC-Leser und Typ-Katalog liegen in `abap-rt`, siehe „Stufe 3b, Schritt 1“. Schritt 2 (Ordner-Quelle) und ABAP-Anweisungen offen.
 Beispiel: alle Beispiele mit DDIC-Ordner (poc-crm, poc-finance, cbam und die Akzeptanzfälle mit `ddic/`).
 Stelle im Beispiel: keine.
 Voraussetzung: FR-023 (RFC-Aufrufe, Stufe 2 umgesetzt), FR-022 (Dateiadapter mit DDIC-Layout).
@@ -343,3 +343,13 @@ Rückgabecodes (Konstanten in `typeinfo.rs`): `0` OK, `1` NOT_FOUND, `2` INVALID
 - Ausgelassene Typen werden nicht gemeldet. Ein Programm, das sie braucht, bekommt sie erst mit der Anweisung (3b).
 - Die Zeilenbeschreibung einer Tabelle steht inline. Teilen Tabellen eine Struktur, wird sie mehrfach geschrieben. Das ist
   bei der gemessenen Größe akzeptiert (siehe Bericht).
+
+## Stufe 3b, Schritt 1: Verschiebung nach abap-rt (2026-12-03)
+
+- Der DDIC-Leser (`ddic.rs`) und der Typ-Katalog (`types/`) liegen in `abap-rt`. Der Compiler nutzt sie von dort, mit
+  einer Umsetzung für beide. Die Entscheidungen (Ort, `DirSource`, `Ddic.functions`, Re-Exporte) stehen in FR-031,
+  Abschnitt „Verschiebung nach abap-rt“.
+- Schritt 2 ist nicht Teil dieses Schritts: Die Ordner-Quelle implementiert `TypeSource` in `abap-rt` und liest das
+  DDIC-Verzeichnis (`ddic::load_dir` liegt dort schon). Offen ist, ob der Leser der Remote-Bausteine (`*.fugr.xml`,
+  `fugr_xml.rs`) mit wandert.
+- Ausgabe: Die Log-Zeile `insert <name>` (nur mit `RUST_LOG`) entfällt, weil `abap-rt` kein `tracing` nutzt.

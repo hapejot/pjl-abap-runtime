@@ -687,40 +687,15 @@ pub fn referenced_definitions(
         .collect())
 }
 
-/// Ist der Dateiname eine DDIC-Datei des abapGit-Exports (TABL, DTEL, DOMA, TTYP)?
-fn is_ddic_file(name: &str) -> bool {
-    name.ends_with(".tabl.xml")
-        || name.ends_with(".dtel.xml")
-        || name.ends_with(".doma.xml")
-        || name.ends_with(".ttyp.xml")
-}
-
 /// Ist der Dateiname eine Schnittstelle von Remote-Bausteinen im DDIC-Ordner (`<gruppe>.fugr.xml`, FR-030, Stufe 1)?
 fn is_remote_file(name: &str) -> bool {
     name.ends_with(".fugr.xml")
 }
 
-/// DDIC-XML-Dateien aus einem Verzeichnis mit Fundstelle (FR-009). Nur die Dateien unmittelbar in diesem
-/// Verzeichnis, sortiert nach Dateiname.
-fn ddic_files_dir(dir: &Path) -> Result<Vec<(String, String)>, String> {
-    xml_files_dir(dir, is_ddic_file)
-}
-
 /// Schnittstellen von Remote-Bausteinen (`*.fugr.xml`) unmittelbar im DDIC-Ordner (`--ddic`, FR-030, Stufe 1). Nur dieser
 /// Ordner: In einer `--source` liegen die Funktionsgruppen des Exports (`src/zfg.fugr.xml`), die keine Remote-Bausteine sind.
 fn remote_files_dir(dir: &Path) -> Result<Vec<(String, String)>, String> {
-    xml_files_dir(dir, is_remote_file)
-}
-
-/// XML-Dateien unmittelbar in einem Verzeichnis, die `keep` annimmt, mit Fundstelle. Sortiert nach Dateiname.
-fn xml_files_dir(dir: &Path, keep: fn(&str) -> bool) -> Result<Vec<(String, String)>, String> {
-    let mut files = Vec::new();
-    for path in sorted_files_in(dir, keep)? {
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        files.push((path.to_string_lossy().to_string(), text));
-    }
-    Ok(files)
+    ddic::xml_files_in(dir, is_remote_file)
 }
 
 /// DDIC-XML-Dateien eines ZIP-Exports mit Fundstelle (FR-009).
@@ -733,7 +708,7 @@ fn ddic_files_zip(zip_path: &Path) -> Result<Vec<(String, String)>, String> {
             .by_index(i)
             .map_err(|e| format!("ZIP entry {i}: {e}"))?;
         let name = entry.name().to_string();
-        if is_ddic_file(&name) {
+        if ddic::is_ddic_file(&name) {
             let mut text = String::new();
             entry
                 .read_to_string(&mut text)
@@ -742,12 +717,6 @@ fn ddic_files_zip(zip_path: &Path) -> Result<Vec<(String, String)>, String> {
         }
     }
     Ok(files)
-}
-
-/// DDIC-Definitionen (TABL, DTEL, DOMA) aus einem Verzeichnis mit abapGit-XML-Dateien (`--ddic`).
-/// Nur die Dateien unmittelbar in diesem Verzeichnis, sortiert nach Dateiname.
-pub fn load_ddic_dir(dir: &Path) -> Result<Ddic, String> {
-    Ok(ddic::from_files(&ddic_files_dir(dir)?))
 }
 
 /// DDIC-Definitionen (TABL, DTEL, DOMA) eines ZIP-Exports.
@@ -772,7 +741,7 @@ impl SourceParts {
     pub fn read(path: &Path) -> Result<Self, String> {
         if path.is_dir() {
             Ok(Self {
-                ddic: ddic_files_dir(path)?,
+                ddic: ddic::dir_files(path)?,
                 globals: global_files_dir(path)?,
                 remote: Vec::new(),
             })
@@ -788,7 +757,7 @@ impl SourceParts {
     /// Nur die DDIC-Dateien eines Verzeichnisses (`--ddic`), dazu die Schnittstellen der Remote-Bausteine (FR-030).
     pub fn ddic_dir(dir: &Path) -> Result<Self, String> {
         Ok(Self {
-            ddic: ddic_files_dir(dir)?,
+            ddic: ddic::dir_files(dir)?,
             globals: Vec::new(),
             remote: remote_files_dir(dir)?,
         })
@@ -1338,7 +1307,7 @@ mod source_merge_tests {
     #[test]
     fn fugr_files_are_not_ddic_files_so_a_zip_export_keeps_its_function_groups_out() {
         assert!(is_remote_file("zf.fugr.xml"));
-        assert!(!is_ddic_file("zf.fugr.xml"));
+        assert!(!ddic::is_ddic_file("zf.fugr.xml"));
         assert!(!is_remote_file("zn.dtel.xml"));
     }
 

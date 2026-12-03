@@ -310,58 +310,9 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// Parameterart einer Schnittstelle, wie sie die XML gliedert.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ParamKind {
-    Importing,
-    Exporting,
-    Changing,
-    /// `TABLES` (FR-021 Stufe 2): interne Tabelle, Typ aus `DBSTRUCT` oder `TYP` (FR-026, Regel 4 aufgehoben).
-    Tables,
-}
-
-impl ParamKind {
-    /// Schlüsselwort in der Kopfzeile.
-    fn keyword(self) -> &'static str {
-        match self {
-            ParamKind::Importing => "IMPORTING",
-            ParamKind::Exporting => "EXPORTING",
-            ParamKind::Changing => "CHANGING",
-            ParamKind::Tables => "TABLES",
-        }
-    }
-}
-
-/// Ein Parameter aus `IMPORT/RSIMP`, `EXPORT/RSEXP`, `CHANGING/RSCHA` oder `TABLES/RSTBL`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct XmlParam {
-    pub kind: ParamKind,
-    pub name: String,
-    /// DDIC-Typ (`TYP`). Bei `TABLES` leer, wenn `DBSTRUCT` gesetzt ist.
-    pub typ: String,
-    pub optional: bool,
-    /// `DEFAULT` als ABAP-Literal, so wie es im Element steht (FR-029, F7). Leer, wenn keins angegeben ist. Namen und
-    /// Konstanten werden beim Lesen abgelehnt.
-    pub default: String,
-    /// DDIC-Struktur der Tabelle (`DBSTRUCT`, nur bei `TABLES`). Bei `TABLES` ist genau eines von `DBSTRUCT` und `TYP`
-    /// gesetzt (FR-027 nicht betroffen; FR-021 Stufe 2, Festlegung 1).
-    pub dbstruct: String,
-    /// Zeile des Elements in der XML.
-    pub line: usize,
-}
-
-/// Ein Baustein aus dem Abschnitt `FUNCTIONS` der Gruppen-XML.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct XmlFunction {
-    /// Name wie in der XML (`FUNCNAME`).
-    pub name: String,
-    /// Zeile des `item`-Elements in der XML.
-    pub line: usize,
-    /// Parameter in Dokumentreihenfolge.
-    pub params: Vec<XmlParam>,
-    /// Ausnahmen in Dokumentreihenfolge.
-    pub exceptions: Vec<String>,
-}
+// Die Typen der Schnittstelle (`ParamKind`, `XmlParam`, `XmlFunction`) liegen in `abap_rt::ddic`, weil `Ddic` sie hält
+// (FR-030, Stufe 3b). Der Leser bleibt hier.
+pub use abap_rt::ddic::{ParamKind, XmlFunction, XmlParam};
 
 /// Meldung mit Dateiname und Zeile.
 fn at(file: &str, line: usize, message: impl Display) -> String {

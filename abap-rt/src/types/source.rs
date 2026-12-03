@@ -1,8 +1,8 @@
 //! Typquellen (FR-031): Der Lader-Trait `TypeSource` liefert die Rohbeschreibung je Name. Der Katalog kümmert sich um
 //! Auflösung und Cache und weiß nicht, woher die Daten kommen (Datei, System, Cache).
 //!
-//! `DirSource` liest das DDIC-Verzeichnis des Projekts über `project::load_ddic_dir` und damit über `ddic::from_files`.
-//! Die Logik für abapGit-XML wird nicht dupliziert.
+//! `DirSource` liest ein DDIC-Verzeichnis über `ddic::load_dir` und damit über `ddic::from_files`.
+//! Die Logik für abapGit-XML steht nur in `ddic`.
 
 use std::path::{Path, PathBuf};
 
@@ -45,11 +45,11 @@ pub struct DirSource {
 }
 
 impl DirSource {
-    /// Liest das DDIC-Verzeichnis. Fehler sind Lesefehler des Verzeichnisses (Text aus `project`).
+    /// Liest das DDIC-Verzeichnis. Fehler sind Lesefehler des Verzeichnisses (Text mit Pfad).
     pub fn open(dir: &Path) -> Result<DirSource, String> {
         Ok(DirSource {
             dir: dir.to_path_buf(),
-            ddic: crate::project::load_ddic_dir(dir)?,
+            ddic: crate::ddic::load_dir(dir)?,
         })
     }
 

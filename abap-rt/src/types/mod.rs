@@ -1,15 +1,14 @@
-//! Zentrales Typ-Modul des Compilers (FR-031). Die Schnittstellen der Remote-Bausteine aus dem DDIC-Ordner lösen ihre
-//! Typen über den Katalog auf (FR-031, Stufe 2, `rfc.rs`). Übersetzung der Anweisungen und Laufzeit nutzen das Modul noch nicht.
+//! Zentrales Typ-Modul (FR-031). Liegt in `abap-rt`, damit der Compiler und die Laufzeit dieselbe Umsetzung nutzen
+//! (FR-030, Stufe 3b, Schritt 1). Der Compiler löst über den Katalog auf: Schnittstellen der Remote-Bausteine (`rfc.rs`),
+//! Übersetzung der Typen und Satzlayout des Dateiadapters. Die Laufzeit-Funktionen (`sql/`, `rfc`) nutzen das Modul noch nicht.
 //!
 //! Aufbau:
-//! - `source`: Lader-Trait `TypeSource` (Rohbeschreibung je Name) und `DirSource` für das DDIC-Verzeichnis des Projekts.
+//! - `source`: Lader-Trait `TypeSource` (Rohbeschreibung je Name) und `DirSource` für ein DDIC-Verzeichnis.
 //!   Der Lader ist die einzige Stelle, an der die Herkunft der Daten vorkommt (Datei, System, Cache).
 //! - `catalog`: `TypeCatalog` löst Namen über eine Quelle auf, cached Ergebnisse und erkennt Zyklen.
 //! - `abap_type`: `AbapType` mit den Kategorien, Längen in Zeichen, Initialwert und Einpassen eines Textes.
 //! - `layout`: `Layout` einer flachen Struktur (Felder mit Versätzen in Zeichen).
 //! - `error`: `TypeError` mit englischen Meldungen.
-//! - `embed`: Typtabelle des Projekt-DDIC als JSON für die Laufzeit (FR-030, Stufe 3a). Schreibt das Format aus
-//!   `abap_rt::typeinfo`, ohne eigene Definition.
 //!
 //! Öffentliche Schnittstelle (Übersicht):
 //! - Auflösen: `TypeCatalog::new(source)`, `resolve(name)` liefert `AbapType`.
@@ -30,7 +29,6 @@
 
 pub mod abap_type;
 pub mod catalog;
-pub mod embed;
 pub mod error;
 pub mod layout;
 pub mod source;

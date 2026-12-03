@@ -16,12 +16,13 @@ Zu klären:
 - `abap-compiler` (Bibliothek `abap_compiler`, Binary `abapc`):
   - Lexer, Parser und Lowering: `inspect/abap/`, `lower/` (`tokens.rs`, `stmt.rs`, `block.rs`, `ir.rs`).
   - Analyse und Symbole: `analyze.rs`, `symbols.rs`.
-  - DDIC: `ddic.rs`. Bibliotheken: `library.rs`. Projekte: `project.rs`.
+  - Bibliotheken: `library.rs`. Projekte: `project.rs`.
   - Codegen mit `inkwell` (LLVM 21): `codegen/`.
   - abapGit-Inspect: `inspect/` (Modell, Objekte, CLI, TUI mit `crossterm`).
 - `abap-rt` (Bibliothek `abap_rt`, `staticlib` und `rlib`): Laufzeit mit C-ABI. Zeichen in UTF-16, Dezimal (`decimal.rs`), gepackte Zahlen (`packed.rs`), Listausgabe, Ausnahmen, Laufzeitfehler. Symbolnamen und Signaturen müssen zum Codegen passen.
   - Dynpro-Laufzeit (`screen/`): Screen-Schleife, Feldübertragung, Funktionscodes, Terminal mit `crossterm` (Teil von `abap-rt`, kein eigener Crate), Headless-Backend für Tests.
   - Dynpro-Beschreibung (`.dynp`): Parser und Prüfung im Compiler, Übersetzung in `abap_rt_screen_*`-Aufrufe im Codegen.
+  - DDIC-Leser (`ddic.rs`) und Typ-Katalog (`types/`) liegen in `abap-rt`; der Compiler nutzt sie von dort (FR-031, FR-030 Stufe 3b).
 - `tests/acceptance/<fall>/`: ABAP-Akzeptanzfälle. Runner: `abap-compiler/tests/acceptance.rs`.
 - `abapgit-inspect/`: jq-Skripte und JSON-Auswertungen. Kein Rust-Crate.
 - `abap-sql-ir`: SQL-Zwischenstruktur (IR) für Open-SQL-Anweisungen (`doc/sql-spezifikation.md`, Abschnitt 5).

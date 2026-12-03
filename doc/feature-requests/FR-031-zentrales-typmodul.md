@@ -1,9 +1,9 @@
-# FR-031: Zentrales Typ-Modul im Compiler (Typquelle, Katalog, Layout, Semantik), zunächst ohne Verdrahtung
+# FR-031: Zentrales Typ-Modul in abap-rt (Typquelle, Katalog, Layout, Semantik), zunächst ohne Verdrahtung
 
-Status: Stufe 1 umgesetzt (2026-12-03). Die Entscheidungen aus der Messung (INT4 Breite 10, DEC mit Ziffernzahl) sind umgesetzt, siehe „Umsetzung nach der Messung“. Stufe 2 teilweise umgesetzt: Die RFC-Schnittstelle aus dem DDIC-Ordner löst ihre Typen über den Katalog auf, siehe „Verdrahtung RFC“. Stufe 2b umgesetzt (2026-12-03): Die Übersetzung der Typen (Elemente, Strukturen, Tabellentypen, SQL-Layout, Dynpro-Typen) löst über den Katalog auf, siehe „Verdrahtung Übersetzung“. Stufe 2c umgesetzt (2026-12-03): Das Satzlayout des Datei-Adapters kommt aus dem Katalog, siehe „Verdrahtung Dateiadapter“. Systemzugriff und Stufe 3 offen.
+Status: Stufe 1 umgesetzt (2026-12-03). Die Entscheidungen aus der Messung (INT4 Breite 10, DEC mit Ziffernzahl) sind umgesetzt, siehe „Umsetzung nach der Messung“. Stufe 2 teilweise umgesetzt: Die RFC-Schnittstelle aus dem DDIC-Ordner löst ihre Typen über den Katalog auf, siehe „Verdrahtung RFC“. Stufe 2b umgesetzt (2026-12-03): Die Übersetzung der Typen (Elemente, Strukturen, Tabellentypen, SQL-Layout, Dynpro-Typen) löst über den Katalog auf, siehe „Verdrahtung Übersetzung“. Stufe 2c umgesetzt (2026-12-03): Das Satzlayout des Datei-Adapters kommt aus dem Katalog, siehe „Verdrahtung Dateiadapter“. Systemzugriff offen. Stufe 3: Das Modul liegt seit 2026-12-03 in `abap-rt` (Schritt 1 umgesetzt, siehe „Verschiebung nach abap-rt“).
 Beispiel: keines direkt (Grundlage für FR-030 Stufe 2 und 3 sowie für die Typen von FR-023).
 Stelle im Beispiel: keine.
-Voraussetzung: FR-030 Stufe 1 (DDIC-XML als Typquelle, umgesetzt in `abap-compiler/src/ddic.rs`).
+Voraussetzung: FR-030 Stufe 1 (DDIC-XML als Typquelle, umgesetzt in `abap-rt/src/ddic.rs`, seit 2026-12-03; vorher `abap-compiler/src/ddic.rs`).
 
 ## Problem
 
@@ -22,7 +22,7 @@ Ziel dieses FR ist ein Modul, das diese Aufgaben an einer Stelle bündelt. Die V
 
 ## Festlegungen des Nutzers (2026-12-03, verbindlich)
 
-1. **Kein neues Crate.** Das Modul liegt im Compiler unter `abap-compiler/src/types/` (`mod.rs` und Unterdateien). Gründe:
+1. **Kein neues Crate.** Überholt am 2026-12-03: Das Modul liegt in `abap-rt` (als Modul, kein neues Crate), siehe „Verschiebung nach abap-rt“. Ursprünglich lag es im Compiler unter `abap-compiler/src/types/` (`mod.rs` und Unterdateien). Gründe:
    DDIC, Lowering, Codegen und RFC liegen eng beieinander.
 2. **Ein Abstraktionspunkt für das Laden.** Ein Lader-Trait `TypeSource` liefert die Rohbeschreibung je Name. Clients des
    Moduls wissen nicht, ob die Daten aus Dateien, aus dem System oder aus einem Cache kommen. Auflösung und Cache liegen im Katalog.
@@ -64,7 +64,7 @@ Aufbau (`abap-compiler/src/types/`):
 
 ### Stufe 3: Laufzeitnutzung (offen)
 
-Das Modul liegt im Compiler. Die Laufzeit (`abap-rt`) braucht die Layouts zur Laufzeit. Zwei Wege, Entscheidung offen:
+Die Laufzeit (`abap-rt`) braucht die Layouts zur Laufzeit. Entschieden am 2026-12-03: Das Modul liegt in `abap-rt` (Weg b, als Modul ohne neues Crate und ohne Kopie). Die frühere Abwägung war:
 (a) Die Layouts werden beim Übersetzen serialisiert und zur Laufzeit geladen (FR-030 Stufe 3),
 (b) das Modul wird als Quelltext in `abap-rt` kopiert oder als kleines eigenes Crate geführt. Das wäre eine Abweichung von der
 Festlegung 1 und braucht die Zustimmung des Nutzers.
@@ -123,7 +123,7 @@ Die Prüfung erfolgt über Unit-Tests in `abap-compiler/src/types/` (`#[cfg(test
 - **O7 Verdrahtung:** RFC (`rfc.rs`, Schnittstelle aus dem DDIC-Ordner) nutzt das Modul seit dem Abschnitt „Verdrahtung RFC“.
   Die Übersetzung (`lower/mod.rs`, `preload_ddic`) nutzt es seit „Verdrahtung Übersetzung“. Das Satzlayout des
   Dateiadapters kommt seit „Verdrahtung Dateiadapter“ aus dem Katalog. Die Laufzeit (`abap-rt/src/sql/`) nutzt das Modul
-  noch nicht. Die Doppelung mit `abap-rt` bleibt bis Stufe 3 bestehen.
+  noch nicht. Die Doppelung mit `abap-rt` bleibt bis Stufe 3 bestehen (der Leser und der Katalog sind seit 2026-12-03 nur noch in `abap-rt`).
 - **O8 Stand der Feldlängen:** Die Bytes je Typ (A1) entfallen seit der Festlegung vom 2026-12-03. Offen bleiben die Längen von
   INT1, INT2 und INT8 in Zeichen. Ein Abgleich mit der Doku des Datentyps steht aus.
 
@@ -340,3 +340,45 @@ unverändert.
 
 **Offen:** Die Laufzeit (`abap-rt/src/sql/`) nutzt das Modul noch nicht (O7). Versätze für RFC in Bytes oder Zeichen (O2).
 INT1, INT2, INT8 bleiben abgewiesen (O8). Domänen (O3) und Namensgleichheit (O4).
+
+## Verschiebung nach abap-rt (FR-030 Stufe 3b, Schritt 1, 2026-12-03)
+
+Festlegung des Nutzers (verbindlich, 2026-12-03): DDIC-Leser und Typ-Katalog liegen in `abap-rt` als Modul, ohne neues
+Crate. Der Compiler nutzt sie von dort. Eine Umsetzung für beide. Grund: Die Laufzeit braucht die Layouts für Stufe 3b.
+
+Was wohin:
+
+- `abap-rt/src/ddic.rs` (vorher `abap-compiler/src/ddic.rs`): `from_files`, `Ddic`, `DdicType`, `TableType`,
+  `SUPPORTED_CONVERSION_ROUTINES`. Dazu die XML-Helfer `xml_blocks` und `xml_value` (vorher in `inspect/model.rs`), die
+  Schnittstellen-Typen `ParamKind`, `XmlParam`, `XmlFunction` und die Verzeichnisfunktionen `is_ddic_file`, `dir_files`,
+  `load_dir`, `xml_files_in`.
+- `abap-rt/src/types/` (vorher `abap-compiler/src/types/`): `mod`, `abap_type`, `catalog`, `error`, `layout`, `source`,
+  `usage_tests`. Die Unit-Tests wandern mit.
+- Bleibt im Compiler: `fugr_xml.rs` (Leser der Schnittstellen, nutzt den Lexer), `rfc.rs`, `project.rs` (ZIP, Quellen,
+  Zusammenführung) und `typetable.rs` (vorher `types/embed.rs`, Serialisierung für den Codegen; nutzt den Katalog und
+  `abap_rt::typeinfo`).
+- Keine Abhängigkeit von `abap-rt` auf den Compiler. Keine neue externe Abhängigkeit, kein neues Crate.
+
+Entscheidungen:
+
+- **DirSource ohne `project.rs`:** `DirSource::open` ruft `ddic::load_dir` auf. Der Verzeichnisleser liegt in `abap-rt`. Der
+  Compiler nutzt dieselben Funktionen (`ddic::dir_files` in `SourceParts`, `ddic::xml_files_in` für die Remote-Bausteine).
+  Das Lesen aus dem ZIP bleibt im Compiler (`zip`-Crate).
+- **Ddic.functions (XmlFunction):** Die Datentypen wandern nach `abap-rt`, der Leser bleibt im Compiler. `Ddic` hält die
+  Schnittstellen weiter. Verworfen: den Leser mitnehmen (rund 500 Zeilen XML-Parser, am Lexer hängt `apply_interfaces`,
+  für Schritt 1 ohne Nutzen). Verworfen: eine eigene Struktur neben `Ddic` im Compiler (ändert die Signaturen von
+  `lower_program_with`, `merge_sources` und der Übersetzung, ohne Nutzen für die Laufzeit).
+- **Re-Exporte im Compiler:** `pub use abap_rt::ddic;` und `pub use abap_rt::types;` in `lib.rs`. `fugr_xml.rs` re-exportiert
+  `ParamKind`, `XmlFunction`, `XmlParam`. `inspect/model.rs` re-exportiert `xml_blocks` und `xml_value`. Die Pfade
+  `crate::ddic::...` und `crate::types::...` bleiben gültig. Geänderte Verwender: `lower/mod.rs` (`crate::typetable::type_table`)
+  und `project.rs` (Verzeichnislesen, Testaufruf von `is_ddic_file`).
+
+Abweichung in der Ausgabe: Die Zeile `info!("insert {name}")` in `ddic.rs` entfällt. `abap-rt` hat kein `tracing`, und eine
+neue Abhängigkeit ist nicht erlaubt. Die Zeile war nur mit `RUST_LOG` sichtbar (`EnvFilter::from_default_env` in `abapc`).
+Ohne `RUST_LOG` ändert sich nichts.
+
+Offen:
+
+- Die Remote-Bausteine (`*.fugr.xml`) kann die Laufzeit nicht lesen. Stufe 3b Schritt 2 (Ordner-Quelle) muss entscheiden,
+  ob der Leser mit wandert.
+- Die Laufzeit-Funktionen (`abap-rt/src/sql/`, `rfc.rs`) haben weiter eigene Feldlagen (O7).

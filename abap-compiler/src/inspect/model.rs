@@ -7,6 +7,9 @@ use serde::{Serialize, Serializer};
 
 use crate::inspect::abap::{parse_l1, Item, Kind, Program, Statement, Token, TopItem};
 
+// XML-Helfer liegen in abap-rt, gemeinsam mit dem DDIC-Leser (FR-030, Stufe 3b).
+pub(crate) use abap_rt::ddic::{xml_blocks, xml_value};
+
 #[derive(Debug, Default, Serialize)]
 pub struct DataModel {
     pub statements: Vec<DatabaseStatement>,
@@ -1156,31 +1159,6 @@ fn analyze_with_inventory(files: &[(String, String)], inventory_files: &[String]
 pub fn analyze(files: &[(String, String)]) -> DataModel {
     let inventory: Vec<String> = files.iter().map(|(file, _)| file.clone()).collect();
     analyze_with_inventory(files, &inventory)
-}
-
-pub(crate) fn xml_blocks<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
-    let open = format!("<{tag}>");
-    let close = format!("</{tag}>");
-    let mut blocks = Vec::new();
-    let mut rest = xml;
-    while let Some(start) = rest.find(&open) {
-        let content = &rest[start + open.len()..];
-        let Some(end) = content.find(&close) else {
-            break;
-        };
-        blocks.push(&content[..end]);
-        rest = &content[end + close.len()..];
-    }
-    blocks
-}
-
-pub(crate) fn xml_value(block: &str, tag: &str) -> Option<String> {
-    let open = format!("<{tag}>");
-    let close = format!("</{tag}>");
-    let start = block.find(&open)? + open.len();
-    let end = block[start..].find(&close)? + start;
-    let value = block[start..end].trim();
-    (!value.is_empty()).then(|| value.to_uppercase())
 }
 
 fn ddic_relationships(files: &[(String, String)]) -> Vec<Relationship> {
