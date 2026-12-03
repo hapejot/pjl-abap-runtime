@@ -78,6 +78,11 @@ pub struct LoopFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Elem {
     Int,
+    /// Gepackte Zahl `p` (FR-004/FR-032): Stellen und Nachkommastellen wie bei `Ty::Packed`
+    Packed {
+        digits: usize,
+        scale: usize,
+    },
     Char(usize, CharKind),
     /// Datum `d` (DATS), FR-011
     Date,
@@ -90,6 +95,7 @@ impl Elem {
     pub fn ty(self) -> Ty {
         match self {
             Elem::Int => Ty::Int,
+            Elem::Packed { digits, scale } => Ty::Packed { digits, scale },
             Elem::Char(n, kind) => Ty::Char(n, kind),
             Elem::Date => Ty::Date,
             Elem::Str => Ty::Str,

@@ -231,9 +231,11 @@ Kleinschreibung, für `ASSIGN COMPONENT` auf feste Strukturen) und `abap_rt_str_
   Objekt- und Datenreferenzen. Objektreferenzen gehören zur Typwelt, wenn sie deklariert sind (nicht jede Klasse).
 - **Akzeptanzfälle:** `m54_create_data_program_types` (neu). `m54_error_create_data_program_type` ist umbenannt in
   `m54_error_create_data_unknown_type`: Ein Programmtyp ist kein Fehler mehr, ein unbekannter statischer Name schon.
-- **Beobachtung (nicht Teil von FR-032):** `DATA x TYPE p LENGTH 6 DECIMALS 2` und `TYPES ... TYPE p ...` werden im
-  Lowering als `i` abgebildet; gepackte Zahlen gibt es dort nur aus dem DDIC. `x = '12.34'` ist deshalb ein
-  Übersetzungsfehler („Text cannot be assigned to an integer field“).
+- **Beobachtung (behoben, 2026-12-04):** `DATA x TYPE p LENGTH 6 DECIMALS 2` wurde als `i` abgebildet. Jetzt ist es eine
+  gepackte Zahl (`Elem::Packed`, Stellen `2 · Länge − 1`), auch `TYPES` und `p` ohne Zusatz (8 Bytes, 15 Stellen,
+  0 Nachkommastellen). Fall `m54_create_data_packed_decl`. Offen: Text an ein gepacktes Feld (`x = '12.34'`) ist weiter
+  ein Übersetzungsfehler, wie bei DEC allgemein; und `p`-Zuweisung an weniger Nachkommastellen schneidet ab, ABAP rundet
+  kaufmännisch (siehe `rescale`).
 - **Grenzen:** `TABLE OF` mit `LENGTH`/`DECIMALS`, `TYPE HANDLE`, Typaliase auf Referenzen (`TYPES r TYPE REF TO x`)
   als dynamischer Name.
 

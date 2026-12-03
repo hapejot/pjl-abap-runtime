@@ -178,6 +178,13 @@ impl<'ctx> Codegen<'ctx> {
                 let p = llvm(self.alloca.build_alloca(self.i32t, "tmp"))?;
                 Ok((p, Dest::Int(p)))
             }
+            Elem::Packed { digits, scale } => {
+                let bytes = packed_bytes(digits);
+                let ty = self.ctx.i8_type().array_type(bytes as u32);
+                let p = llvm(self.alloca.build_alloca(ty, "tmp"))?;
+                llvm(self.builder.build_store(p, self.packed_zero(bytes)))?;
+                Ok((p, Dest::Packed(p, bytes, scale)))
+            }
             Elem::Char(n, kind) => {
                 let p = llvm(self.alloca.build_alloca(self.char_array(n), "tmp"))?;
                 Ok((p, Dest::Chars(p, n, kind)))

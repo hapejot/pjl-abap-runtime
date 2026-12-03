@@ -1385,9 +1385,14 @@ impl Lowerer {
         }
         match toks {
             [t] if t.is_word("i") => Ok(Elem::Int),
+            // `p` ohne Zusatz: ABAP-Standard 8 Bytes, 15 Stellen, 0 Nachkommastellen
+            [t] if t.is_word("p") => Ok(Elem::Packed {
+                digits: 15,
+                scale: 0,
+            }),
             [t] if matches!(
                 t.text.to_uppercase().as_str(),
-                "INT1" | "INT2" | "INT4" | "INT8" | "F" | "P"
+                "INT1" | "INT2" | "INT4" | "INT8" | "F"
             ) =>
             {
                 Ok(Elem::Int)
@@ -1442,19 +1447,7 @@ impl Lowerer {
                 }
                 Ok(Elem::Char(len, CharKind::C))
             }
-            [t, l, n, d, digits]
-                if t.is_word("p") && l.is_word("LENGTH") && d.is_word("DECIMALS") =>
-            {
-                let _: usize = n
-                    .text
-                    .parse()
-                    .or_else(|_| err(line, format!("Invalid length: {}", n.text)))?;
-                let _: usize = digits
-                    .text
-                    .parse()
-                    .or_else(|_| err(line, format!("Invalid decimal places: {}", digits.text)))?;
-                Ok(Elem::Int)
-            }
+            [t, rest @ ..] if t.is_word("p") && !rest.is_empty() => packed_elem(rest, line),
             [t] => match self.names.get(&word(t)) {
                 Some(Ty::Int) => Ok(Elem::Int),
                 Some(Ty::Str) => Ok(Elem::Str),
@@ -1699,6 +1692,48 @@ impl Lowerer {
         }
         Ok(out)
     }
+}
+
+/// `p [LENGTH len] [DECIMALS dec]` (ohne das Wort `p`): gepackte Zahl. Länge in Bytes, wie beim DDIC-Typ DEC: Stellen
+/// `2 · Länge − 1`, 1 bis 16 Bytes; ohne `LENGTH` 8 Bytes, ohne `DECIMALS` 0 Nachkommastellen (ABAP-Standard).
+fn packed_elem(toks: &[Token], line: usize) -> Result<Elem, CompileError> {
+    let mut bytes = 8usize;
+    let mut scale = 0usize;
+    let mut i = 0;
+    while i < toks.len() {
+        let keyword = &toks[i];
+        let Some(value) = toks.get(i + 1) else {
+            return err(line, format!("Missing value after {}", keyword.text));
+        };
+        if keyword.is_word("LENGTH") {
+            bytes = value
+                .text
+                .parse()
+                .or_else(|_| err(line, format!("Invalid length: {}", value.text)))?;
+        } else if keyword.is_word("DECIMALS") {
+            scale = value
+                .text
+                .parse()
+                .or_else(|_| err(line, format!("Invalid decimal places: {}", value.text)))?;
+        } else {
+            return err(line, format!("Type 'p' does not accept '{}'", keyword.text));
+        }
+        i += 2;
+    }
+    if !(1..=16).contains(&bytes) {
+        return err(
+            line,
+            format!("Length {bytes} of packed type p is not supported (1 to 16 bytes)"),
+        );
+    }
+    let digits = 2 * bytes - 1;
+    if scale > digits {
+        return err(
+            line,
+            format!("Decimal places {scale} exceed the {digits} digits of packed type p"),
+        );
+    }
+    Ok(Elem::Packed { digits, scale })
 }
 
 /// Fester Typ der Systemfelder (SAP-Standard), wenn ein Typname `sy-...` ist. Deklaration (`DATA`),
