@@ -4,6 +4,7 @@
 mod block;
 mod create_data;
 mod decl;
+mod dref;
 mod function;
 mod ir;
 mod screen;
@@ -207,6 +208,10 @@ struct Lowerer {
     declared_types: Vec<Ty>,
     /// Das Programm enthält `CREATE DATA` (FR-032)
     create_data: bool,
+    /// Zähler der verborgenen Feldsymbole für `dref->*`, `dref->komp` und `<fs>-komp` (FR-032 Stufe 2, Teil 4)
+    hidden_fs: usize,
+    /// Das Programm greift über ein verborgenes Feldsymbol auf eine Komponente zu (Teil 4)
+    component_access: bool,
     /// DDIC-Typnamen (Kleinschreibung), die als Typ übersetzt sind, für `CREATE DATA ... TYPE name` (FR-032)
     ddic_type_names: BTreeSet<String>,
 }
@@ -281,6 +286,8 @@ fn parse_l2_program(
         current_function: None,
         declared_types: Vec::new(),
         create_data: false,
+        hidden_fs: 0,
+        component_access: false,
         ddic_type_names: BTreeSet::new(),
     };
     lw.preload_ddic(ddic);
@@ -620,6 +627,9 @@ fn parse_l2_program(
             line,
         });
     let stmts: Vec<Stmt> = initial.chain(stmts).collect();
+    if lw.component_access {
+        lw.note_component_types();
+    }
     let (dyn_candidates, program_types) = if lw.create_data {
         (
             create_data::candidates(&lw.declared_types, &lw.names, &lw.structs),

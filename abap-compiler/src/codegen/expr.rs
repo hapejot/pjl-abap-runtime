@@ -13,6 +13,9 @@ impl<'ctx> Codegen<'ctx> {
                 self.compare(*op, x, y, line)
             }
             Cond::Initial(value) => {
+                if let Some(pointer) = self.data_ref_value(value)? {
+                    return llvm(self.builder.build_is_null(pointer, "dref_initial"));
+                }
                 if let Some(pointer) = self.date_ref(value)? {
                     return self.is_initial_date_at(pointer);
                 }
@@ -22,6 +25,10 @@ impl<'ctx> Codegen<'ctx> {
             }
             Cond::Assigned(value) => self.is_assigned(value, line),
             Cond::Bound(value) => {
+                if let Some(pointer) = self.data_ref_value(value)? {
+                    let is_null = llvm(self.builder.build_is_null(pointer, "dref_null"))?;
+                    return llvm(self.builder.build_not(is_null, "dref_bound"));
+                }
                 let (Val::Ref(pointer, _) | Val::Iface(pointer, _)) = self.eval(value, line)?
                 else {
                     return err(line, "IS BOUND expects an object reference");

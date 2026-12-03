@@ -129,14 +129,18 @@ impl<'ctx> Codegen<'ctx> {
         self.stmt_marks.last().copied()
     }
 
-    fn emit_stmt_dispatch(&mut self, s: &Stmt) -> CResult<()> {
+    pub(super) fn emit_stmt_dispatch(&mut self, s: &Stmt) -> CResult<()> {
         // Deklarationen erzeugen keinen Code und brauchen keinen Typzweig
         if matches!(s, Stmt::FieldSymbol { .. } | Stmt::Data { .. }) {
             return self.emit_stmt_plain(s);
         }
-        // ASSIGN dref->* setzt das Ziel selbst (FR-032)
-        if matches!(s, Stmt::AssignDeref { .. }) {
+        // ASSIGN dref->* setzt das Ziel selbst (FR-032); GET REFERENCE liest nur Zeiger und Tag
+        if matches!(s, Stmt::AssignDeref { .. } | Stmt::GetReference { .. }) {
             return self.emit_stmt_plain(s);
+        }
+        // Geprüfter Zugriff: das innere ASSIGN geht durch den Dispatcher (Teil 4)
+        if let Stmt::Guarded { inner, kind, line } = s {
+            return self.emit_guarded(inner, *kind, *line);
         }
         // ASSIGN COMPONENT: das Ziel wird gesetzt, offen ist nur die Struktur (FR-032)
         if let Stmt::AssignComponent { structure, .. }
@@ -162,16 +166,24 @@ impl<'ctx> Codegen<'ctx> {
             .into_iter()
             .filter(|n| text.contains(&format!("\"{n}\"")))
             .collect();
-        match used.as_slice() {
-            [] => self.emit_stmt_plain(s),
-            [name] => self.emit_specialized(name, s),
-            _ => err(
-                0,
-                format!(
-                    "multiple dynamic field symbols in one statement ({}) not supported yet",
-                    used.join(", ")
-                ),
-            ),
+        // Mehrere offene Feldsymbole (FR-032 Stufe 2, Teil 4): eines nach dem anderen festlegen; im Zweig des ersten
+        // geht die Anweisung wieder durch den Dispatcher. Das Ziel einer Zuweisung kommt zuletzt, damit sein
+        // Schreibzweig die Werte der übrigen schon kennt.
+        let target = match s {
+            Stmt::Assign {
+                target: Target::Var(v),
+                ..
+            } => Some(v.as_str()),
+            _ => None,
+        };
+        let first = used
+            .iter()
+            .find(|n| Some(n.as_str()) != target)
+            .or(used.first())
+            .cloned();
+        match first {
+            None => self.emit_stmt_plain(s),
+            Some(name) => self.emit_specialized(&name, s),
         }
     }
 
@@ -181,7 +193,7 @@ impl<'ctx> Codegen<'ctx> {
             .vars
             .iter()
             .chain(self.globals.iter())
-            .filter(|(n, v)| v.fs && v.ty == Ty::Dynamic && !self.fs_override.contains_key(*n))
+            .filter(|(n, v)| v.fs && v.ty == Ty::Dynamic && !self.fs_resolved(n))
             .map(|(n, _)| n.clone())
             .collect();
         names.into_iter().collect()
@@ -413,7 +425,15 @@ impl<'ctx> Codegen<'ctx> {
                 target,
                 value,
                 line,
-            } => self.assign_stmt(target, value, *line),
+            } => {
+                // Datenreferenz: Zeiger kopieren (FR-032 Stufe 2, Teil 4)
+                if let Target::Var(name) = target {
+                    if let Some(slot) = self.data_ref_slot_of(name) {
+                        return self.emit_data_ref_assign(slot, value, *line);
+                    }
+                }
+                self.assign_stmt(target, value, *line)
+            }
             Stmt::AssignComponent {
                 component,
                 structure,
@@ -526,6 +546,10 @@ impl<'ctx> Codegen<'ctx> {
                 if let Target::Var(name) = target {
                     if let Ok((h, _)) = self.table(name, *line) {
                         return self.call_void(self.rt.table_clear, &[h.into()]);
+                    }
+                    if let Some(slot) = self.data_ref_slot_of(name) {
+                        llvm(self.builder.build_store(slot, self.ptrt.const_null()))?;
+                        return Ok(());
                     }
                 }
                 let dst = self.dest(target, *line)?;
@@ -740,6 +764,10 @@ impl<'ctx> Codegen<'ctx> {
             } => self.emit_sql_write(*id, params, target, *line),
             Stmt::SqlCommit { rollback, line } => self.emit_sql_commit(*rollback, *line),
             Stmt::Screen { op, line } => self.emit_screen_op(op, *line),
+            Stmt::GetReference { dref, source, line } => {
+                self.emit_get_reference(dref, source, *line)
+            }
+            Stmt::Guarded { inner, kind, line } => self.emit_guarded(inner, *kind, *line),
             Stmt::NotSupported { tokens } => {
                 let keyword = tokens
                     .first()
@@ -1485,6 +1513,10 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn catch_class_ids(&self, name: &str) -> Vec<u64> {
+        // CX_ROOT ist die Wurzel aller Ausnahmeklassen (FR-032 Stufe 2, Teil 4); auslösbar sind nur Ausnahmen
+        if name == "cx_root" {
+            return (1..=self.classes.len() as u64).collect();
+        }
         self.classes
             .iter()
             .enumerate()

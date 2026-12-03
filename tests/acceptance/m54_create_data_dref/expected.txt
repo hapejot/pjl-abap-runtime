@@ -1,0 +1,16 @@
+initial
+not bound
+        42
+bound
+         7
+        25
+abc  
+         6
+        30
+xyz  
+        99
+Meier               
+        12
+equal
+cleared
+caught

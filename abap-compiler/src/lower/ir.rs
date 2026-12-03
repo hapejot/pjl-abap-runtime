@@ -179,6 +179,20 @@ pub enum Stmt {
         dref: String,
         line: usize,
     },
+    /// `GET REFERENCE OF source INTO dref` und `dref = REF #( source )` (FR-032 Stufe 2, Teil 4).
+    GetReference {
+        dref: String,
+        source: String,
+        line: usize,
+    },
+    /// Zugriff `dref->*`, `dref->komp` oder `<fs>-komp` in einer Anweisung (Teil 4): `inner` ist das `ASSIGN` in ein
+    /// verborgenes Feldsymbol. Scheitert es (`SY-SUBRC` ungleich 0), folgt ein Laufzeitfehler; sonst bleibt `SY-SUBRC`
+    /// unverändert. `kind` wie bei `abap_rt_dyn_access_error` (0 initiale Referenz, 1 Komponente fehlt).
+    Guarded {
+        inner: Box<Stmt>,
+        kind: i32,
+        line: usize,
+    },
     ReadTable {
         table: String,
         target: String,

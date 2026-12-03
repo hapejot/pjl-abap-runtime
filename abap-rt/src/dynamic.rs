@@ -383,16 +383,62 @@ fn built_shapes() -> MutexGuard<'static, HashMap<usize, &'static RtDesc>> {
 /// `json` zeigt auf `len` Bytes UTF-8, die bis Programmende bestehen (Konstante im Programm).
 #[no_mangle]
 pub unsafe extern "C" fn abap_rt_data_create_shape(json: *const u8, len: u64) -> *mut DataObject {
+    allocate(shape_desc(json, len, "CREATE DATA"))
+}
+
+/// Laufzeit-Tag zur Beschreibung `json` des Codegens, einmal je Konstante gebaut. Eine ungültige Beschreibung ist ein
+/// Laufzeitfehler mit `what` im Text.
+///
+/// # Safety
+/// Wie `abap_rt_data_create_shape`.
+unsafe fn shape_desc(json: *const u8, len: u64, what: &str) -> &'static RtDesc {
     if let Some(found) = built_shapes().get(&(json as usize)).copied() {
-        return allocate(found);
+        return found;
     }
     let bytes = std::slice::from_raw_parts(json, len as usize);
     let desc = serde_json::from_slice::<TypeDesc>(bytes)
         .map_err(|e| e.to_string())
         .and_then(|desc| build(&desc))
-        .unwrap_or_else(|reason| fail(&format!("CREATE DATA failed: {reason}")));
+        .unwrap_or_else(|reason| fail(&format!("{what} failed: {reason}")));
     built_shapes().insert(json as usize, desc);
-    allocate(desc)
+    desc
+}
+
+/// `GET REFERENCE OF dobj` und `REF #( dobj )` (FR-032 Stufe 2, Teil 4): Datenobjekt, das auf vorhandenen Speicher
+/// zeigt. `json` beschreibt den Typ des Datenobjekts wie bei `abap_rt_data_create_shape`.
+///
+/// # Safety
+/// `data` zeigt auf ein Datenobjekt dieses Typs. `json` wie bei `abap_rt_data_create_shape`.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_data_wrap(
+    data: *mut u8,
+    json: *const u8,
+    len: u64,
+) -> *mut DataObject {
+    let tag = shape_desc(json, len, "GET REFERENCE");
+    Box::into_raw(Box::new(DataObject { data, tag }))
+}
+
+/// Wie `abap_rt_data_wrap` für ein Feldsymbol ohne festen Typ: `tag` ist sein Tag (Laufzeit oder Codegen).
+///
+/// # Safety
+/// `data` zeigt auf ein Datenobjekt, das `tag` beschreibt.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_data_wrap_tag(data: *mut u8, tag: *const u8) -> *mut DataObject {
+    Box::into_raw(Box::new(DataObject {
+        data,
+        tag: tag as *const RtDesc,
+    }))
+}
+
+/// Laufzeitfehler beim Zugriff über eine Datenreferenz oder ein Feldsymbol ohne festen Typ (Teil 4): 0 = initiale
+/// Datenreferenz (`DATREF_NOT_ASSIGNED`), 1 = Komponente fehlt.
+#[no_mangle]
+pub extern "C" fn abap_rt_dyn_access_error(kind: i32) -> ! {
+    match kind {
+        0 => fail("data reference is not set (DATREF_NOT_ASSIGNED)"),
+        _ => fail("component does not exist in the referenced data object"),
+    }
 }
 
 /// Größte Länge eines Feldes vom Typ `c` oder `n` (wie in ABAP).

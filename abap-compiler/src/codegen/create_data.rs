@@ -409,10 +409,119 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// Slot einer Datenreferenz (`TYPE REF TO data`) mit diesem Namen, sonst `None` (Teil 4).
+    pub(super) fn data_ref_slot_of(&self, name: &str) -> Option<PointerValue<'ctx>> {
+        let (slot, ty) = self.data(name, 0).ok()?;
+        self.is_data_ref(ty).then_some(slot)
+    }
+
+    /// Wert (Zeiger auf das Datenobjekt der Laufzeit) einer Datenreferenz in `e`, sonst `None`.
+    pub(super) fn data_ref_value(&self, e: &Expr) -> CResult<Option<PointerValue<'ctx>>> {
+        let Expr::Var(name) = e else {
+            return Ok(None);
+        };
+        let Some(slot) = self.data_ref_slot_of(name) else {
+            return Ok(None);
+        };
+        Ok(Some(
+            llvm(self.builder.build_load(self.ptrt, slot, "dref_value"))?.into_pointer_value(),
+        ))
+    }
+
+    /// `dref = wert` mit einer Datenreferenz als Ziel: nur eine andere Datenreferenz ist zulässig (Teil 4).
+    pub(super) fn emit_data_ref_assign(
+        &mut self,
+        slot: PointerValue<'ctx>,
+        value: &Expr,
+        line: usize,
+    ) -> CResult<()> {
+        let Some(object) = self.data_ref_value(value)? else {
+            return err(
+                line,
+                "assignment to a data reference expects a data reference (REF TO data) or REF #( )",
+            );
+        };
+        llvm(self.builder.build_store(slot, object))?;
+        Ok(())
+    }
+
+    /// `GET REFERENCE OF source INTO dref` (Teil 4): Datenobjekt der Laufzeit mit Zeiger auf `source` und dessen Typ.
+    pub(super) fn emit_get_reference(
+        &mut self,
+        dref: &str,
+        source: &str,
+        line: usize,
+    ) -> CResult<()> {
+        let slot = self.data_ref_slot(dref, "GET REFERENCE", line)?;
+        let symbol = self.var(source, line).ok().cloned();
+        let object = match symbol {
+            Some(v) if v.fs && v.ty == Ty::Dynamic && !self.fs_override.contains_key(source) => {
+                let Some(tag_slot) = v.tag else {
+                    return err(line, format!("Field symbol '{source}' has no type tag"));
+                };
+                let data = llvm(self.builder.build_load(self.ptrt, v.slot, "ref_data"))?
+                    .into_pointer_value();
+                let tag = llvm(self.builder.build_load(self.ptrt, tag_slot, "ref_tag"))?
+                    .into_pointer_value();
+                self.call_ptr(self.rt.data_wrap_tag, &[data.into(), tag.into()])?
+            }
+            _ => {
+                let (data, ty) = self.data(source, line)?;
+                let Some((json, len)) = self.shape_const(ty) else {
+                    return err(
+                        line,
+                        format!("GET REFERENCE OF '{source}' is not supported for this type yet"),
+                    );
+                };
+                self.call_ptr(
+                    self.rt.data_wrap,
+                    &[data.into(), json.into(), self.len(len as usize).into()],
+                )?
+            }
+        };
+        llvm(self.builder.build_store(slot, object))?;
+        Ok(())
+    }
+
+    /// Geprüfter Zugriff (Teil 4): `inner` setzt ein verborgenes Feldsymbol. Scheitert es, folgt ein Laufzeitfehler,
+    /// sonst bekommt `SY-SUBRC` seinen Wert von vorher zurück.
+    pub(super) fn emit_guarded(&mut self, inner: &Stmt, kind: i32, _line: usize) -> CResult<()> {
+        let subrc = self.sy_slot("sy-subrc")?;
+        let saved = llvm(self.builder.build_load(self.i32t, subrc, "saved_subrc"))?;
+        self.emit_stmt_dispatch(inner)?;
+        let rc = llvm(self.builder.build_load(self.i32t, subrc, "guard_subrc"))?.into_int_value();
+        let failed = llvm(self.builder.build_int_compare(
+            IntPredicate::NE,
+            rc,
+            self.i32t.const_zero(),
+            "guard_failed",
+        ))?;
+        let fail = self.new_block("guard_fail")?;
+        let ok = self.new_block("guard_ok")?;
+        llvm(self.builder.build_conditional_branch(failed, fail, ok))?;
+        self.builder.position_at_end(fail);
+        self.call_void(
+            self.rt.dyn_access_error,
+            &[self.i32t.const_int(kind as u64, false).into()],
+        )?;
+        llvm(self.builder.build_unreachable())?;
+        self.builder.position_at_end(ok);
+        llvm(self.builder.build_store(subrc, saved))?;
+        Ok(())
+    }
+
     /// Feldsymbol ohne festen Typ, dessen Typ in dieser Anweisung offen ist.
     pub(super) fn is_open_fs(&self, name: &str) -> bool {
         self.var(name, 0)
-            .is_ok_and(|v| v.fs && v.ty == Ty::Dynamic && !self.fs_override.contains_key(name))
+            .is_ok_and(|v| v.fs && v.ty == Ty::Dynamic && !self.fs_resolved(name))
+    }
+
+    /// Feldsymbol ohne festen Typ, dessen Typ im aktuellen Zweig feststeht: Typ des Codegens, gelesener Wert oder
+    /// Laufzeit-Tabelle.
+    pub(super) fn fs_resolved(&self, name: &str) -> bool {
+        self.fs_override.contains_key(name)
+            || self.fs_values.contains_key(name)
+            || self.fs_tables.contains_key(name)
     }
 
     /// `ASSIGN COMPONENT` mit einer Struktur in einem Feldsymbol ohne festen Typ. Ein Laufzeit-Tag geht über die
@@ -741,7 +850,7 @@ impl<'ctx> Codegen<'ctx> {
         llvm(self.builder.build_conditional_branch(condition, hit, next))?;
         let failed = self.attempt(hit, end, &mut |cg| {
             cg.fs_override.insert(name.to_string(), ty);
-            let result = cg.emit_stmt_plain(s);
+            let result = cg.emit_stmt_dispatch(s);
             cg.fs_override.remove(name);
             result
         })?;
@@ -842,7 +951,7 @@ impl<'ctx> Codegen<'ctx> {
             Some((value, line)) => self
                 .eval(value, line)
                 .and_then(|v| self.dyn_store(data, tag, v, line)),
-            None => self.emit_stmt_plain(s),
+            None => self.emit_stmt_dispatch(s),
         };
         self.fs_values.remove(name);
         result
@@ -980,7 +1089,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             _ => {
                 self.fs_tables.insert(name.to_string(), handle);
-                let result = self.emit_stmt_plain(s);
+                let result = self.emit_stmt_dispatch(s);
                 self.fs_tables.remove(name);
                 result
             }

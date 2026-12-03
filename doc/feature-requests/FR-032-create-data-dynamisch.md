@@ -1,7 +1,7 @@
 # FR-032: `CREATE DATA` mit Typname (voll dynamisch)
 
-Status: Stufe 1 umgesetzt (2026-12-03), Stufe 2 in Arbeit: Teile 1 bis 3 (Laufzeittypen ohne Gegenstück, Tabellen,
-Programmtypen und Zusätze) umgesetzt, Teil 4 (Datenreferenzen) offen. Siehe
+Status: Stufe 1 umgesetzt (2026-12-03), Stufe 2 umgesetzt (2026-12-03): Teile 1 bis 4 (Laufzeittypen ohne
+Gegenstück, Tabellen, Programmtypen und Zusätze, Datenreferenzen). Siehe
 „Umsetzung Stufe 1“, „Umsetzung Stufe 2“ und `doc/sprache.md`, Abschnitt 5x.
 Beispiel: keines direkt.
 Stelle im Beispiel: keine.
@@ -100,8 +100,8 @@ Festlegung des Nutzers (2026-12-03): alle vier Teile, in dieser Reihenfolge, je 
 - Teil 2 (umgesetzt): `CREATE DATA ... TYPE TABLE OF (name)`, Tabellentypen, `LOOP`/`APPEND`/`READ` über ein
   Feldsymbol.
 - Teil 3 (umgesetzt): `LIKE`, `TYPE REF TO`, `LENGTH`, `DECIMALS`; Programmtypen (`TYPES`) als Name, auch dynamisch.
-- Teil 4: `dref->*` direkt in Ausdrücken, `dref->komp`, Zuweisung von Datenreferenzen, `GET REFERENCE`, `REF #( )`.
-- `CATCH cx_root` fängt `CX_SY_CREATE_DATA_ERROR` nicht (bestehende Grenze: nur eine externe Oberklasse).
+- Teil 4 (umgesetzt): `dref->*` direkt in Ausdrücken, `dref->komp`, Zuweisung von Datenreferenzen, `GET REFERENCE`, `REF #( )`.
+- `CATCH cx_root` fängt `CX_SY_CREATE_DATA_ERROR` (umgesetzt in Teil 4).
 
 ## C-ABI (Stufe 1)
 
@@ -236,3 +236,36 @@ Kleinschreibung, für `ASSIGN COMPONENT` auf feste Strukturen) und `abap_rt_str_
   Übersetzungsfehler („Text cannot be assigned to an integer field“).
 - **Grenzen:** `TABLE OF` mit `LENGTH`/`DECIMALS`, `TYPE HANDLE`, Typaliase auf Referenzen (`TYPES r TYPE REF TO x`)
   als dynamischer Name.
+
+### Teil 4: Datenreferenzen (2026-12-03)
+
+- **Lowering (`lower/dref.rs`):** Vor jeder Anweisung (und vor dem Kopf eines Blocks) werden `dref->*`, `dref->komp`
+  und `<fs>-komp` (Feldsymbol ohne Typ) in verborgene Feldsymbole ohne Typ (`<%dN>`) aufgelöst: `ASSIGN dref->*` und je
+  Komponente `ASSIGN COMPONENT`, jeweils in `Stmt::Guarded`. Die Anweisung selbst sieht nur das Feldsymbol. Nicht
+  umgeschrieben werden Deklarationen, `CREATE`, `GET`, `UNASSIGN` und bei `ASSIGN` alles außer `dref->*` in der Quelle.
+  `ELSEIF` mit einem solchen Zugriff ist ein Übersetzungsfehler. `GET REFERENCE OF x INTO dref` und `dref = REF #( x )`
+  ergeben `Stmt::GetReference`, wenn `dref` vom Typ `REF TO data` ist; sonst bleibt `GET REFERENCE` extern. Die
+  Komponententypen der Strukturen in der Typwelt der Feldsymbole kommen am Ende dazu (`note_component_types`).
+- **Parser:** `GET REFERENCE`, `GET TIME`, `GET PARAMETER` und weitere `GET`-Anweisungen galten als Ereignis
+  `GET <knoten>` („Unsupported event/routine: GET“). Jetzt ist nur `GET` mit einem anderen Wort ein Ereignis.
+- **Codegen:** `Stmt::Guarded` merkt sich `SY-SUBRC`, übersetzt das innere `ASSIGN` und ruft bei `SY-SUBRC` ungleich 0
+  `abap_rt_dyn_access_error` auf; sonst bekommt `SY-SUBRC` den alten Wert. Zuweisung an eine Datenreferenz kopiert den
+  Zeiger (nur von einer Datenreferenz), `CLEAR` setzt null, `IS BOUND`/`IS INITIAL` prüfen auf null. `CATCH cx_root`
+  fängt alle Klassen. Der Verteiler legt mehrere Feldsymbole ohne Typ in einer Anweisung nacheinander fest (Ziel einer
+  Zuweisung zuletzt); in den Zweigen geht die Anweisung wieder durch den Verteiler. Als festgelegt gilt ein Feldsymbol
+  mit Typ des Codegens, gelesenem Wert oder Laufzeit-Tabelle (`fs_resolved`).
+- **Laufzeit:**
+
+  | Funktion | Signatur | Bedeutung |
+  |---|---|---|
+  | `abap_rt_data_wrap` | `(data: *mut u8, json: *const u8, len: u64) -> *mut DataObject` | Referenz auf vorhandene Daten mit Typbeschreibung des Codegens |
+  | `abap_rt_data_wrap_tag` | `(data: *mut u8, tag: *const u8) -> *mut DataObject` | dasselbe mit dem Tag eines Feldsymbols ohne Typ |
+  | `abap_rt_dyn_access_error` | `(kind: i32) -> !` | Laufzeitfehler: 0 initiale Referenz, 1 Komponente fehlt |
+
+- **Akzeptanzfälle:** `m54_create_data_dref`, `m54_runtime_dref_initial`, `m54_runtime_dref_component`. Unit-Tests in
+  `lower/dref.rs`.
+- **Beobachtung (nicht Teil von FR-032):** `dref->nr = 12` mit einer NUMC-4-Komponente aus dem DDIC ergibt ` 12 ` statt
+  `0012` (bekannter Fehler int → NUMC im Codegen). Der Akzeptanzfall nutzt deshalb die INT4-Komponente.
+- **Grenzen:** Zugriffe in String-Templates und in `ELSEIF`, typisierte Datenreferenzen (`TYPE REF TO i`), `REF #( )`
+  mit Ausdruck statt Name, Vergleich zweier Datenreferenzen. Eine Referenz auf lokale Daten einer Routine wird nach
+  deren Ende nicht ungültig gemacht.

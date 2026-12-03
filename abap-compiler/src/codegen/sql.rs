@@ -243,7 +243,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(p)
     }
 
-    fn sy_slot(&self, name: &str) -> CResult<PointerValue<'ctx>> {
+    pub(super) fn sy_slot(&self, name: &str) -> CResult<PointerValue<'ctx>> {
         match self.globals.get(name) {
             Some(v) => Ok(v.slot),
             None => err(0, format!("internal error: system field {name} is missing")),

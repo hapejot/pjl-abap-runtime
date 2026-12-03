@@ -24,6 +24,10 @@ impl Lowerer {
         body: &[Item],
         out: &mut Vec<Stmt>,
     ) -> Result<(), CompileError> {
+        // Zugriffe über Datenreferenzen im Kopf (FR-032 Stufe 2, Teil 4): einmal vor dem Block aufgelöst
+        if let Some(rewritten) = self.rewrite_access(head, out) {
+            return self.lower_block(&rewritten, body, out);
+        }
         let line = head.line;
         let toks = &head.tokens;
         match head.keyword().as_str() {
@@ -36,6 +40,12 @@ impl Lowerer {
                         Item::Statement(s) if s.keyword() == "ELSEIF" => {
                             if matches!(segs.last(), Some((None, _))) {
                                 return err(s.line, "ELSEIF after ELSE");
+                            }
+                            if self.rewrite_access(s, &mut Vec::new()).is_some() {
+                                return err(
+                                    s.line,
+                                    "access via data reference or '<fs>-comp' of a generic field symbol in ELSEIF is not supported yet",
+                                );
                             }
                             segs.push((Some(parse_cond(&s.tokens[1..], s.line)?), Vec::new()));
                         }

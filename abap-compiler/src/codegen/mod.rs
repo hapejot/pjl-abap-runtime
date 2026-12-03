@@ -266,6 +266,10 @@ struct Rt<'ctx> {
     /// Programmtypen, `LIKE`, `LENGTH` (FR-032, Stufe 2)
     data_create_shape: FunctionValue<'ctx>,
     data_create_sized: FunctionValue<'ctx>,
+    /// Datenreferenzen auf vorhandene Daten und Zugriffsfehler (FR-032, Stufe 2, Teil 4)
+    data_wrap: FunctionValue<'ctx>,
+    data_wrap_tag: FunctionValue<'ctx>,
+    dyn_access_error: FunctionValue<'ctx>,
     dyn_name_eq: FunctionValue<'ctx>,
     str_units: FunctionValue<'ctx>,
     external_call: FunctionValue<'ctx>,
@@ -653,6 +657,18 @@ impl<'ctx> Codegen<'ctx> {
             data_create_sized: f(
                 "abap_rt_data_create_sized",
                 ptrt.fn_type(&[ptrt.into(), i64t.into(), i64t.into(), i64t.into()], false),
+            ),
+            data_wrap: f(
+                "abap_rt_data_wrap",
+                ptrt.fn_type(&[ptrt.into(), ptrt.into(), i64t.into()], false),
+            ),
+            data_wrap_tag: f(
+                "abap_rt_data_wrap_tag",
+                ptrt.fn_type(&[ptrt.into(), ptrt.into()], false),
+            ),
+            dyn_access_error: f(
+                "abap_rt_dyn_access_error",
+                void.fn_type(&[i32t.into()], false),
             ),
             dyn_name_eq: f(
                 "abap_rt_dyn_name_eq",

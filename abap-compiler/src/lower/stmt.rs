@@ -8,6 +8,15 @@ impl Lowerer {
         s: &Statement,
         out: &mut Vec<Stmt>,
     ) -> Result<(), CompileError> {
+        // Datenreferenzen (FR-032 Stufe 2, Teil 4): `REF #( )` vor dem Schnitt am Pragma (`#`), Zugriffe über `->`
+        // und `<fs>-komp` werden vorab in verborgene Feldsymbole aufgelöst
+        if let Some(stmt) = self.lower_ref_constructor(&s.tokens, s.line) {
+            out.push(stmt);
+            return Ok(());
+        }
+        if let Some(rewritten) = self.rewrite_access(s, out) {
+            return self.lower_stmt(&rewritten, out);
+        }
         let line = s.line;
         let pragma_start = s
             .tokens
@@ -872,6 +881,10 @@ impl Lowerer {
                 Ok(())
             }
             "GET" if toks.get(1).is_some_and(|token| token.is_word("REFERENCE")) => {
+                if let Some(stmt) = self.lower_get_reference(toks, line) {
+                    out.push(stmt);
+                    return Ok(());
+                }
                 out.push(Stmt::ExternalOperation {
                     name: "get_reference".into(),
                     line,
