@@ -7,6 +7,8 @@
 
 use std::fmt::{self, Write as _};
 
+pub mod roh;
+
 /// Unterstützte DDIC-Typen. Länge und Nachkommastellen sind beim Parsen bereits geprüft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Typ {

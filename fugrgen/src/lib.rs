@@ -52,11 +52,15 @@ pub enum Richtung {
     Importing,
     Exporting,
     Changing,
+    /// Tabellenparameter (`TABLES`). Nur über die Bibliothek (FR-030, `ddic-fetch`), nicht im Eingabeformat.
+    Tabellen,
 }
 
 /// Ein Parameter der Schnittstelle. `typ` ist ein DDIC-Typname (z. B. `I`, `CHAR10`, `ZKUNDE`).
 /// `wert` ist `true`, wenn die Eingabe `VALUE` direkt nach der Richtung nennt. Dann steht im Kommentarblock
 /// `VALUE(...)`, sonst `REFERENCE(...)` (FR-028, Stufe 2). `referenz` ist das Kennzeichen `REFERENCE` der XML.
+/// `struktur` gilt nur für `Tabellen`: `true` schreibt `DBSTRUCT` (Zeilenstruktur), `false` schreibt `TYP`
+/// (Tabellentyp).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parameter {
     pub name: String,
@@ -65,6 +69,7 @@ pub struct Parameter {
     pub referenz: bool,
     pub wert: bool,
     pub optional: bool,
+    pub struktur: bool,
     pub zeile: usize,
 }
 
@@ -437,6 +442,7 @@ fn parameter_parsen(
         referenz,
         wert,
         optional,
+        struktur: false,
         zeile,
     })
 }
@@ -519,7 +525,7 @@ pub fn fugr_xml(gruppe: &Gruppe) -> String {
     xml_rahmen(&s)
 }
 
-/// Ein `<item>` in `FUNCTIONS`. Reihenfolge: FUNCNAME, IMPORT, CHANGING, EXPORT, EXCEPTION.
+/// Ein `<item>` in `FUNCTIONS`. Reihenfolge: FUNCNAME, IMPORT, CHANGING, EXPORT, TABLES, EXCEPTION.
 /// Die Stellung von CHANGING ist nicht im Export belegt, siehe README. Leere Blöcke werden nicht geschrieben.
 fn baustein_xml(s: &mut String, baustein: &Baustein) {
     s.push_str("    <item>\n");
@@ -552,6 +558,30 @@ fn baustein_xml(s: &mut String, baustein: &Baustein) {
             let _ = writeln!(s, "      </{satz}>");
         }
         let _ = writeln!(s, "     </{block}>");
+    }
+    // TABLES (RSTBL): Reihenfolge PARAMETER, DBSTRUCT, OPTIONAL, TYP wie in der Vorlage (siehe README).
+    let tabellen: Vec<&Parameter> = baustein
+        .parameter
+        .iter()
+        .filter(|p| p.richtung == Richtung::Tabellen)
+        .collect();
+    if !tabellen.is_empty() {
+        s.push_str("     <TABLES>\n");
+        for p in tabellen {
+            s.push_str("      <RSTBL>\n");
+            let _ = writeln!(s, "       <PARAMETER>{}</PARAMETER>", p.name);
+            if p.struktur {
+                let _ = writeln!(s, "       <DBSTRUCT>{}</DBSTRUCT>", p.typ);
+            }
+            if p.optional {
+                s.push_str("       <OPTIONAL>X</OPTIONAL>\n");
+            }
+            if !p.struktur {
+                let _ = writeln!(s, "       <TYP>{}</TYP>", p.typ);
+            }
+            s.push_str("      </RSTBL>\n");
+        }
+        s.push_str("     </TABLES>\n");
     }
     if !baustein.ausnahmen.is_empty() {
         s.push_str("     <EXCEPTION>\n");
@@ -601,6 +631,7 @@ const TRENNSTRICHE: usize = 68;
 /// mit den Parametern darunter als `*"     <Angabe>(<name>) TYPE  <typ>`, zwei Leerzeichen nach `TYPE`,
 /// bei `OPTIONAL` ein Leerzeichen davor. Ausnahmen stehen unter `*"  EXCEPTIONS` als `*"      <name>`.
 /// Zum Schluss wieder die Trennzeile. Jede Zeile beginnt mit `*"`, damit der ABAP-Lexer sie als Kommentar liest.
+/// Tabellenparameter (`Tabellen`) stehen nicht im Kommentarblock; ihr Format ist nicht belegt (nur die XML schreibt sie).
 ///
 /// `<Angabe>` ist `VALUE`, wenn die Eingabe `VALUE` nennt, sonst `REFERENCE` (FR-028, Stufe 2). Der Kommentarblock
 /// ist die Quelle der Übergabe für abapc. Die Vorgabe der Eingabe ist also ausdrücklich: Ohne `VALUE` steht
@@ -1185,5 +1216,65 @@ FUNCTION ZF_INC
             baustein_abap(&gruppen(BEISPIEL)[0].bausteine[0])
         );
         let _ = fs::remove_dir_all(&ordner);
+    }
+
+    fn tabellen_parameter(name: &str, typ: &str, struktur: bool, optional: bool) -> Parameter {
+        Parameter {
+            name: name.to_string(),
+            richtung: Richtung::Tabellen,
+            typ: typ.to_string(),
+            referenz: false,
+            wert: false,
+            optional,
+            struktur,
+            zeile: 0,
+        }
+    }
+
+    #[test]
+    fn tables_mit_dbstruct_schreibt_rstbl_mit_dbstruct() {
+        let baustein = Baustein {
+            name: "DDIF_X".to_string(),
+            parameter: vec![tabellen_parameter("DFIES_TAB", "DFIES", true, true)],
+            ausnahmen: Vec::new(),
+            zeile: 0,
+        };
+        let xml = fugr_xml(&Gruppe {
+            name: "SDIF".to_string(),
+            text: None,
+            top: None,
+            bausteine: vec![baustein],
+            zeile: 0,
+        });
+        assert!(
+            xml.contains(
+                "     <TABLES>\n      <RSTBL>\n       <PARAMETER>DFIES_TAB</PARAMETER>\n       <DBSTRUCT>DFIES</DBSTRUCT>\n       <OPTIONAL>X</OPTIONAL>\n      </RSTBL>\n     </TABLES>\n"
+            ),
+            "{xml}"
+        );
+        assert!(!xml.contains("<TYP>DFIES</TYP>"));
+    }
+
+    #[test]
+    fn tables_mit_tabellentyp_schreibt_typ_statt_dbstruct() {
+        let baustein = Baustein {
+            name: "ZF_T".to_string(),
+            parameter: vec![tabellen_parameter("IT_X", "ZTT_X", false, false)],
+            ausnahmen: Vec::new(),
+            zeile: 0,
+        };
+        let xml = baustein_xml_text(&baustein);
+        assert!(
+            xml.contains("<RSTBL>\n       <PARAMETER>IT_X</PARAMETER>\n       <TYP>ZTT_X</TYP>"),
+            "{xml}"
+        );
+        assert!(!xml.contains("DBSTRUCT"));
+    }
+
+    /// `FUNCTIONS`-Eintrag eines einzelnen Bausteins als Text, für die Tests.
+    fn baustein_xml_text(baustein: &Baustein) -> String {
+        let mut s = String::new();
+        baustein_xml(&mut s, baustein);
+        s
     }
 }

@@ -8,7 +8,7 @@ use abap_compiler::{
     analyze,
     ast::CompileError,
     codegen::Codegen,
-    dynpro, inspect, library,
+    ddicfetch, dynpro, inspect, library,
     lower::{lower_program_with_globals, parse_source_with_groups, Ir},
     project, sqlcheck,
 };
@@ -74,6 +74,8 @@ enum Sub {
     Inspect(inspect::cli::Options),
     /// Analyze translation errors: unknown names, presumed kind, compiler gaps
     Analyze(analyze::Options),
+    /// Fetch DDIC definitions and function interfaces from an SAP system (read only) as abapGit XML into a DDIC folder (FR-030)
+    DdicFetch(ddicfetch::Options),
     /// Manage external libraries
     #[command(subcommand)]
     Library(LibraryCmd),
@@ -382,6 +384,12 @@ fn main() {
         }
         Some(Sub::Analyze(opts)) => {
             analyze::run(opts);
+            return;
+        }
+        Some(Sub::DdicFetch(opts)) => {
+            if let Err(e) = ddicfetch::run(opts) {
+                fail(e);
+            }
             return;
         }
         Some(Sub::Library(LibraryCmd::Build(opts))) => {

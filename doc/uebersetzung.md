@@ -25,12 +25,32 @@ abapc <export.zip> -o <ausgabe.exe> [--program <name>]
 abapc inspect <export.zip> [...]        # abapGit-Export untersuchen
 abapc analyze ...                       # Übersetzungsfehler auswerten
 abapc library build ...                 # externe Bibliothek als JSON erzeugen
+abapc ddic-fetch --out <ddic> [...] NAME...  # DDIC aus einem SAP-System holen (Feature rfc)
 ```
 
 - `-o` ist Pflicht für die Übersetzung.
 - `--emit-ir` schreibt die LLVM-IR-Datei. Das hilft beim Nachvollziehen der Codeerzeugung.
 - Bei ZIP-Eingabe wird das Hauptprogramm über `--program` gewählt. Fehlt die Angabe, muss genau ein
   Programm mit `REPORT` im Export liegen.
+
+### DDIC aus einem System holen (`ddic-fetch`)
+
+```
+abapc ddic-fetch --out <ddic-ordner> [--force] [--dest <destination>] [--function <NAME>] NAME...
+```
+
+- Liest lesend Strukturen, Datenelemente, Domänen und Tabellentypen (`NAME`) und Funktionsschnittstellen
+  (`--function`, wiederholbar) aus einem SAP-System. Ausgabe ist abapGit-XML im DDIC-Ordner des Projekts.
+- Braucht den Build mit Feature `rfc` (`cargo build -p abap-compiler --features rfc`). Die Destination steht in
+  `sapnwrfc.ini`. Sie kommt aus `--dest` oder aus `ABAPC_RFC_DESTINATION`. Der Pfad zur `sapnwrfc.ini` kommt aus
+  `RFC_INI`.
+- Ohne `--force` bricht der Lauf ab, bevor etwas geschrieben wird, wenn eine Datei schon existiert. Mit `--force` wird
+  überschrieben. Eine Funktionsgruppe wird dabei als Ganzes neu geschrieben.
+- Abhängigkeiten werden mitgeholt. Fehlt ein Typ im System, steht eine Warnung auf stderr, die Datei entsteht trotzdem.
+  Parameter, die der Übersetzer nicht abbilden kann (zum Beispiel RAW), fehlen in der Schnittstelle, mit Warnung.
+- Jede Datei trägt einen Herkunftskommentar mit Destination-Name und Datum. Die Übersetzung ignoriert ihn.
+- Stand, Quellen und offene Punkte: `doc/feature-requests/FR-030-ddic-xml-als-quelle.md`, Abschnitt „Stand der
+  Umsetzung (Stufe 2)“.
 
 ## 3. Ablauf
 

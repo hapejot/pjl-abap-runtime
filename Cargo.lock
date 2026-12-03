@@ -11,6 +11,8 @@ dependencies = [
  "cc",
  "clap",
  "crossterm",
+ "ddicgen",
+ "fugrgen",
  "inkwell",
  "librfc-rust",
  "regex",

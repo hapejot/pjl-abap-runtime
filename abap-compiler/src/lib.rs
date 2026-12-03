@@ -4,6 +4,7 @@ pub mod analyze;
 pub mod ast;
 pub mod codegen;
 pub mod ddic;
+pub mod ddicfetch;
 pub mod dynpro;
 pub mod fugr_xml;
 pub mod inspect;

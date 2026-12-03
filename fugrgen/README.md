@@ -181,7 +181,8 @@ Die Belege und Vermutungen zum Format stehen in den Hinweisen unten.
 
 ## Grenzen
 
-- Nicht unterstützt: Tabellenparameter (`TABLES`), `DEFAULT`, `DBFIELD`, Dokumentation, Kurztexte je Baustein, Remote-Aufrufe, Namensräume (`/ABC/...`).
+- Nicht unterstützt im Eingabeformat: Tabellenparameter (`TABLES`; sie entstehen nur über `abapc ddic-fetch`, FR-030),
+  `DEFAULT`, `DBFIELD`, Dokumentation, Kurztexte je Baustein, Remote-Aufrufe, Namensräume (`/ABC/...`).
 - Bausteintypen werden nicht auf Generik geprüft. `TYPE C` ohne Länge wird akzeptiert.
 - `GLOBAL_FLAG` wird nicht geschrieben. Ob die Bausteine nach dem Import global sichtbar sind, ist nicht geprüft.
 - Die Prüfung ist fachlich, nicht gegen ein SAP-System. Die Ausgabe vor produktiver Verwendung prüfen.
