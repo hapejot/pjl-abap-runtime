@@ -13,3 +13,4 @@ pub mod project;
 pub mod rfc;
 pub mod sqlcheck;
 pub mod symbols;
+pub mod types;

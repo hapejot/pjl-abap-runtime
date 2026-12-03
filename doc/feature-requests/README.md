@@ -1,6 +1,6 @@
 # Feature-Requests an den Compiler
 
-Stand: 2026-12-01. Hier stehen Funktionen, die echtes ABAP hat und `abapc` noch fehlen. Ein Request
+Stand: 2026-12-03. Hier stehen Funktionen, die echtes ABAP hat und `abapc` noch fehlen. Ein Request
 entsteht, wenn ein Beispiel (poc-crm, poc-finance) an einer Lücke hängt. Die Umsetzung entscheidet der
 Nutzer. Der Compiler wird nicht still erweitert.
 
@@ -39,6 +39,7 @@ Nutzer. Der Compiler wird nicht still erweitert.
 | [FR-028](FR-028-value-kopie-semantik.md) | Kopie-Semantik von `VALUE(x)` bei FORM, Methoden und Funktionsbausteinen (Kopie hinein, Zurückschreiben nur bei normalem Ende) | keines direkt | umgesetzt (Stufe 1 und 2, Abschnitte 5s und 5t; Festlegungen Q1 bis Q8 nicht gegen SAP geprüft) |
 | [FR-029](FR-029-default-bei-funktionsbausteinen.md) | `DEFAULT` bei Parametern von Funktionsbausteinen (Altform und XML) | keines direkt | umgesetzt (Stufe 1, Literale, Abschnitt 5u; Konstanten und Namen offen; F4 `DEFAULT` ohne `OPTIONAL` ist Projektfestlegung, offen) |
 | [FR-030](FR-030-ddic-xml-als-quelle.md) | DDIC-XML (abapGit) als einzige Typquelle, Erzeugung aus einem Zielsystem bei Bedarf | alle mit DDIC-Ordner | offen (Plan; DDIC-Daten werden eingecheckt, im bestehenden DDIC-Ordner) |
+| [FR-031](FR-031-zentrales-typmodul.md) | Zentrales Typ-Modul im Compiler (`TypeSource`, Katalog mit Cache, Layout, Semantik), zunächst ohne Verdrahtung | keines direkt (Grundlage für FR-030) | Stufe 1 umgesetzt (losgelöst, `abap-compiler/src/types/`); Verdrahtung und Laufzeit offen (siehe FR-031) |
 
 Reihenfolge der Umsetzung (festgelegt vom Nutzer, 2026-11-28): FR-002, FR-003, FR-001, FR-004, FR-005.
 FR-006 ist noch nicht eingeordnet; die Reihenfolge entscheidet der Nutzer.
