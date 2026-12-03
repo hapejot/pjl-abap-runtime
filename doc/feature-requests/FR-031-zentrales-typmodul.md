@@ -1,6 +1,6 @@
 # FR-031: Zentrales Typ-Modul im Compiler (Typquelle, Katalog, Layout, Semantik), zunächst ohne Verdrahtung
 
-Status: Stufe 1 umgesetzt (2026-12-03). Die Entscheidungen aus der Messung (INT4 Breite 10, DEC mit Ziffernzahl) sind umgesetzt, siehe „Umsetzung nach der Messung“. Stufe 2 teilweise umgesetzt: Die RFC-Schnittstelle aus dem DDIC-Ordner löst ihre Typen über den Katalog auf, siehe „Verdrahtung RFC“. Stufe 2b umgesetzt (2026-12-03): Die Übersetzung der Typen (Elemente, Strukturen, Tabellentypen, SQL-Layout, Dynpro-Typen) löst über den Katalog auf, siehe „Verdrahtung Übersetzung“. Systemzugriff und Stufe 3 offen.
+Status: Stufe 1 umgesetzt (2026-12-03). Die Entscheidungen aus der Messung (INT4 Breite 10, DEC mit Ziffernzahl) sind umgesetzt, siehe „Umsetzung nach der Messung“. Stufe 2 teilweise umgesetzt: Die RFC-Schnittstelle aus dem DDIC-Ordner löst ihre Typen über den Katalog auf, siehe „Verdrahtung RFC“. Stufe 2b umgesetzt (2026-12-03): Die Übersetzung der Typen (Elemente, Strukturen, Tabellentypen, SQL-Layout, Dynpro-Typen) löst über den Katalog auf, siehe „Verdrahtung Übersetzung“. Stufe 2c umgesetzt (2026-12-03): Das Satzlayout des Datei-Adapters kommt aus dem Katalog, siehe „Verdrahtung Dateiadapter“. Systemzugriff und Stufe 3 offen.
 Beispiel: keines direkt (Grundlage für FR-030 Stufe 2 und 3 sowie für die Typen von FR-023).
 Stelle im Beispiel: keine.
 Voraussetzung: FR-030 Stufe 1 (DDIC-XML als Typquelle, umgesetzt in `abap-compiler/src/ddic.rs`).
@@ -121,8 +121,9 @@ Die Prüfung erfolgt über Unit-Tests in `abap-compiler/src/types/` (`#[cfg(test
 - **O6 Leerraum bei NUM:** Die Entfernung von Leerraum am Rand (A5) stammt aus `abap-rt`. Ob SAP beim Zuweisen von `c` nach `n`
   so verfährt, ist nicht belegt.
 - **O7 Verdrahtung:** RFC (`rfc.rs`, Schnittstelle aus dem DDIC-Ordner) nutzt das Modul seit dem Abschnitt „Verdrahtung RFC“.
-  Die Übersetzung (`lower/mod.rs`, `preload_ddic`) nutzt es seit „Verdrahtung Übersetzung“. Dateiadapter (`abap-rt/src/sql/`)
-  und Laufzeit nutzen es noch nicht. Die Doppelung mit `abap-rt` bleibt bis Stufe 3 bestehen.
+  Die Übersetzung (`lower/mod.rs`, `preload_ddic`) nutzt es seit „Verdrahtung Übersetzung“. Das Satzlayout des
+  Dateiadapters kommt seit „Verdrahtung Dateiadapter“ aus dem Katalog. Die Laufzeit (`abap-rt/src/sql/`) nutzt das Modul
+  noch nicht. Die Doppelung mit `abap-rt` bleibt bis Stufe 3 bestehen.
 - **O8 Stand der Feldlängen:** Die Bytes je Typ (A1) entfallen seit der Festlegung vom 2026-12-03. Offen bleiben die Längen von
   INT1, INT2 und INT8 in Zeichen. Ein Abgleich mit der Doku des Datentyps steht aus.
 
@@ -312,5 +313,30 @@ which is not supported as a table row`) und die RFC-Meldungen (`m52_*`, `m42_*`)
 Neu und nur für einen nicht geführten Typ (INT1, INT2, INT8 oder Struktur als Komponente, die der Lader nicht liefert):
 `type '<name>' is not supported: the translator has no ABAP type for it`. Kein Akzeptanzfall, weil der Lader diesen Fall nicht liefert.
 
-**Offen:** Dateiadapter (`abap-rt/src/sql/`) und Laufzeit nutzen das Modul noch nicht (O7). Versätze für Datei und RFC in
-Bytes oder Zeichen (O2). INT1, INT2, INT8 bleiben abgewiesen (O8). Domänen (O3) und Namensgleichheit (O4).
+## Verdrahtung Dateiadapter (Stufe 2c, 2026-12-03)
+
+Das Satzlayout des Dateiadapters (`TableLayout` in `abap-sql-ir`, FR-022) kommt aus dem Katalog. `table_layout` in
+`lower/mod.rs` bekommt das Katalog-Layout (`TypeCatalog::layout_of`) und übernimmt Felder, Reihenfolge und Breite in Zeichen
+von dort. Die Schlüssel kommen weiter aus `KEYFLAG` (`ddic.keys`). Das Format von `TableLayout` und die Laufzeit bleiben
+unverändert.
+
+- **Typart bleibt beim Adapter:** Der Adapter nimmt nur C, N, D und T (FR-022, Stufe 1). INT4 und DEC haben im Katalog eine
+  Breite (10 Stellen bzw. Ziffernzahl), werden für den Dateiadapter aber abgewiesen (`table_layout` gibt `None`).
+  STRG, INT1, INT2 und INT8 scheitern schon am Katalog-Layout (`layout_of`), die Tabelle hat dann kein Layout. Die Meldung
+  `file adapter: table ... has no DDIC layout` ist unverändert.
+- **Breiten nur noch aus dem Katalog:** Vorher rechnete `table_layout` die Breiten selbst (`n`, 8 für D, 6 für T). Jetzt
+  steht die Breite in `LayoutField::width`, also in `AbapType::char_len()`.
+- **Versätze:** `TableLayout` führt keine Versätze. Die Laufzeit (`abap-rt/src/sql/file.rs`) rechnet sie kumulativ aus den
+  Längen. Ein Test prüft, dass diese Summe den Versätzen des Katalogs entspricht. Die Regel steht damit weiter in `abap-rt`,
+  bis das Format einen Versatz führt. Die Änderung dafür war nicht Teil dieses Auftrags.
+- **Einheit:** Für die Datei gilt Zeichen (FR-022, Festlegung 1). Die Frage O2 ist für die Datei damit durch die Festlegung
+  entschieden. Für RFC bleibt sie offen.
+- **Meldungen:** Keine geändert. Keine neue Meldung. `doc/sprache.md` bleibt unverändert.
+- **Tests:** `lower/mod.rs` (`file_layout_takes_c_n_d_and_t_fields_from_the_catalog_layout`,
+  `file_layout_lengths_add_up_to_the_catalog_offsets`, `file_layout_is_refused_for_int_dec_and_empty_character_fields`,
+  `file_table_with_c_n_d_and_t_gets_its_layout_through_the_translation`,
+  `file_table_with_string_component_gets_no_layout_through_the_translation`) und `sqlcheck.rs`
+  (`file_table_with_packed_field_has_no_layout_and_is_reported`).
+
+**Offen:** Die Laufzeit (`abap-rt/src/sql/`) nutzt das Modul noch nicht (O7). Versätze für RFC in Bytes oder Zeichen (O2).
+INT1, INT2, INT8 bleiben abgewiesen (O8). Domänen (O3) und Namensgleichheit (O4).

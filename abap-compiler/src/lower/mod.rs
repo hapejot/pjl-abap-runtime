@@ -29,7 +29,7 @@ use crate::ast::{
 };
 use crate::ddic::Ddic;
 use crate::symbols::SymbolCatalog;
-use crate::types::{AbapType, DirSource, NameKind, TypeCatalog};
+use crate::types::{AbapType, DirSource, Layout, NameKind, TypeCatalog};
 use std::path::PathBuf;
 
 /// Parst und übersetzt ein ABAP-Programm in die IR.
@@ -676,12 +676,14 @@ fn unlowered_message(name: &str) -> String {
 }
 
 /// Satzlayout einer DDIC-Tabelle für den Datei-Adapter (`doc/sql-spezifikation.md`, Abschnitt 7.4): die Felder in
-/// DDIC-Reihenfolge mit Breite in Zeichen, Typart und Schlüssel-Kennzeichen. `None`, wenn ein Feld nicht vom Typ
-/// C, N, D oder T ist oder eine Länge 0 hat. Die Typen `CLNT`, `LANG`, `CUKY` und `UNIT` sind im Katalog als Zeichenfeld
-/// `Char` abgebildet und zählen hier als C. Die Felder kommen aus dem Katalog (`TypeCatalog::components`).
+/// DDIC-Reihenfolge mit Breite in Zeichen, Typart und Schlüssel-Kennzeichen. Felder, Reihenfolge und Breiten kommen aus
+/// dem Katalog-Layout (`TypeCatalog::layout_of`, FR-031). Hier wird nur die Typart für den Adapter bestimmt. `None`,
+/// wenn ein Feld nicht vom Typ C, N, D oder T ist (also auch INT4 und DEC, obwohl der Katalog ihnen eine Breite gibt)
+/// oder eine Länge 0 hat. Die Typen `CLNT`, `LANG`, `CUKY` und `UNIT` sind im Katalog als Zeichenfeld `Char` abgebildet
+/// und zählen hier als C. Die Versätze stehen nicht in `TableLayout`; die Laufzeit rechnet sie aus den Längen.
 fn table_layout(
     name: &str,
-    fields: &[(String, AbapType)],
+    layout: &Layout,
     keys: &[(String, Vec<String>)],
 ) -> Option<abap_sql_ir::TableLayout> {
     let key_fields: &[String] = keys
@@ -689,25 +691,25 @@ fn table_layout(
         .find(|(table, _)| table == name)
         .map(|(_, key)| key.as_slice())
         .unwrap_or(&[]);
-    let mut layout = Vec::with_capacity(fields.len());
-    for (field, ty) in fields {
-        let (length, kind) = match ty {
-            AbapType::Char(n) if *n > 0 => (*n, abap_sql_ir::CharType::Char),
-            AbapType::Num(n) if *n > 0 => (*n, abap_sql_ir::CharType::Numc),
-            AbapType::Date => (8, abap_sql_ir::CharType::Dats),
-            AbapType::Time => (6, abap_sql_ir::CharType::Tims),
+    let mut fields = Vec::with_capacity(layout.fields().len());
+    for field in layout.fields() {
+        let kind = match &field.ty {
+            AbapType::Char(n) if *n > 0 => abap_sql_ir::CharType::Char,
+            AbapType::Num(n) if *n > 0 => abap_sql_ir::CharType::Numc,
+            AbapType::Date => abap_sql_ir::CharType::Dats,
+            AbapType::Time => abap_sql_ir::CharType::Tims,
             _ => return None,
         };
-        layout.push(abap_sql_ir::LayoutField {
-            name: field.clone(),
-            length: length as u32,
+        fields.push(abap_sql_ir::LayoutField {
+            name: field.name.clone(),
+            length: field.width as u32,
             kind,
-            key: key_fields.contains(field),
+            key: key_fields.contains(&field.name),
         });
     }
     Some(abap_sql_ir::TableLayout {
         table: name.to_uppercase(),
-        fields: layout,
+        fields,
     })
 }
 
@@ -1008,7 +1010,12 @@ impl Lowerer {
                 self.ddic_unsupported.insert(name.clone(), msg);
                 continue;
             }
-            let layout = table_layout(name, &components, &ddic.keys);
+            // Das Layout kommt aus dem Katalog (Felder, Reihenfolge, Breite). Scheitert der Katalog (STRG, INT1 ...),
+            // gibt es kein Layout; die Struktur bleibt trotzdem definiert.
+            let layout = catalog
+                .layout_of(name)
+                .ok()
+                .and_then(|flat| table_layout(name, &flat, &ddic.keys));
             if let Ok(index) = self.define_struct(name, out, 0) {
                 self.names.insert(name.clone(), Ty::Struct(index));
                 if let Some(layout) = layout {
@@ -2480,5 +2487,129 @@ INCLUDE zinc.
         );
         let src = "REPORT zt.\nDATA ls TYPE zs_mix.\nSTART-OF-SELECTION.\n  WRITE ls-txt.\n";
         super::parse_source_with(src, &ddic).expect("struct with STRING and DEC translates");
+    }
+
+    /// Katalog-Layout aus Feldern mit Typ. Breiten und Versätze kommen aus `Layout::from_fields`.
+    fn flat(fields: Vec<(&str, AbapType)>) -> crate::types::Layout {
+        crate::types::Layout::from_fields(
+            fields
+                .into_iter()
+                .map(|(n, t)| (n.to_string(), t))
+                .collect(),
+        )
+        .expect("flat layout")
+    }
+
+    /// DDIC-Tabelle ZFILE mit den Feldern `fields` und dem Schlüssel CARRID.
+    fn file_ddic(fields: Vec<(&str, crate::ddic::DdicType)>) -> crate::ddic::Ddic {
+        let mut ddic = ddic_with(Vec::new(), vec![("zfile", fields)]);
+        ddic.keys = vec![("zfile".into(), vec!["carrid".into()])];
+        ddic
+    }
+
+    #[test]
+    fn file_layout_takes_c_n_d_and_t_fields_from_the_catalog_layout() {
+        use abap_sql_ir::CharType;
+        let layout = flat(vec![
+            ("carrid", AbapType::Char(3)),
+            ("connid", AbapType::Num(4)),
+            ("fldate", AbapType::Date),
+            ("fltime", AbapType::Time),
+        ]);
+        let keys = vec![(
+            "zfile".to_string(),
+            vec!["carrid".to_string(), "connid".to_string()],
+        )];
+        let table = super::table_layout("zfile", &layout, &keys).expect("layout");
+        assert_eq!(table.table, "ZFILE");
+        let fields: Vec<(&str, u32, CharType, bool)> = table
+            .fields
+            .iter()
+            .map(|f| (f.name.as_str(), f.length, f.kind, f.key))
+            .collect();
+        assert_eq!(
+            fields,
+            vec![
+                ("carrid", 3, CharType::Char, true),
+                ("connid", 4, CharType::Numc, true),
+                ("fldate", 8, CharType::Dats, false),
+                ("fltime", 6, CharType::Tims, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn file_layout_lengths_add_up_to_the_catalog_offsets() {
+        let layout = flat(vec![
+            ("a", AbapType::Char(2)),
+            ("b", AbapType::Num(3)),
+            ("c", AbapType::Date),
+            ("d", AbapType::Time),
+        ]);
+        let table = super::table_layout("zoffsets", &layout, &[]).expect("layout");
+        // Die Laufzeit rechnet die Versätze kumulativ aus den Längen. Das muss den Versätzen des Katalogs entsprechen.
+        let mut start = 0;
+        for field in &table.fields {
+            let catalog = layout.field(&field.name).expect("catalog field");
+            assert_eq!(start, catalog.offset, "offset of {}", field.name);
+            let width = field.length as usize;
+            assert_eq!(width, catalog.width, "width of {}", field.name);
+            start += width;
+        }
+        assert_eq!(start, layout.width());
+        assert_eq!(start, 19);
+    }
+
+    #[test]
+    fn file_layout_is_refused_for_int_dec_and_empty_character_fields() {
+        let with_int = flat(vec![("a", AbapType::Char(1)), ("menge", AbapType::Int4)]);
+        let with_dec = flat(vec![(
+            "preis",
+            AbapType::Dec {
+                digits: 9,
+                scale: 2,
+            },
+        )]);
+        let empty_char = flat(vec![("a", AbapType::Char(0))]);
+        let empty_num = flat(vec![("a", AbapType::Num(0))]);
+        for layout in [with_int, with_dec, empty_char, empty_num] {
+            assert!(super::table_layout("zt", &layout, &[]).is_none());
+        }
+    }
+
+    #[test]
+    fn file_table_with_c_n_d_and_t_gets_its_layout_through_the_translation() {
+        use crate::ddic::DdicType;
+        let ddic = file_ddic(vec![
+            ("carrid", DdicType::Char(3)),
+            ("connid", DdicType::Numc(4)),
+            ("fldate", DdicType::Date),
+            ("fltime", DdicType::Time),
+        ]);
+        let src = "DATA ls TYPE zfile.\nSTART-OF-SELECTION.\n\
+                   SELECT SINGLE * FROM zfile INTO ls WHERE carrid = 'LH'.\n";
+        let ir = super::parse_source_with(src, &ddic).expect("translates");
+        let layout = ir.sql_requests[0].layout.as_ref().expect("file layout");
+        let widths: Vec<(&str, u32)> = layout
+            .fields
+            .iter()
+            .map(|f| (f.name.as_str(), f.length))
+            .collect();
+        assert_eq!(
+            widths,
+            vec![("carrid", 3), ("connid", 4), ("fldate", 8), ("fltime", 6)]
+        );
+        assert!(layout.fields[0].key && !layout.fields[1].key);
+    }
+
+    #[test]
+    fn file_table_with_string_component_gets_no_layout_through_the_translation() {
+        use crate::ddic::DdicType;
+        // `SELECT *` in eine Struktur mit STRING lehnt der Übersetzer schon vorher ab. Gelesen wird deshalb nur CARRID.
+        let ddic = file_ddic(vec![("carrid", DdicType::Char(3)), ("txt", DdicType::Str)]);
+        let src = "DATA lv TYPE c LENGTH 3.\nSTART-OF-SELECTION.\n\
+                   SELECT SINGLE carrid FROM zfile INTO lv WHERE carrid = 'LH'.\n";
+        let ir = super::parse_source_with(src, &ddic).expect("translates");
+        assert!(ir.sql_requests[0].layout.is_none());
     }
 }

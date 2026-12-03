@@ -366,7 +366,7 @@ Der Adapter kennt nur `SELECT` (Stufe 1) und `INSERT` (Stufe 2). Die Änderungen
 sind Übersetzungsfehler (Abschnitt 8).
 
 - **Satzaufbau:** Felder und ihre Reihenfolge stehen in der DDIC-Tabelle (`TABL`). Der Übersetzungslauf gibt sie als
-  `layout` in die SQL-IR (`SqlRequest::layout`). Die Laufzeit prüft die Datei beim ersten Zugriff gegen dieses Layout.
+  `layout` in die SQL-IR (`SqlRequest::layout`). Die Laufzeit prüft die Datei beim ersten Zugriff gegen dieses Layout. Felder, Reihenfolge und Breiten kommen aus dem Typ-Katalog des Compilers (FR-031).
 - **Feldtypen (Stufe 1):** `C` (Breite = Länge), `N` (Breite = Ziffern), `D` (8 Zeichen), `T` (6 Zeichen). Hat eine
   Tabelle ein anderes Feld (`INT4`, `DEC`, `FLTP`, `STRG`, ...), gibt es kein Layout. Eine Anweisung auf diese
   Tabelle ist dann ein Übersetzungsfehler (Stufe 3 steht aus).

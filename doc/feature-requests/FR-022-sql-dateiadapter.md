@@ -42,6 +42,8 @@ Satzaufbau, die komplett im Speicher gehalten wird. Abfragen sind `SELECT`, Änd
 
 - Felder und Reihenfolge stehen in der DDIC-Tabelle (`TABL`). Der Übersetzungslauf gibt sie zusammen mit den
   Schlüsselfeldern (`KEYFLAG`) als `layout` in die SQL-IR. Die Laufzeit übernimmt es und prüft die Datei dagegen.
+  Hinweis (FR-031, Stufe 2c): Felder, Reihenfolge und Breiten kommen aus dem Typ-Katalog des Compilers
+  (`TypeCatalog::layout_of`). Die Versätze rechnet die Laufzeit aus den Längen, die IR führt keinen Versatz.
 - Breite in Zeichen: `C` = Länge, `N` = Ziffern, `D` = 8, `T` = 6.
 - Jeder Satz hat genau die Summe der Breiten. Abweichende Längen sind ein Laufzeitfehler mit Zeilennummer.
 - Auffüllung: `C` rechts mit Leerzeichen, `N` links mit `0`, `D` und `T` links mit `0`. Leer ist bei `D` `00000000`,

@@ -412,4 +412,28 @@ mod tests {
             vec!["Line 3: file adapter: table ZFILE has no DDIC layout (only DDIC tables whose fields are of type C, N, D or T have one)"]
         );
     }
+
+    #[test]
+    fn file_table_with_packed_field_has_no_layout_and_is_reported() {
+        // DEC hat im Katalog eine Breite in Stellen, der Datei-Adapter nimmt ihn aber nicht (nur C, N, D, T).
+        use crate::ddic::DdicType;
+        let mut ddic = file_ddic();
+        ddic.structs[0].1.push((
+            "preis".into(),
+            DdicType::Packed {
+                bytes: 6,
+                digits: 11,
+                scale: 2,
+            },
+        ));
+        let src = "DATA ls_zfile TYPE zfile.\nSTART-OF-SELECTION.\n\
+                   SELECT SINGLE * FROM zfile INTO ls_zfile WHERE carrid = 'LH'.\n";
+        let program =
+            crate::lower::parse_source_with(src, &ddic).unwrap_or_else(|e| panic!("{e:?}"));
+        let errors = check_requests(&file_config(), &program.sql_requests, &sqlite());
+        assert_eq!(
+            messages(&errors),
+            vec!["Line 3: file adapter: table ZFILE has no DDIC layout (only DDIC tables whose fields are of type C, N, D or T have one)"]
+        );
+    }
 }
