@@ -30,6 +30,10 @@ Ziel dieses FR ist ein Modul, das diese Aufgaben an einer Stelle bündelt. Die V
    `lower/*`, `codegen/*`) werden nur gelesen. Die einzige Änderung außerhalb des Moduls ist `pub mod types;` in
    `abap-compiler/src/lib.rs`.
 4. **Keine Abbildung auf SAP-Typcodes.** Die Typcodes gehören an die Grenze zum Wrapper, nicht in das Modul.
+5. **Physische Längen wie im Unicode-SAP (2026-12-03).** Die DDIC-Längen (`LENG`, Stellen) bilden ab, was die Länge in einem
+   Unicode-SAP ist. Intern werden Werte in beliebiger Länge abgelegt (wie `String` und `Vec`), ohne feste Speicherbereiche.
+   Die Layouts von Strukturen brauchen dafür keine festen Byte- oder Zeichenversätze für die Ablage. Wo Versätze für die
+   Datei- und RFC-Übergabe nötig sind, werden sie aus den physischen Längen berechnet, nicht vom Speicher abgeleitet.
 
 ## Umfang
 
@@ -99,10 +103,12 @@ Die Prüfung erfolgt über Unit-Tests in `abap-compiler/src/types/` (`#[cfg(test
 
 ## Offene Punkte
 
-- **O1 Dec-Länge:** `AbapType::Dec` trägt Bytes und Nachkommastellen, nicht die Ziffernzahl (A2). Lösung: `ddic.rs` erweitern, damit
-  `LENG` erhalten bleibt (dann Änderung außerhalb des Auftrags) oder den DDIC-Typ aus der Datei lesen.
-- **O2 Int- und Dec-Komponenten in Strukturen:** Offsets in Zeichen gibt es dafür nicht (A3). Strukturen mit Int oder Dec sind in
-  Stufe 1 nicht auflösbar. Das betrifft viele reale Strukturen. Regel vom Nutzer und mit SAP-Doku zu klären (Bytes oder Zeichen).
+- **O1 Dec-Länge:** `AbapType::Dec` trägt Bytes und Nachkommastellen, nicht die Ziffernzahl (A2). Nach Festlegung 5 ist die
+  Ziffernzahl die physische Länge. Sie muss im Typ erhalten bleiben. Lösung: `ddic.rs` gibt `LENG` aus, Änderung außerhalb
+  des Auftrags, offen.
+- **O2 Int- und Dec-Komponenten in Strukturen:** Nach Festlegung 5 ist die Ablage nicht mehr an feste Versätze gebunden. Das
+  bisherige `NotFlat` entfällt damit für die Ablage. Offen ist nur, wie Versätze für Datei- und RFC-Übergabe aus den
+  physischen Längen berechnet werden (Bytes oder Zeichen, Regel mit SAP-Doku zu klären).
 - **O3 Domänen:** `DirSource` liefert keine Domänen, weil `ddic.rs` sie nicht getrennt ausgibt.
 - **O4 Namensgleichheit:** Derselbe Name als Datenelement und Struktur. Der Katalog nimmt den Eintrag der Quelle, ohne Regel.
   Die Frage, ob DDIC-Namen über Objektarten hinweg eindeutig sind, ist nicht geklärt.
