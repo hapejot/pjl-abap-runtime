@@ -88,16 +88,11 @@ fn from_ddic(name: &str, ty: &DdicType) -> Result<AbapType, TypeError> {
         DdicType::Date => AbapType::Date,
         DdicType::Time => AbapType::Time,
         DdicType::Int => AbapType::Int4,
-        DdicType::Packed { bytes, scale } => AbapType::Dec {
-            bytes: *bytes,
+        DdicType::Packed { digits, scale, .. } => AbapType::Dec {
+            digits: *digits,
             scale: *scale,
         },
-        DdicType::Str => {
-            return Err(TypeError::Unsupported {
-                name: name.into(),
-                reason: "variable-length string (STRG) is not part of the type set yet".into(),
-            })
-        }
+        DdicType::Str => AbapType::Str,
         DdicType::Unsupported(reason) => {
             return Err(TypeError::Unsupported {
                 name: name.into(),
@@ -167,15 +162,28 @@ mod tests {
     }
 
     #[test]
-    fn packed_element_keeps_bytes_and_scale() {
+    fn packed_element_keeps_digits_and_scale() {
         let catalog = TypeCatalog::new(FakeSource::new(vec![(
             "ze_betrag",
-            element(DdicType::Packed { bytes: 6, scale: 2 }),
+            element(DdicType::Packed {
+                bytes: 6,
+                digits: 11,
+                scale: 2,
+            }),
         )]));
         assert_eq!(
             catalog.resolve("ze_betrag").unwrap(),
-            AbapType::Dec { bytes: 6, scale: 2 }
+            AbapType::Dec {
+                digits: 11,
+                scale: 2
+            }
         );
+    }
+
+    #[test]
+    fn string_element_resolves_to_a_string_without_fixed_length() {
+        let catalog = TypeCatalog::new(FakeSource::new(vec![("ze_text", element(DdicType::Str))]));
+        assert_eq!(catalog.resolve("ze_text").unwrap(), AbapType::Str);
     }
 
     #[test]
@@ -333,18 +341,53 @@ mod tests {
     }
 
     #[test]
-    fn integer_component_makes_the_struct_not_flat() {
+    fn struct_with_int_and_dec_resolves_to_a_flat_layout() {
         let catalog = TypeCatalog::new(FakeSource::new(vec![(
             "zt",
             RawType::Struct(vec![
                 ("a".into(), DdicType::Char(1)),
                 ("menge".into(), DdicType::Int),
+                (
+                    "preis".into(),
+                    DdicType::Packed {
+                        bytes: 6,
+                        digits: 11,
+                        scale: 2,
+                    },
+                ),
+                ("b".into(), DdicType::Char(2)),
             ]),
+        )]));
+        let AbapType::Struct(layout) = catalog.resolve("zt").unwrap() else {
+            panic!("expected a structure");
+        };
+        let offsets: Vec<(String, usize)> = layout
+            .fields()
+            .iter()
+            .map(|f| (f.name.clone(), f.offset))
+            .collect();
+        assert_eq!(
+            offsets,
+            vec![
+                ("a".to_string(), 0),
+                ("menge".to_string(), 1),
+                ("preis".to_string(), 11),
+                ("b".to_string(), 22),
+            ]
+        );
+        assert_eq!(layout.width(), 24);
+    }
+
+    #[test]
+    fn struct_with_string_component_is_not_flat() {
+        let catalog = TypeCatalog::new(FakeSource::new(vec![(
+            "zt",
+            RawType::Struct(vec![("txt".into(), DdicType::Str)]),
         )]));
         assert_eq!(
             catalog.resolve("zt").unwrap_err(),
             TypeError::NotFlat {
-                component: "menge".into()
+                component: "txt".into()
             }
         );
     }

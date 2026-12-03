@@ -9,7 +9,7 @@
 //! - `layout`: `Layout` einer flachen Struktur (Versätze in Zeichen).
 //! - `error`: `TypeError` mit englischen Meldungen.
 //!
-//! Offene Punkte (Längen, Dec ohne Ziffernzahl, Int in Strukturen, Domänen) stehen in FR-031.
+//! Offene Punkte (Versätze für Datei und RFC, Domänen, Feldlängen) stehen in FR-031 (O2, O3, O8).
 
 pub mod abap_type;
 pub mod catalog;

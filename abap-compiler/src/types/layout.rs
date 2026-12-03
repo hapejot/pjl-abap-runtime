@@ -1,6 +1,7 @@
-//! Layout einer flachen Struktur (FR-031): Felder mit Versatz und Breite in Zeichen. Versätze sind kumulativ in der
-//! Reihenfolge der Struktur. Nur Komponenten mit Zeichenlänge (Char, Num, Date, Time, flache Strukturen daraus) haben
-//! ein Layout; andere Komponenten machen die Struktur nicht flach (Annahme A3 in FR-031).
+//! Layout einer Struktur (FR-031): Felder mit Versatz und Breite in Zeichen. Versätze sind kumulativ in der
+//! Reihenfolge der Struktur. Die Breite ist die physische Länge (Festlegung 5): Stellen für DEC und INT4 (10), Zeichen
+//! für die Zeichenarten. Die Regel „Versätze in Zeichen“ ist eine Annahme und nicht belegt (FR-031, O2).
+//! Tabellen und Strings haben keine feste Länge und machen die Struktur nicht flach (NotFlat).
 
 use super::{AbapType, TypeError, Value};
 
@@ -25,15 +26,17 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Berechnet das Layout aus den Komponenten in Reihenfolge. Eine Komponente ohne Zeichenlänge ergibt
-    /// `TypeError::NotFlat` mit ihrem Namen.
+    /// Berechnet das Layout aus den Komponenten in Reihenfolge. Eine Komponente ohne Länge in Zeichen (Tabelle,
+    /// String) ergibt `TypeError::NotFlat` mit ihrem Namen. INT1, INT2 und INT8 ohne festgelegte Länge ergeben
+    /// `TypeError::Unsupported`.
     pub fn from_fields(fields: Vec<(String, AbapType)>) -> Result<Layout, TypeError> {
         let mut out = Vec::with_capacity(fields.len());
         let mut offset = 0;
         for (name, ty) in fields {
-            let width = ty.char_len().ok_or_else(|| TypeError::NotFlat {
-                component: name.clone(),
-            })?;
+            let width = match ty.char_len() {
+                Some(width) => width,
+                None => return Err(no_length(name, &ty)),
+            };
             out.push(LayoutField {
                 name,
                 ty,
@@ -79,6 +82,21 @@ impl Layout {
             }
         }
         Ok(text)
+    }
+}
+
+/// Fehler für eine Komponente ohne Länge in Zeichen. Tabellen und Strings sind nicht flach (`NotFlat`). Die
+/// Ganzzahlen INT1, INT2 und INT8 haben noch keine festgelegte Länge (FR-031, O8) und sind deshalb `Unsupported`.
+fn no_length(component: String, ty: &AbapType) -> TypeError {
+    match ty {
+        AbapType::Int1 | AbapType::Int2 | AbapType::Int8 => TypeError::Unsupported {
+            name: component,
+            reason: format!(
+                "{} has no fixed length in characters yet (FR-031, O8)",
+                ty.describe()
+            ),
+        },
+        _ => TypeError::NotFlat { component },
     }
 }
 
@@ -136,25 +154,129 @@ mod tests {
     }
 
     #[test]
-    fn integer_component_makes_the_structure_not_flat() {
-        let err = Layout::from_fields(fields(&[
+    fn integer_component_takes_ten_characters_in_the_layout() {
+        let layout = Layout::from_fields(fields(&[
             ("a", AbapType::Char(1)),
             ("menge", AbapType::Int4),
+            ("c", AbapType::Char(2)),
+        ]))
+        .unwrap();
+        assert_eq!(layout.field("menge").unwrap().offset, 1);
+        assert_eq!(layout.field("menge").unwrap().width, 10);
+        assert_eq!(layout.field("c").unwrap().offset, 11);
+        assert_eq!(layout.width(), 13);
+    }
+
+    #[test]
+    fn packed_component_takes_its_digit_count_in_the_layout() {
+        let layout = Layout::from_fields(fields(&[
+            ("a", AbapType::Char(2)),
+            (
+                "preis",
+                AbapType::Dec {
+                    digits: 11,
+                    scale: 2,
+                },
+            ),
+            ("c", AbapType::Char(1)),
+        ]))
+        .unwrap();
+        assert_eq!(layout.field("preis").unwrap().offset, 2);
+        assert_eq!(layout.field("preis").unwrap().width, 11);
+        assert_eq!(layout.field("c").unwrap().offset, 13);
+        assert_eq!(layout.width(), 14);
+    }
+
+    #[test]
+    fn dec_with_length_10_and_11_gives_different_offsets() {
+        let ten = Layout::from_fields(fields(&[
+            (
+                "x",
+                AbapType::Dec {
+                    digits: 10,
+                    scale: 2,
+                },
+            ),
+            ("y", AbapType::Char(1)),
+        ]))
+        .unwrap();
+        let eleven = Layout::from_fields(fields(&[
+            (
+                "x",
+                AbapType::Dec {
+                    digits: 11,
+                    scale: 2,
+                },
+            ),
+            ("y", AbapType::Char(1)),
+        ]))
+        .unwrap();
+        assert_eq!(ten.field("y").unwrap().offset, 10);
+        assert_eq!(eleven.field("y").unwrap().offset, 11);
+    }
+
+    #[test]
+    fn struct_with_int_and_dec_components_is_flat_with_offsets_in_characters() {
+        let layout = Layout::from_fields(fields(&[
+            ("mandt", AbapType::Char(3)),
+            ("anzsn", AbapType::Int4),
+            (
+                "preis",
+                AbapType::Dec {
+                    digits: 9,
+                    scale: 3,
+                },
+            ),
+            ("datum", AbapType::Date),
+        ]))
+        .unwrap();
+        let offsets: Vec<(String, usize, usize)> = layout
+            .fields()
+            .iter()
+            .map(|f| (f.name.clone(), f.offset, f.width))
+            .collect();
+        assert_eq!(
+            offsets,
+            vec![
+                ("mandt".to_string(), 0, 3),
+                ("anzsn".to_string(), 3, 10),
+                ("preis".to_string(), 13, 9),
+                ("datum".to_string(), 22, 8),
+            ]
+        );
+        assert_eq!(layout.width(), 30);
+    }
+
+    #[test]
+    fn table_component_makes_the_structure_not_flat() {
+        let err = Layout::from_fields(fields(&[
+            ("a", AbapType::Char(1)),
+            ("tab", AbapType::Table(Box::new(AbapType::Char(2)))),
         ]))
         .unwrap_err();
         assert_eq!(
             err,
             TypeError::NotFlat {
-                component: "menge".into()
+                component: "tab".into()
             }
         );
     }
 
     #[test]
-    fn packed_component_makes_the_structure_not_flat() {
-        let err = Layout::from_fields(fields(&[("preis", AbapType::Dec { bytes: 6, scale: 2 })]))
-            .unwrap_err();
-        assert!(matches!(err, TypeError::NotFlat { component } if component == "preis"));
+    fn string_component_makes_the_structure_not_flat() {
+        let err = Layout::from_fields(fields(&[("txt", AbapType::Str)])).unwrap_err();
+        assert_eq!(
+            err,
+            TypeError::NotFlat {
+                component: "txt".into()
+            }
+        );
+    }
+
+    #[test]
+    fn int1_component_is_unsupported_until_its_length_is_defined() {
+        let err = Layout::from_fields(fields(&[("k", AbapType::Int1)])).unwrap_err();
+        assert!(matches!(err, TypeError::Unsupported { name, .. } if name == "k"));
     }
 
     #[test]

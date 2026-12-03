@@ -6,6 +6,17 @@
 
 use super::{Layout, TypeError};
 
+/// Physische Länge von INT4 in Stellen (FR-031, Entscheidung B aus der Messung): 10 bei allen 13 gemessenen
+/// INT4-Feldern (LENG 10, INTLEN 4). Eine feste Eigenschaft des eingebauten Typs, keine Angabe aus der Quelle.
+pub const INT4_DIGITS: usize = 10;
+
+/// Bytezahl der gepackten Darstellung einer DEC-Zahl mit `digits` Ziffern: `digits / 2 + 1` (Ziffern, je zwei in
+/// einem Byte, plus ein Halbbyte für das Vorzeichen). Die Regel stützt sich auf die Messung (91 DEC-Felder mit
+/// INTLEN = LENG / 2 + 1). Sie ist nicht aus der SAP-Doku belegt (FR-031, Annahme).
+pub fn dec_bytes(digits: usize) -> usize {
+    digits / 2 + 1
+}
+
 /// Ein aufgelöster ABAP-Typ.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AbapType {
@@ -25,9 +36,11 @@ pub enum AbapType {
     Int4,
     /// 8-Byte-Ganzzahl (INT8)
     Int8,
-    /// Gepackte Dezimalzahl: Bytezahl und Nachkommastellen. Die Länge in Ziffern (LENG) ist im DDIC-Typ nicht
-    /// enthalten und hier nicht geführt (FR-031, A2 und O1).
-    Dec { bytes: usize, scale: usize },
+    /// Gepackte Dezimalzahl: Ziffernzahl (LENG, einschließlich Nachkommastellen) und Nachkommastellen. Die Bytezahl
+    /// ist daraus abgeleitet (`dec_bytes`), nicht aus der Quelle (FR-031, Entscheidung A).
+    Dec { digits: usize, scale: usize },
+    /// Zeichenkette variabler Länge (STRG). Keine feste Größe: das Einpassen kürzt nicht (FR-031, Festlegung 5).
+    Str,
     /// Flache Struktur mit Layout in Zeichen
     Struct(Layout),
     /// Interne Tabelle mit diesem Zeilentyp
@@ -53,41 +66,47 @@ impl AbapType {
             AbapType::Int2 => "INT2".into(),
             AbapType::Int4 => "INT4".into(),
             AbapType::Int8 => "INT8".into(),
-            AbapType::Dec { bytes, scale } => format!("DEC ({bytes} bytes, {scale} decimals)"),
+            AbapType::Dec { digits, scale } => format!("DEC({digits}, {scale})"),
+            AbapType::Str => "STRING".into(),
             AbapType::Struct(l) => format!("STRUCTURE ({} characters)", l.width()),
             AbapType::Table(row) => format!("TABLE OF {}", row.describe()),
         }
     }
 
-    /// Länge in Zeichen für die Zeichenarten (Char, Num, Date, Time) und flache Strukturen. `None` für Ganzzahlen,
-    /// gepackte Zahlen und Tabellen, weil für sie keine Zeichenlänge definiert ist (FR-031, A3).
+    /// Länge in Zeichen, also die physische Länge (FR-031, Festlegung 5): Char, Num, Date, Time, INT4 (10 Stellen),
+    /// DEC (Ziffernzahl) und flache Strukturen aus diesen Komponenten. `None` für INT1, INT2 und INT8, die noch keine
+    /// feste Länge haben (O8), für Strings (variable Länge) und für Tabellen.
     pub fn char_len(&self) -> Option<usize> {
         match self {
             AbapType::Char(n) | AbapType::Num(n) => Some(*n),
             AbapType::Date => Some(8),
             AbapType::Time => Some(6),
+            AbapType::Int4 => Some(INT4_DIGITS),
+            AbapType::Dec { digits, .. } => Some(*digits),
             AbapType::Struct(l) => Some(l.width()),
             _ => None,
         }
     }
 
     /// Länge in Bytes. Zeichenarten zählen 2 Byte je Zeichen (UTF-16). Ganzzahlen haben ihre Binärgröße, gepackte
-    /// Zahlen die DDIC-Bytezahl. `None` für Tabellen.
+    /// Zahlen die aus der Ziffernzahl abgeleitete Bytezahl (`dec_bytes`). Eine Struktur ist die Summe ihrer
+    /// Komponenten. `None` für Strings und Tabellen.
     pub fn byte_len(&self) -> Option<usize> {
         match self {
             AbapType::Int1 => Some(1),
             AbapType::Int2 => Some(2),
             AbapType::Int4 => Some(4),
             AbapType::Int8 => Some(8),
-            AbapType::Dec { bytes, .. } => Some(*bytes),
-            AbapType::Table(_) => None,
+            AbapType::Dec { digits, .. } => Some(dec_bytes(*digits)),
+            AbapType::Struct(l) => l.fields().iter().map(|f| f.ty.byte_len()).sum(),
+            AbapType::Str | AbapType::Table(_) => None,
             other => other.char_len().map(|n| 2 * n),
         }
     }
 
-    /// Initialwert: Leerzeichen für `c`, Nullen für `n`, `00000000` für `d`, `000000` für `t`, 0 für die Ganzzahlen.
-    /// Für gepackte Zahlen, Tabellen und Ganzzahlen ohne Textdarstellung ist der Initialwert nicht definiert
-    /// (FR-031, A6); dann gibt es `TypeError::Unsupported`.
+    /// Initialwert: Leerzeichen für `c`, Nullen für `n`, `00000000` für `d`, `000000` für `t`, 0 für die Ganzzahlen,
+    /// leerer Text für Strings (ABAP-Standard, nicht gegen sap-specialist geprüft). Für gepackte Zahlen und Tabellen
+    /// ist der Initialwert nicht definiert (FR-031, A6); dann gibt es `TypeError::Unsupported`.
     pub fn initial(&self) -> Result<Value, TypeError> {
         match self {
             AbapType::Char(n) => Ok(Value::Text(" ".repeat(*n))),
@@ -95,6 +114,7 @@ impl AbapType {
             AbapType::Date => Ok(Value::Text("00000000".into())),
             AbapType::Time => Ok(Value::Text("000000".into())),
             AbapType::Int1 | AbapType::Int2 | AbapType::Int4 | AbapType::Int8 => Ok(Value::Int(0)),
+            AbapType::Str => Ok(Value::Text(String::new())),
             AbapType::Struct(l) => Ok(Value::Text(l.initial_text()?)),
             AbapType::Dec { .. } | AbapType::Table(_) => {
                 Err(unsupported(self, "its initial value is not defined yet"))
@@ -110,11 +130,15 @@ impl AbapType {
     ///   `0...0`, sonst links mit Nullen auffüllen. Nicht-Ziffern sind `NotDigits`, zu viele Stellen sind `Overflow`.
     ///   Es wird nicht gekürzt.
     ///
-    /// Für die übrigen Typen ist das Einpassen nicht definiert (FR-031, A6) und liefert `Unsupported`.
+    /// - `Str`: der Text bleibt unverändert, weil der Typ keine feste Größe hat (Festlegung 5).
+    ///
+    /// Für Ganzzahlen, gepackte Zahlen, Datum, Uhrzeit und Tabellen ist das Einpassen nicht definiert (FR-031, A6)
+    /// und liefert `Unsupported`.
     pub fn fit(&self, text: &str) -> Result<String, TypeError> {
         match self {
             AbapType::Char(n) => fit_char(*n, text, &self.describe()),
             AbapType::Num(n) => fit_num(*n, text, &self.describe()),
+            AbapType::Str => Ok(text.to_string()),
             _ => Err(unsupported(self, "fitting text into it is not defined yet")),
         }
     }
@@ -189,14 +213,79 @@ mod tests {
         assert_eq!(AbapType::Int2.byte_len(), Some(2));
         assert_eq!(AbapType::Int4.byte_len(), Some(4));
         assert_eq!(AbapType::Int8.byte_len(), Some(8));
-        assert_eq!(AbapType::Int4.char_len(), None);
     }
 
     #[test]
-    fn packed_length_is_the_ddic_byte_count() {
-        let dec = AbapType::Dec { bytes: 6, scale: 2 };
+    fn int4_is_ten_digits_wide_whatever_the_source_says() {
+        assert_eq!(INT4_DIGITS, 10);
+        assert_eq!(AbapType::Int4.char_len(), Some(10));
+        assert_eq!(AbapType::Int4.byte_len(), Some(4));
+    }
+
+    #[test]
+    fn int1_int2_int8_have_no_fixed_length_in_characters_yet() {
+        assert_eq!(AbapType::Int1.char_len(), None);
+        assert_eq!(AbapType::Int2.char_len(), None);
+        assert_eq!(AbapType::Int8.char_len(), None);
+    }
+
+    #[test]
+    fn packed_length_is_the_digit_count_and_bytes_are_derived() {
+        let dec = AbapType::Dec {
+            digits: 11,
+            scale: 2,
+        };
+        assert_eq!(dec.char_len(), Some(11));
         assert_eq!(dec.byte_len(), Some(6));
-        assert_eq!(dec.char_len(), None);
+        assert_eq!(dec.describe(), "DEC(11, 2)");
+    }
+
+    #[test]
+    fn packed_byte_count_matches_the_measured_pairs() {
+        // Paare (LENG, INTLEN) aus der Messtabelle in FR-031 (Messung Schritt C, H20). Nur gemessene Werte.
+        for (digits, bytes) in [
+            (1, 1),
+            (3, 2),
+            (4, 3),
+            (5, 3),
+            (11, 6),
+            (15, 8),
+            (21, 11),
+            (28, 15),
+        ] {
+            assert_eq!(dec_bytes(digits), bytes, "LENG {digits}");
+        }
+    }
+
+    #[test]
+    fn dec_lengths_10_and_11_are_distinguishable_by_their_digit_count() {
+        let ten = AbapType::Dec {
+            digits: 10,
+            scale: 2,
+        };
+        let eleven = AbapType::Dec {
+            digits: 11,
+            scale: 2,
+        };
+        assert_ne!(ten, eleven);
+        assert_eq!(ten.char_len(), Some(10));
+        assert_eq!(eleven.char_len(), Some(11));
+        // Beide ergeben 6 Bytes, der Unterschied liegt in der Ziffernzahl.
+        assert_eq!(ten.byte_len(), eleven.byte_len());
+    }
+
+    #[test]
+    fn string_has_no_fixed_length() {
+        assert_eq!(AbapType::Str.char_len(), None);
+        assert_eq!(AbapType::Str.byte_len(), None);
+        assert_eq!(text(AbapType::Str.initial().unwrap()), "");
+    }
+
+    #[test]
+    fn string_fit_keeps_the_text_without_cutting() {
+        let long = "ein sehr langer Text ohne feste Größe, der nicht gekürzt wird";
+        assert_eq!(AbapType::Str.fit(long).unwrap(), long);
+        assert_eq!(AbapType::Str.fit("").unwrap(), "");
     }
 
     #[test]
@@ -221,7 +310,12 @@ mod tests {
 
     #[test]
     fn initial_value_of_packed_number_is_unsupported() {
-        let err = AbapType::Dec { bytes: 6, scale: 2 }.initial().unwrap_err();
+        let err = AbapType::Dec {
+            digits: 11,
+            scale: 2,
+        }
+        .initial()
+        .unwrap_err();
         assert!(matches!(err, TypeError::Unsupported { name, .. } if name.starts_with("DEC")));
     }
 

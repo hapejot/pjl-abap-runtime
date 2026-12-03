@@ -905,7 +905,7 @@ impl Lowerer {
                 DdicType::Time => Ty::Char(6, CharKind::T),
                 DdicType::Date => Ty::Date,
                 DdicType::Int => Ty::Int,
-                DdicType::Packed { bytes, scale } => Ty::Packed {
+                DdicType::Packed { bytes, scale, .. } => Ty::Packed {
                     bytes: *bytes,
                     scale: *scale,
                 },
@@ -921,7 +921,7 @@ impl Lowerer {
                 DdicType::Date => FieldType::Date,
                 DdicType::Time => FieldType::Time,
                 DdicType::Int => FieldType::Int,
-                DdicType::Packed { bytes, scale } => FieldType::Packed {
+                DdicType::Packed { bytes, scale, .. } => FieldType::Packed {
                     bytes: *bytes,
                     decimals: *scale,
                 },

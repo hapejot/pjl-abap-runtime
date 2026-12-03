@@ -1,6 +1,6 @@
 # FR-031: Zentrales Typ-Modul im Compiler (Typquelle, Katalog, Layout, Semantik), zunächst ohne Verdrahtung
 
-Status: Stufe 1 umgesetzt (2026-12-03, losgelöst: kein Aufrufer in Übersetzung, RFC oder Laufzeit). Stufe 2 und Stufe 3 offen.
+Status: Stufe 1 umgesetzt (2026-12-03, losgelöst: kein Aufrufer in Übersetzung, RFC oder Laufzeit). Die Entscheidungen aus der Messung (INT4 Breite 10, DEC mit Ziffernzahl) sind umgesetzt, siehe „Umsetzung nach der Messung“. Stufe 2 und Stufe 3 offen.
 Beispiel: keines direkt (Grundlage für FR-030 Stufe 2 und 3 sowie für die Typen von FR-023).
 Stelle im Beispiel: keine.
 Voraussetzung: FR-030 Stufe 1 (DDIC-XML als Typquelle, umgesetzt in `abap-compiler/src/ddic.rs`).
@@ -72,20 +72,26 @@ Festlegung 1 und braucht die Zustimmung des Nutzers.
 ## Festlegungen in Stufe 1 (Annahmen, mit dem Nutzer abzugleichen)
 
 - **A1 Längen in Bytes.** Zeichenarten (Char, Num, Date, Time) haben 2 Byte je Zeichen (UTF-16). Int1, Int2, Int4, Int8 haben
-  ihre Binärgröße (1, 2, 4, 8 Byte). Dec hat die Bytezahl aus dem DDIC (`INTLEN`).
+  ihre Binärgröße (1, 2, 4, 8 Byte). Dec hat die Bytezahl aus dem DDIC (`INTLEN`). Überholt: Seit der Umsetzung nach der
+  Messung ist die Bytezahl von DEC aus der Ziffernzahl abgeleitet (`dec_bytes`), nicht aus `INTLEN`.
 - **A2 Dec ohne Zeichenlänge.** `DdicType::Packed` enthält nur Bytezahl und Nachkommastellen, nicht die Ziffernzahl (`LENG`).
   Die Ziffernzahl ist aus `INTLEN` nicht eindeutig rekonstruierbar (LENG 10 und 11 ergeben beide 6 Byte). Deshalb trägt
   `AbapType::Dec` die Bytezahl und die Nachkommastellen, nicht die Länge in Ziffern. Abweichung vom Auftrag, siehe offene Punkte.
+  Überholt durch Entscheidung A (Umsetzung nach der Messung): der Typ führt die Ziffernzahl.
 - **A3 Layout nur für flache Strukturen.** Versätze in Zeichen sind nur für Komponenten mit Zeichenlänge definiert (Char, Num,
   Date, Time und flache Strukturen daraus). Eine Komponente mit Int oder Dec oder Tabelle macht die Struktur nicht flach. Das
   Layout meldet `TypeError::NotFlat`. Es gibt keine Regel, wie Int- oder Dec-Komponenten in Zeichen zu zählen sind.
+  Überholt für INT4 und DEC: beide zählen mit ihrer physischen Länge in Zeichen (10 Stellen bzw. Ziffernzahl), siehe
+  Umsetzung nach der Messung. Tabellen und Strings bleiben nicht flach.
 - **A4 Einpassen von Char.** Rechts auffüllen mit Leerzeichen, rechts kürzen. Die Länge wird in UTF-16-Einheiten gezählt. Schnitte
   innerhalb eines Surrogatpaares sind ein Fehler (`TypeError::SplitSurrogate`), kein stilles Kürzen.
 - **A5 Einpassen von Num.** Wie `abap-rt/src/rfc.rs` (`num_bytes`): Leerraum am Rand wird entfernt, ein leerer Text ergibt
   `0...0`, links mit Nullen auffüllen, Nicht-Ziffern sind ein Fehler, zu viele Stellen sind ein Überlauf und kein Kürzen. Die
   Regel ist Projektfestlegung und nicht gegen SAP-Doku belegt.
 - **A6 Nicht definiert in Stufe 1.** Initialwert von Dec und Tabelle, Einpassen von Text in Date, Time, Int und Dec, Strings
-  (`STRG`). Sie liefern `TypeError::Unsupported` mit Name und Grund. Keine Regel wird erfunden.
+  (`STRG`). Sie liefern `TypeError::Unsupported` mit Name und Grund. Keine Regel wird erfunden. Überholt für Strings: seit der
+  Umsetzung nach der Messung ist `STRG` als `AbapType::Str` ohne feste Größe abgebildet (leerer Initialwert, Einpassen
+  ohne Schnitt). Initialwert von Dec und Einpassen für Int und Dec bleiben offen.
 
 ## Akzeptanzfälle
 
@@ -103,12 +109,11 @@ Die Prüfung erfolgt über Unit-Tests in `abap-compiler/src/types/` (`#[cfg(test
 
 ## Offene Punkte
 
-- **O1 Dec-Länge:** `AbapType::Dec` trägt Bytes und Nachkommastellen, nicht die Ziffernzahl (A2). Nach Festlegung 5 ist die
-  Ziffernzahl die physische Länge. Sie muss im Typ erhalten bleiben. Lösung: `ddic.rs` gibt `LENG` aus, Änderung außerhalb
-  des Auftrags, offen.
-- **O2 Int- und Dec-Komponenten in Strukturen:** Nach Festlegung 5 ist die Ablage nicht mehr an feste Versätze gebunden. Das
-  bisherige `NotFlat` entfällt damit für die Ablage. Offen ist nur, wie Versätze für Datei- und RFC-Übergabe aus den
-  physischen Längen berechnet werden (Bytes oder Zeichen, Regel mit SAP-Doku zu klären).
+- **O1 Dec-Länge (erledigt):** `AbapType::Dec` trägt die Ziffernzahl (`digits`, aus `LENG`) und die Nachkommastellen. `ddic.rs`
+  gibt `LENG` als `digits` aus (Entscheidung A, additiv). Die Bytezahl wird daraus abgeleitet.
+- **O2 Int- und Dec-Komponenten in Strukturen (erledigt):** Int und Dec sind auflösbar, `NotFlat` entfällt für sie. Die Versätze
+  sind in Zeichen aus den physischen Längen berechnet (Arbeitshypothese, siehe Umsetzung nach der Messung). Ob Datei- und
+  RFC-Übergabe Bytes oder Zeichen brauchen, ist nicht belegt und wird bei der Verdrahtung (Stufe 2) geprüft.
 - **O3 Domänen:** `DirSource` liefert keine Domänen, weil `ddic.rs` sie nicht getrennt ausgibt.
 - **O4 Namensgleichheit:** Derselbe Name als Datenelement und Struktur. Der Katalog nimmt den Eintrag der Quelle, ohne Regel.
   Die Frage, ob DDIC-Namen über Objektarten hinweg eindeutig sind, ist nicht geklärt.
@@ -118,3 +123,110 @@ Die Prüfung erfolgt über Unit-Tests in `abap-compiler/src/types/` (`#[cfg(test
 - **O7 Verdrahtung:** Übersetzung, RFC (`rfc.rs`), Dateiadapter (`abap-rt/src/sql/`) und Laufzeit nutzen das Modul noch nicht.
   Die Doppelung mit `abap-rt` bleibt bis Stufe 3 bestehen.
 - **O8 Stand der Feldlängen:** Die Bytes je Typ sind Annahmen (A1). Ein Abgleich mit der Doku des Datentyps steht aus.
+
+## Umsetzung nach der Messung (2026-12-03)
+
+Die Entscheidungen des Nutzers aus der Messung sind umgesetzt. Die Stufe-1-Beschreibung oben gilt für INT4 und DEC nicht
+mehr, wo sie hier abweicht. Der Messabschnitt darunter ist unverändert.
+
+- **Entscheidung B (INT4):** Die Breite von INT4 ist 10 Stellen. Das ist eine feste Eigenschaft des eingebauten Typs
+  (`INT4_DIGITS` in `abap-compiler/src/types/abap_type.rs`), nicht aus der Quelle gelesen. Der Speicher bleibt 4 Byte
+  (binär). Gestützt durch die Messung: 13 von 13 Feldern mit LENG 10.
+- **Entscheidung A (DEC):** Die Ziffernzahl (LENG) bleibt im Typ. `DdicType::Packed` trägt `digits` (`ddic.rs`, additiv
+  aus LENG gelesen). `AbapType::Dec { digits, scale }`. Die Bytezahl ist daraus abgeleitet (`dec_bytes`: `digits / 2 + 1`),
+  nicht aus INTLEN. Die Regel stützt sich auf die Messtabelle (acht gemessene Paare, Test
+  `packed_byte_count_matches_the_measured_pairs`). Sie ist nicht aus der SAP-Doku belegt.
+- **Versätze:** Ein Layout rechnet in Zeichen aus den physischen Längen, kumulativ: Char und Num mit n, Date 8, Time 6,
+  INT4 10, DEC die Ziffernzahl, flache Strukturen mit ihrer Breite. `NotFlat` gilt für Tabellen und Strings. INT1, INT2
+  und INT8 haben noch keine festgelegte Länge und liefern `Unsupported` (O8).
+- **Dynamische Werte:** `AbapType::Str` (STRG) hat keine feste Größe. Einpassen kürzt nicht, der Initialwert ist leer.
+  `Str` ist neu im Typ-Set. Die Quelle `ddic.rs` liefert `STRG` schon.
+- **Strukturen mit Int oder Dec** sind auflösbar. Der Test `integer_component_makes_the_struct_not_flat` ist ersetzt durch
+  `integer_component_takes_ten_characters_in_the_layout` (Layout) und `struct_with_int_and_dec_resolves_to_a_flat_layout`
+  (Katalog).
+- **Außerhalb des Moduls:** `ddic.rs` (Feld `digits`, nur additiv) und `lower/mod.rs` (zwei Muster mit `..`, Verhalten
+  unverändert). Die übrigen Leser von `DdicType` sind unverändert.
+
+### Annahmen dieser Umsetzung
+
+| Aussage | Status |
+|---|---|
+| Versätze für Strukturen in Zeichen, aus den physischen Längen (Stellen für DEC und INT4) | Arbeitshypothese (Annahme), nicht belegt. Bytes oder Zeichen für Datei und RFC offen (O2). |
+| Bytelänge DEC = LENG / 2 + 1, aus der Ziffernzahl abgeleitet | gestützt (91 Messzeilen mit INTLEN = LENG / 2 + 1), nicht belegt |
+| LENG bei DEC zählt alle Ziffern einschließlich Nachkommastellen | gestützt, nicht belegt (Annahme zur LENG-Bedeutung, wie in der Messung) |
+| INT4 hat 10 Stellen als feste Breite | gemessen (13 von 13), als feste Breite übernommen. Doku-Konvention nicht belegt. |
+| Initialwert eines Strings ist leer, Einpassen kürzt nicht | ABAP-Standard nach Kenntnis, nicht gegen sap-specialist oder ABAP-Doku geprüft |
+
+Offen bleiben O3 (Domänen), O4 (Namensgleichheit), O7 (Verdrahtung) und O8 (Feldlängen in Bytes, INT1, INT2, INT8).
+
+## Messung Schritt C (2026-12-03)
+
+Nur DDIC-Metadaten aus dem System H20, gelesen über `DDIF_FIELDINFO_GET`. Keine Tabelleninhalte, keine Schreibaufrufe,
+keine Objekte angelegt, kein Eingriff im System. Die Zugangsdaten stehen nur in der Umgebung, nicht in diesem Dokument.
+
+### Vorgehen
+
+1. Feature `rfc`, Destination über `ABAPC_RFC_DESTINATION`. Der Zeilentyp DFIES (49 Komponenten) stammt aus dem bestehenden
+   Akzeptanzfall `m42_rfc_ddic_row`. Die Probe lag im Scratch-Ordner (`fr031-schritt-c`), nicht im Repo.
+2. Aufruf je Tabelle mit geleerter Ausgabetabelle. Ausgegeben werden nur Felder mit DATATYPE `INT4` oder `DEC`.
+   Die Zeilenzahl je Aufruf wurde mitgeschrieben, damit eine Anhäufung über Aufrufe auffällt (keine gefunden).
+3. Geprüfte Kandidaten: T001, MARA, BKPF, VBAP, BSEG, LFA1, KNA1, TBTCP, DD03L, EKPO, VBRK. Die Probe lief zweimal, beide
+   Läufe stimmen überein.
+4. Auswertung: 104 Zeilen (13 INT4, 91 DEC). Die Konsistenz wurde je DEC-Zeile geprüft.
+
+### Gemessene Werte (Auswahl)
+
+| Tabelle | Feld | DATATYPE | LENG | INTLEN | DECIMALS |
+|---|---|---|---|---|---|
+| MARA | MAXC | DEC | 15 | 8 | 3 |
+| MARA | SCM_MATURITY_DUR | DEC | 11 | 6 | 0 |
+| MARA | VPREH | DEC | 5 | 3 | 0 |
+| MARA | MHDRZ | DEC | 4 | 3 | 0 |
+| MARA | GEWTO | DEC | 3 | 2 | 1 |
+| VBAP | ANTLF | DEC | 1 | 1 | 0 |
+| VBRK | CHANGED_ON | DEC | 21 | 11 | 7 |
+| BKPF | KURSX | DEC | 28 | 15 | 14 |
+| VBAP | ANZSN | INT4 | 10 | 4 | 0 |
+| TBTCP | STEPCOUNT | INT4 | 10 | 4 | 0 |
+| DD03L | SRS_ID | INT4 | 10 | 4 | 0 |
+| EKPO | ARUN_ORDER_PRIO | INT4 | 10 | 4 | 0 |
+
+Zusammenfassung der gemessenen Zeilen:
+
+- **INT4:** 13 Felder (VBAP.ANZSN, BSEG.PENDAYS, TBTCP 8 Felder, DD03L.SRS_ID, EKPO.ANZSN, EKPO.ARUN_ORDER_PRIO). Alle 13 haben
+  LENG 10, INTLEN 4, DECIMALS 0.
+- **DEC:** 91 Felder mit LENG 1, 3, 4, 5, 6, 7, 9, 11, 15, 21 und 28. Bei allen 91 gilt DECIMALS <= LENG und
+  INTLEN = floor(LENG/2) + 1.
+- **Gegenprobe zu A2:** LENG 4 (MHDRZ) und LENG 5 (VPREH) ergeben beide INTLEN 3. Damit ist gemessen, dass INTLEN allein die
+  Ziffernzahl nicht eindeutig angibt. LENG muss erhalten bleiben.
+
+### Gemessen oder vermutet
+
+| Aussage | Status |
+|---|---|
+| DEC-Feld liefert LENG und DECIMALS in der Feldliste | gemessen (91 Felder) |
+| DEC: INTLEN = floor(LENG/2) + 1 Bytes | gemessen an 91 Zeilen, passt zum gepackten Format (Ziffern plus Vorzeichen-Halbbyte). Die Regel selbst ist nicht aus der SAP-Doku belegt. |
+| DEC: LENG zählt alle Ziffern einschließlich Nachkommastellen | nur gestützt (DECIMALS <= LENG, INTLEN passt zur Gesamtzahl). Nicht gemessen, nicht aus der Doku belegt. Vermutung. |
+| INT4: LENG 10 in der Feldliste | gemessen (13 von 13) |
+| INT4: INTLEN 4 | gemessen (13 von 13) |
+| INT4: LENG 10 als feste Ziffernzahl der Anzeige | vermutet, nicht belegt |
+| OFFSET in DFIES (Bytes oder Zeichen) | nicht gemessen |
+| Unicode-Stand und Release des Systems H20 | nicht gemessen |
+
+### Aussage zu den Wegen
+
+- **O1 (Ziffernzahl von DEC):** Die Messung zeigt, dass LENG je Feld verfügbar ist und nicht aus INTLEN ableitbar ist. Damit
+  ist die Grundlage da, `ddic.rs` um LENG zu erweitern. Die Entscheidung dazu ist eine Code-Entscheidung, keine Messung.
+- **O2 (Länge von INT4 in der Feldliste):** gemessen LENG 10, INTLEN 4. Die Regel für Versätze (Bytes oder Zeichen) ist offen.
+- **Wege A und B (Stufe 3, Serialisierung oder Quelltext/eigenes Crate):** Die Messung entscheidet keinen der beiden Wege.
+  Die Wahl ist eine Architekturentscheidung nach Festlegung 1 und braucht die Zustimmung des Nutzers. Annahme: "A" und "B" meinen
+  die Wege (a) und (b) aus Stufe 3. Der Abschnitt nennt "C" im Titel für diese Messung.
+- **Ergebnis:** Keiner der Wege ist durch die Messung entschieden.
+
+### Offene Punkte
+
+- LENG-Bedeutung für DEC (Ziffern einschließlich Nachkommastellen) gegen die ABAP- oder DDIC-Doku belegen (sap-specialist).
+- INT4 mit LENG 10 als Doku-Konvention belegen.
+- Bedeutung von OFFSET in DFIES (Bytes oder Zeichen) messen, falls O2 die Versätze braucht.
+- Nur ein System und ein Release gemessen. Andere Releases und Unicode-Stand nicht geprüft.
+- Die Probe ist nicht im Repo. Ein Akzeptanzfall ist für diese Messung nicht vorgesehen.

@@ -29,8 +29,13 @@ pub enum DdicType {
     Int,
     /// Variable Zeichenkette (STRG)
     Str,
-    /// Gepackte Dezimalzahl (DEC): Bytezahl und Nachkommastellen
-    Packed { bytes: usize, scale: usize },
+    /// Gepackte Dezimalzahl (DEC): Bytezahl (INTLEN), Ziffernzahl (LENG, einschließlich Nachkommastellen) und
+    /// Nachkommastellen (DECIMALS). Die Ziffernzahl ist nötig, weil LENG 10 und 11 beide 6 Bytes ergeben (FR-031, O1).
+    Packed {
+        bytes: usize,
+        digits: usize,
+        scale: usize,
+    },
     /// Typ, den abapc nicht abbildet. Der Text ist der Grund ohne Namen, z. B.
     /// `has DDIC type FLTP, which is not supported yet`.
     Unsupported(String),
@@ -94,7 +99,11 @@ fn base_type(block: &str, datatype: &str) -> DdicType {
             let scale = xml_value(block, "DECIMALS")
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(0);
-            DdicType::Packed { bytes, scale }
+            DdicType::Packed {
+                bytes,
+                digits: leng,
+                scale,
+            }
         }
         "" => DdicType::Unsupported("has no data type in the export".into()),
         other => {
@@ -467,7 +476,14 @@ mod tests {
         assert!(d.skipped.is_empty());
         assert_eq!(
             d.structs[0].1,
-            vec![("preis".to_string(), DdicType::Packed { bytes: 6, scale: 2 })]
+            vec![(
+                "preis".to_string(),
+                DdicType::Packed {
+                    bytes: 6,
+                    digits: 10,
+                    scale: 2
+                }
+            )]
         );
     }
 
@@ -478,8 +494,46 @@ mod tests {
         let d = from_files(&[("zbetr.dtel.xml".into(), dtel.into())]);
         assert_eq!(
             d.elements,
-            vec![("zbetr".to_string(), DdicType::Packed { bytes: 6, scale: 2 })]
+            vec![(
+                "zbetr".to_string(),
+                DdicType::Packed {
+                    bytes: 6,
+                    digits: 11,
+                    scale: 2
+                }
+            )]
         );
+    }
+
+    #[test]
+    fn dec_digit_count_from_leng_tells_10_and_11_apart() {
+        // LENG 10 und 11 ergeben beide INTLEN 6. Die Ziffernzahl bleibt im Typ (FR-031, Entscheidung A).
+        let tabl = |leng: &str| {
+            format!(
+                "<DD02V><TABNAME>ZD</TABNAME></DD02V>\
+<DD03P_TABLE><DD03P><FIELDNAME>X</FIELDNAME><DATATYPE>DEC</DATATYPE><LENG>{leng}</LENG>\
+<DECIMALS>000002</DECIMALS><INTLEN>000006</INTLEN></DD03P></DD03P_TABLE>"
+            )
+        };
+        let ten = from_files(&[("zd.tabl.xml".into(), tabl("000010"))]);
+        let eleven = from_files(&[("zd.tabl.xml".into(), tabl("000011"))]);
+        assert_ne!(ten.structs[0].1, eleven.structs[0].1);
+        assert!(matches!(
+            ten.structs[0].1[0].1,
+            DdicType::Packed {
+                digits: 10,
+                bytes: 6,
+                ..
+            }
+        ));
+        assert!(matches!(
+            eleven.structs[0].1[0].1,
+            DdicType::Packed {
+                digits: 11,
+                bytes: 6,
+                ..
+            }
+        ));
     }
 
     #[test]
