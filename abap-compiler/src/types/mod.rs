@@ -1,5 +1,5 @@
-//! Zentrales Typ-Modul des Compilers (FR-031, Stufe 1). Das Modul ist noch nicht an Übersetzung, RFC oder Laufzeit
-//! angeschlossen; in diesem Schritt ändert sich kein bestehendes Verhalten.
+//! Zentrales Typ-Modul des Compilers (FR-031). Die Schnittstellen der Remote-Bausteine aus dem DDIC-Ordner lösen ihre
+//! Typen über den Katalog auf (FR-031, Stufe 2, `rfc.rs`). Übersetzung der Anweisungen und Laufzeit nutzen das Modul noch nicht.
 //!
 //! Aufbau:
 //! - `source`: Lader-Trait `TypeSource` (Rohbeschreibung je Name) und `DirSource` für das DDIC-Verzeichnis des Projekts.
@@ -20,6 +20,8 @@
 //! - Fehler: `TypeError` mit den Arten `UnknownType`, `Cycle`, `Unsupported`, `NotFlat`, `WrongKind`, `Overflow`,
 //!   `NotDigits`, `SplitSurrogate` und `Source` (für den späteren Systemzugriff).
 //! - Quellen: `TypeSource` (Trait), `RawType`, `DirSource::open(dir)` für das DDIC-Verzeichnis.
+//! - Ohne Layout (für Schnittstellen): `TypeCatalog::kind_of(name)` (`NameKind`), `element_type(name)`,
+//!   `components(name)` (Komponenten als Typen, auch ohne Länge in Zeichen) und `table_row(name)` (Zeilentyp-Name).
 //!
 //! Bytelängen gibt es nicht (FR-031, Festlegung vom 2026-12-03): Die Übergabe an den RFC-Wrapper erfolgt als Text.
 //! Offene Punkte (Versätze für Datei und RFC, Domänen, Feldlängen) stehen in FR-031 (O2, O3, O8).
@@ -34,7 +36,7 @@ pub mod source;
 mod usage_tests;
 
 pub use abap_type::{AbapType, Value};
-pub use catalog::TypeCatalog;
+pub use catalog::{NameKind, TypeCatalog};
 pub use error::TypeError;
 pub use layout::{Layout, LayoutField};
 pub use source::{DirSource, RawType, TypeSource};

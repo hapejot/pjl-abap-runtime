@@ -1,6 +1,6 @@
 # FR-031: Zentrales Typ-Modul im Compiler (Typquelle, Katalog, Layout, Semantik), zunächst ohne Verdrahtung
 
-Status: Stufe 1 umgesetzt (2026-12-03, losgelöst: kein Aufrufer in Übersetzung, RFC oder Laufzeit). Die Entscheidungen aus der Messung (INT4 Breite 10, DEC mit Ziffernzahl) sind umgesetzt, siehe „Umsetzung nach der Messung“. Stufe 2 und Stufe 3 offen.
+Status: Stufe 1 umgesetzt (2026-12-03). Die Entscheidungen aus der Messung (INT4 Breite 10, DEC mit Ziffernzahl) sind umgesetzt, siehe „Umsetzung nach der Messung“. Stufe 2 teilweise umgesetzt: Die RFC-Schnittstelle aus dem DDIC-Ordner löst ihre Typen über den Katalog auf, siehe „Verdrahtung RFC“. Übersetzung, Systemzugriff und Stufe 3 offen.
 Beispiel: keines direkt (Grundlage für FR-030 Stufe 2 und 3 sowie für die Typen von FR-023).
 Stelle im Beispiel: keine.
 Voraussetzung: FR-030 Stufe 1 (DDIC-XML als Typquelle, umgesetzt in `abap-compiler/src/ddic.rs`).
@@ -120,7 +120,8 @@ Die Prüfung erfolgt über Unit-Tests in `abap-compiler/src/types/` (`#[cfg(test
 - **O5 Groß- und Kleinschreibung:** Namen werden in Kleinbuchstaben geführt, wie in `ddic.rs`.
 - **O6 Leerraum bei NUM:** Die Entfernung von Leerraum am Rand (A5) stammt aus `abap-rt`. Ob SAP beim Zuweisen von `c` nach `n`
   so verfährt, ist nicht belegt.
-- **O7 Verdrahtung:** Übersetzung, RFC (`rfc.rs`), Dateiadapter (`abap-rt/src/sql/`) und Laufzeit nutzen das Modul noch nicht.
+- **O7 Verdrahtung:** RFC (`rfc.rs`, Schnittstelle aus dem DDIC-Ordner) nutzt das Modul seit dem Abschnitt „Verdrahtung RFC“.
+  Übersetzung der Anweisungen, Dateiadapter (`abap-rt/src/sql/`) und Laufzeit nutzen es noch nicht.
   Die Doppelung mit `abap-rt` bleibt bis Stufe 3 bestehen.
 - **O8 Stand der Feldlängen:** Die Bytes je Typ (A1) entfallen seit der Festlegung vom 2026-12-03. Offen bleiben die Längen von
   INT1, INT2 und INT8 in Zeichen. Ein Abgleich mit der Doku des Datentyps steht aus.
@@ -173,6 +174,35 @@ nutzen Text ebenfalls. Das Modul braucht deshalb keine Bytelängen. Umgesetzt:
 - Unverändert: Messung Schritt C und die Annahmen zu LENG. Die Messwerte zu INTLEN bleiben als Messergebnis stehen.
 - Offen: Ob die Übergabe an den RFC-Wrapper in Zeichen aus dem Layout genügt, wird bei der Verdrahtung (O2, Stufe 2) geprüft.
   Ob OFFSET in DFIES Bytes oder Zeichen meint, ist nicht gemessen.
+
+## Verdrahtung RFC (Stufe 2, Teil 1, 2026-12-03)
+
+Die Schnittstelle eines Remote-Bausteins aus dem DDIC-Ordner (`interface_from_ddic` in `rfc.rs`) löst ihre Typen über
+`TypeCatalog` auf. Die Übergabe an die Laufzeit (`RemoteParam`, `RemoteComponent`, `RemoteField`) und das Verhalten bleiben
+unverändert. Die Meldungen bleiben wörtlich, die Akzeptanzfälle `m52_*` sind unverändert.
+
+- **Quelle:** `DirSource::new` mit dem `Ddic`, das der Projektlader schon gelesen hat. Keine zweite Lesung, keine Ladelogik in
+  `rfc.rs`. Der Übersetzer hat in `lower/mod.rs` (`preload_ddic`) keinen Ordnerpfad, deshalb kein `DirSource::open`. Der Ort, den
+  `DirSource` für seine Meldungen hält, bleibt leer; die Meldungen dieses Pfades nennen den Ort nicht.
+- **Katalog (`types/catalog.rs`):** neu `kind_of` (Art eines Namens, `NameKind`), `element_type` (Datenelement oder Domäne),
+  `components` (Komponenten einer Struktur als Typen, ohne Flachheitsprüfung) und `table_row` (Zeilentyp als Name). Sie lesen die
+  Quelle direkt und nutzen den Cache nicht. Grund: `resolve` baut ein Layout, und das scheitert für STRG, INT1, INT2 und INT8.
+  Die Schnittstelle muss diese Komponenten aufnehmen und die Ablehnung am Aufruf lassen, wie bisher.
+- **Nicht abbildbare Tabellentypen (`types/source.rs`):** `RawType::UnsupportedTableType` behält die Art. Als skalarer Parameter
+  ergibt er weiter „is a table type, which is only supported for TABLES“.
+- **Abbildung auf RFC-Typen:** `wire_type` nimmt `AbapType` statt `DdicType`. Die Zuordnung ist dieselbe (5w, W5 und W6).
+- **Annahme „Struktur liefert sich selbst“ (row_type):** nicht über `TypeCatalog::row_type` genutzt. Bei DBSTRUCT gilt die Regel
+  schon in `components` (die Struktur ist ihre Zeile). Bei TYP würde `row_type` eine Struktur als Tabellentyp annehmen, die
+  bisherige Meldung „fehlende Datei `.ttyp.xml`“ ginge verloren. Und `row_type` scheitert an Strukturen mit STRG, INT1, INT2
+  oder INT8, weil dafür kein Layout entsteht.
+
+Abweichungen und offene Punkte:
+
+- **Gleicher Name als Datenelement und Struktur (O4):** `DirSource::load` sucht Struktur vor Datenelement. Der bisherige
+  Skalarweg suchte Datenelement zuerst. Ein solcher Name ergibt jetzt die Struktur. Ob DTEL und TABL im SAP denselben Namen
+  haben können, ist nicht belegt (sap-specialist nicht gefragt).
+- **Kopie des `Ddic` je Baustein:** `interface_from_ddic` kopiert das `Ddic` für jeden Baustein im Ordner. Bei vielen Bausteinen
+  ist das ein Kostenpunkt. Eine geteilte Quelle braucht eine Änderung in `lower/mod.rs`, die nicht Teil dieses Schritts war.
 
 ## Messung Schritt C (2026-12-03)
 

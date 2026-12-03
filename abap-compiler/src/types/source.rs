@@ -21,6 +21,9 @@ pub enum RawType {
     Struct(Vec<(String, DdicType)>),
     /// Tabellentyp (Standardtabelle) mit dem Namen seines Zeilentyps in Kleinbuchstaben
     TableType { row: String },
+    /// Tabellentyp, den die Quelle kennt, aber nicht abbildet (z. B. Zugriffsart S). Der Text ist der Grund. Die Art
+    /// bleibt erhalten, damit eine Verwendung als Skalar die Meldung „ist ein Tabellentyp“ ergeben kann.
+    UnsupportedTableType(String),
     /// Typ, den die Quelle kennt, aber nicht abbildet. Der Text ist der Grund.
     Unsupported(String),
 }
@@ -68,7 +71,7 @@ impl TypeSource for DirSource {
         if let Some((_, ty)) = self.ddic.table_types.iter().find(|(n, _)| n == name) {
             return Ok(Some(match ty {
                 TableType::Standard { row } => RawType::TableType { row: row.clone() },
-                TableType::Unsupported(reason) => RawType::Unsupported(reason.clone()),
+                TableType::Unsupported(reason) => RawType::UnsupportedTableType(reason.clone()),
             }));
         }
         Ok(None)
@@ -112,6 +115,12 @@ mod tests {
 <ACCESSMODE>T</ACCESSMODE></DD40V>"
                     .into(),
             ),
+            (
+                "zts.ttyp.xml".into(),
+                "<DD40V><TYPENAME>ZTS</TYPENAME><ROWTYPE>ZT</ROWTYPE><ROWKIND>S</ROWKIND>\
+<ACCESSMODE>S</ACCESSMODE></DD40V>"
+                    .into(),
+            ),
         ]
     }
 
@@ -153,6 +162,16 @@ mod tests {
         assert!(matches!(
             raw,
             Some(RawType::Element(DdicType::Unsupported(r))) if r.contains("FLTP")
+        ));
+    }
+
+    #[test]
+    fn unsupported_table_type_keeps_its_kind_and_reason() {
+        // Zugriffsart S ist nicht abgebildet, bleibt aber ein Tabellentyp (für die Meldung als Skalar).
+        let raw = source().load("zts").unwrap();
+        assert!(matches!(
+            raw,
+            Some(RawType::UnsupportedTableType(r)) if r.contains("access mode S")
         ));
     }
 

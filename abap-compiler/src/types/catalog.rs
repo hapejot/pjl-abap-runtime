@@ -71,15 +71,77 @@ impl<S: TypeSource> TypeCatalog<S> {
         }
     }
 
-    /// Baut den Typ aus der Rohbeschreibung. Der Name ist schon in Kleinbuchstaben und steht auf dem Stapel.
-    fn build(&self, key: &str) -> Result<AbapType, TypeError> {
-        let raw = self
-            .source
+    /// Art eines Namens, ohne ihn aufzubauen. `None`, wenn die Quelle den Namen nicht kennt. Anders als `resolve` legt
+    /// sie eine Struktur nicht in ein Layout, deshalb bleiben auch Komponenten ohne Länge in Zeichen (STRG, INT1 ...)
+    /// abfragbar. Die Schnittstellen der Remote-Bausteine brauchen das (FR-031, Stufe 2). Der Cache wird nicht genutzt.
+    pub fn kind_of(&self, name: &str) -> Result<Option<NameKind>, TypeError> {
+        let key = name.to_lowercase();
+        Ok(match self.source.load(&key)? {
+            None => None,
+            Some(RawType::Element(_) | RawType::Domain(_)) => Some(NameKind::Element),
+            Some(RawType::Struct(_)) => Some(NameKind::Struct),
+            Some(RawType::TableType { .. } | RawType::UnsupportedTableType(_)) => {
+                Some(NameKind::TableType)
+            }
+            Some(RawType::Unsupported(reason)) => {
+                return Err(TypeError::Unsupported { name: key, reason })
+            }
+        })
+    }
+
+    /// Datenelement oder Domäne als ABAP-Typ, ohne Layout (siehe `kind_of`). Ein Name anderer Art ist `WrongKind`,
+    /// ein nicht abbildbarer Typ ist `Unsupported` mit dem Grund.
+    pub fn element_type(&self, name: &str) -> Result<AbapType, TypeError> {
+        let key = name.to_lowercase();
+        match self.raw(&key)? {
+            RawType::Element(ty) | RawType::Domain(ty) => from_ddic(&key, &ty),
+            other => Err(raw_wrong_kind(name, "a data element", &other)),
+        }
+    }
+
+    /// Komponenten einer Struktur in Reihenfolge, als ABAP-Typen, ohne Layout (siehe `kind_of`). Eine nicht
+    /// abbildbare Komponente ist `Unsupported` mit dem Namen `typ-feld` wie bei `resolve`. Ein Name anderer Art ist
+    /// `WrongKind`.
+    pub fn components(&self, name: &str) -> Result<Vec<(String, AbapType)>, TypeError> {
+        let key = name.to_lowercase();
+        match self.raw(&key)? {
+            RawType::Struct(fields) => {
+                let mut out = Vec::with_capacity(fields.len());
+                for (field, ty) in &fields {
+                    out.push((field.clone(), from_ddic(&format!("{key}-{field}"), ty)?));
+                }
+                Ok(out)
+            }
+            other => Err(raw_wrong_kind(name, "a structure", &other)),
+        }
+    }
+
+    /// Zeilentyp einer Standardtabelle als Name in Kleinbuchstaben. Ein nicht abbildbarer Tabellentyp ist
+    /// `Unsupported` mit dem Grund, ein Name anderer Art ist `WrongKind`. Der Zeilentyp wird hier nicht aufgelöst.
+    pub fn table_row(&self, name: &str) -> Result<String, TypeError> {
+        let key = name.to_lowercase();
+        match self.raw(&key)? {
+            RawType::TableType { row } => Ok(row),
+            RawType::UnsupportedTableType(reason) | RawType::Unsupported(reason) => {
+                Err(TypeError::Unsupported { name: key, reason })
+            }
+            other => Err(raw_wrong_kind(name, "a table type", &other)),
+        }
+    }
+
+    /// Rohbeschreibung eines Namens aus der Quelle. Ein unbekannter Name ist `UnknownType` mit der erwarteten Fundstelle.
+    fn raw(&self, key: &str) -> Result<RawType, TypeError> {
+        self.source
             .load(key)?
             .ok_or_else(|| TypeError::UnknownType {
                 name: key.into(),
                 origin: self.source.origin(key),
-            })?;
+            })
+    }
+
+    /// Baut den Typ aus der Rohbeschreibung. Der Name ist schon in Kleinbuchstaben und steht auf dem Stapel.
+    fn build(&self, key: &str) -> Result<AbapType, TypeError> {
+        let raw = self.raw(key)?;
         match raw {
             RawType::Element(ty) | RawType::Domain(ty) => from_ddic(key, &ty),
             RawType::Struct(fields) => {
@@ -91,12 +153,25 @@ impl<S: TypeSource> TypeCatalog<S> {
                 Ok(AbapType::Struct(Layout::from_fields(components)?))
             }
             RawType::TableType { row } => Ok(AbapType::Table(Box::new(self.resolve(&row)?))),
-            RawType::Unsupported(reason) => Err(TypeError::Unsupported {
-                name: key.into(),
-                reason,
-            }),
+            RawType::Unsupported(reason) | RawType::UnsupportedTableType(reason) => {
+                Err(TypeError::Unsupported {
+                    name: key.into(),
+                    reason,
+                })
+            }
         }
     }
+}
+
+/// Art eines Namens im Katalog (siehe `TypeCatalog::kind_of`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameKind {
+    /// Datenelement oder Domäne
+    Element,
+    /// Struktur (`TABL`)
+    Struct,
+    /// Tabellentyp (`TTYP`), auch wenn die Quelle ihn nicht abbildet
+    TableType,
 }
 
 /// Fehler für einen Namen, der nicht die verlangte Art hat.
@@ -105,6 +180,25 @@ fn wrong_kind(name: &str, expected: &str, found: &AbapType) -> TypeError {
         name: name.to_lowercase(),
         expected: expected.into(),
         found: found.describe(),
+    }
+}
+
+/// Fehler für einen Namen, dessen Rohbeschreibung nicht die verlangte Art hat.
+fn raw_wrong_kind(name: &str, expected: &str, found: &RawType) -> TypeError {
+    TypeError::WrongKind {
+        name: name.to_lowercase(),
+        expected: expected.into(),
+        found: raw_kind_name(found).into(),
+    }
+}
+
+/// Art einer Rohbeschreibung für Meldungen.
+fn raw_kind_name(raw: &RawType) -> &'static str {
+    match raw {
+        RawType::Element(_) | RawType::Domain(_) => "a data element",
+        RawType::Struct(_) => "a structure",
+        RawType::TableType { .. } | RawType::UnsupportedTableType(_) => "a table type",
+        RawType::Unsupported(_) => "an unsupported type",
     }
 }
 
@@ -329,6 +423,123 @@ mod tests {
                 origin: "zfehlt.tabl.xml".into()
             }
         );
+    }
+
+    #[test]
+    fn kind_of_reports_the_kind_without_building_the_structure() {
+        // Eine Struktur mit einer Stringkomponente ist kein Layout, ihre Art ist trotzdem Struktur.
+        let catalog = TypeCatalog::new(FakeSource::new(vec![
+            ("zs", RawType::Struct(vec![("t".into(), DdicType::Str)])),
+            ("ze", element(DdicType::Char(2))),
+            ("ztt", RawType::TableType { row: "zs".into() }),
+        ]));
+        assert_eq!(catalog.kind_of("ZS").unwrap(), Some(NameKind::Struct));
+        assert_eq!(catalog.kind_of("ze").unwrap(), Some(NameKind::Element));
+        assert_eq!(catalog.kind_of("ztt").unwrap(), Some(NameKind::TableType));
+        assert_eq!(catalog.kind_of("zfehlt").unwrap(), None);
+    }
+
+    #[test]
+    fn components_keep_components_that_a_layout_rejects() {
+        let catalog = TypeCatalog::new(FakeSource::new(vec![(
+            "zs",
+            RawType::Struct(vec![
+                ("t".into(), DdicType::Str),
+                (
+                    "p".into(),
+                    DdicType::Packed {
+                        bytes: 3,
+                        digits: 5,
+                        scale: 1,
+                    },
+                ),
+                ("i".into(), DdicType::Int),
+            ]),
+        )]));
+        assert_eq!(
+            catalog.components("zs").unwrap(),
+            vec![
+                ("t".to_string(), AbapType::Str),
+                (
+                    "p".to_string(),
+                    AbapType::Dec {
+                        digits: 5,
+                        scale: 1,
+                    }
+                ),
+                ("i".to_string(), AbapType::Int4),
+            ]
+        );
+        // Dieselbe Struktur ist als Layout nicht flach.
+        assert!(matches!(
+            catalog.resolve("zs"),
+            Err(TypeError::NotFlat { .. })
+        ));
+    }
+
+    #[test]
+    fn unsupported_component_is_named_by_type_and_field() {
+        let catalog = TypeCatalog::new(FakeSource::new(vec![(
+            "zs",
+            RawType::Struct(vec![
+                ("a".into(), DdicType::Char(1)),
+                (
+                    "raw".into(),
+                    DdicType::Unsupported("has DDIC type RAW, which is not supported yet".into()),
+                ),
+            ]),
+        )]));
+        assert_eq!(
+            catalog.components("zs").unwrap_err(),
+            TypeError::Unsupported {
+                name: "zs-raw".into(),
+                reason: "has DDIC type RAW, which is not supported yet".into()
+            }
+        );
+    }
+
+    #[test]
+    fn element_type_and_components_reject_a_name_of_another_kind() {
+        let catalog = TypeCatalog::new(FakeSource::new(vec![
+            ("zs", RawType::Struct(vec![("a".into(), DdicType::Char(1))])),
+            ("ze", element(DdicType::Numc(4))),
+        ]));
+        assert_eq!(catalog.element_type("ze").unwrap(), AbapType::Num(4));
+        assert!(matches!(
+            catalog.element_type("zs"),
+            Err(TypeError::WrongKind { ref found, .. }) if found == "a structure"
+        ));
+        assert!(matches!(
+            catalog.components("ze"),
+            Err(TypeError::WrongKind { ref expected, .. }) if expected == "a structure"
+        ));
+    }
+
+    #[test]
+    fn table_row_returns_the_row_name_and_reports_the_other_kinds() {
+        let catalog = TypeCatalog::new(FakeSource::new(vec![
+            ("ztt", RawType::TableType { row: "zt".into() }),
+            (
+                "zts",
+                RawType::UnsupportedTableType(
+                    "has table access mode S, which is not supported yet".into(),
+                ),
+            ),
+            ("zt", RawType::Struct(vec![("a".into(), DdicType::Char(1))])),
+        ]));
+        assert_eq!(catalog.table_row("ZTT").unwrap(), "zt");
+        assert!(matches!(
+            catalog.table_row("zts"),
+            Err(TypeError::Unsupported { ref name, .. }) if name == "zts"
+        ));
+        assert!(matches!(
+            catalog.table_row("zt"),
+            Err(TypeError::WrongKind { .. })
+        ));
+        assert!(matches!(
+            catalog.table_row("zfehlt"),
+            Err(TypeError::UnknownType { .. })
+        ));
     }
 
     #[test]
