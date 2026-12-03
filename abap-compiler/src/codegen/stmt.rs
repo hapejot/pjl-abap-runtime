@@ -565,7 +565,7 @@ impl<'ctx> Codegen<'ctx> {
                     Dest::Packed(p, bytes, _) => {
                         llvm(self.builder.build_store(p, self.packed_zero(bytes)))?;
                     }
-                    Dest::Chars(p, n) => {
+                    Dest::Chars(p, n, _) => {
                         let kind = self.target_char_kind(target, *line)?;
                         llvm(
                             self.builder
@@ -941,13 +941,13 @@ impl<'ctx> Codegen<'ctx> {
                 if matches!(v, Val::Int(_)) {
                     return err(line, "Assignment of an integer to a date field is not supported yet");
                 }
-                self.store(Dest::Chars(p, DATE_LEN), v, line)?;
+                self.store(Dest::Chars(p, DATE_LEN, CharKind::C), v, line)?;
                 self.call_void(
                     self.rt.date_normalize,
                     &[p.into(), self.len(DATE_LEN).into()],
                 )
             }
-            Dest::Chars(p, n) => match v {
+            Dest::Chars(p, n, kind) => match v {
                 Val::Ref(..) | Val::Iface(..) => err(
                     line,
                     "Object reference cannot be assigned to a character field",
@@ -961,6 +961,11 @@ impl<'ctx> Codegen<'ctx> {
                 Val::Str(h) => self.call_void(
                     self.rt.str_to_chars,
                     &[p.into(), self.len(n).into(), h.into()],
+                ),
+                // Ganze Zahl an `n`: Betrag mit führenden Nullen, links abgeschnitten (ABAP-Regel i → n)
+                Val::Int(i) if kind == CharKind::N => self.call_void(
+                    self.rt.int_to_num,
+                    &[p.into(), self.len(n).into(), i.into()],
                 ),
                 // Ganze Zahl (FR-004): Ziffern und Vorzeichen nach der Regel aus FR-004, kein Fehler bei Überlauf
                 Val::Int(i) => self.call_void(
@@ -1052,8 +1057,8 @@ impl<'ctx> Codegen<'ctx> {
             )?;
             let sub = self.slice_ptr(src, off)?;
             let n = match fty {
-                Ty::Char(n, _) => {
-                    self.store(Dest::Chars(fp, *n), Val::Chars(sub, *n), line)?;
+                Ty::Char(n, kind) => {
+                    self.store(Dest::Chars(fp, *n, *kind), Val::Chars(sub, *n), line)?;
                     *n
                 }
                 Ty::Date => {

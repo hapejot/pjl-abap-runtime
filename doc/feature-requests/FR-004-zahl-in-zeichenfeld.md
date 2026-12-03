@@ -58,7 +58,11 @@ Die Quelle ist der Testlauf, nicht die Keyword-Doku. Eine Belegung in der Keywor
 - Tests: Unit-Tests im Modul `tests` von `abap-rt/src/lib.rs`. Akzeptanzfälle `m21_t01_zahl_in_c15`,
   `m21_t02_zahl_in_c10`, `m21_t03_zahl_in_c9_und_c5`, `m21_t04_write_ganze_zahl`, `m21_t09_ueberlauf_c5`,
   `m21_t10_grenzen_c9_c10`, `m21_t12_randwerte_c5_c1`. Erwartungen in `doc/sprache.md`, Abschnitt 5e.
-- Nicht umgesetzt: T5 (Typ `n`), T6 bis T8 und T11 (MATNR mit ALPHA, `CALL FUNCTION`). Sie hängen an FR-005 oder haben
+- Nachtrag (2026-12-03): T5 (Typ `n`) umgesetzt. `abap_rt_int_to_num` (Betrag mit führenden Nullen, links
+  abgeschnitten); `Dest::Chars` trägt die Zeichenart, damit jedes Schreibziel vom Typ `n` die Regel bekommt. Vorher
+  wurde wie bei `c` umgewandelt. Akzeptanzfall `m21_t05_zahl_in_n6`, Unit-Test
+  `int_to_num_keeps_leading_zeros_and_drops_the_sign`.
+- Nicht umgesetzt: T6 bis T8 und T11 (MATNR mit ALPHA, `CALL FUNCTION`). Sie hängen an FR-005 oder haben
   im Repo keine SAP-Ausgabe. Dezimalzahl an Zeichenfeld bleibt ein Übersetzungsfehler (Regel nicht belegt).
 
 Offen:

@@ -301,9 +301,11 @@ impl<'ctx> Codegen<'ctx> {
             }
             Target::Slice { name, off, len } => {
                 let (p, ty) = self.data(name, line)?;
-                let n = match ty {
-                    Ty::Char(n, _) => n,
-                    Ty::Date => DATE_LEN,
+                let (n, kind) = match ty {
+                    // Teilfeld von `n` ist wieder `n`; Teilfelder von `t` und `d` gelten als `c`
+                    Ty::Char(n, CharKind::N) => (n, CharKind::N),
+                    Ty::Char(n, _) => (n, CharKind::C),
+                    Ty::Date => (DATE_LEN, CharKind::C),
                     _ => {
                         return err(
                             line,
@@ -317,7 +319,7 @@ impl<'ctx> Codegen<'ctx> {
                         format!("Substring {name}+{off}({len}) is outside the field"),
                     );
                 }
-                Ok(Dest::Chars(self.slice_ptr(p, *off)?, *len))
+                Ok(Dest::Chars(self.slice_ptr(p, *off)?, *len, kind))
             }
         }
     }
@@ -335,7 +337,7 @@ impl<'ctx> Codegen<'ctx> {
             ),
             Ty::Int => Ok(Dest::Int(p)),
             Ty::Packed { digits, scale } => Ok(Dest::Packed(p, packed_bytes(digits), scale)),
-            Ty::Char(n, _) => Ok(Dest::Chars(p, n)),
+            Ty::Char(n, kind) => Ok(Dest::Chars(p, n, kind)),
             Ty::Date => Ok(Dest::Date(p)),
             Ty::Str => Ok(Dest::Str(p)),
             Ty::Table(_) => err(line, "Table cannot be assigned directly"),

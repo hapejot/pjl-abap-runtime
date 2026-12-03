@@ -52,6 +52,8 @@ START-OF-SELECTION.
   dref->zaehler = 12.
   WRITE / dref->name.
   WRITE / dref->zaehler.
+  dref->nr = 12.
+  WRITE / dref->nr.
   IF dref->zaehler = 12.
     WRITE / 'equal'.
   ENDIF.

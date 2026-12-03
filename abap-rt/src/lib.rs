@@ -350,6 +350,18 @@ pub unsafe extern "C" fn abap_rt_int_to_chars(dst: *mut u16, dlen: u64, value: i
     move_into(dst, dlen, &text);
 }
 
+/// Zuweisung einer ganzen Zahl (`TYPE i`) an ein numerisches Textfeld (`TYPE n`) der Länge `dlen`: Betrag
+/// rechtsbündig mit führenden Nullen, das Vorzeichen entfällt, zu viele Stellen werden links abgeschnitten (ABAP-Regel
+/// i → n, wie `dyn_convert::to_num`).
+///
+/// # Safety
+/// `dst` muss auf `dlen` gültige UTF-16-Einheiten zeigen oder null sein (dann geschieht nichts).
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_int_to_num(dst: *mut u16, dlen: u64, value: i32) {
+    let text = dyn_convert::to_num(&dyn_convert::Value::Int(value), dlen as usize);
+    move_into(dst, dlen, &text);
+}
+
 /// WRITE für Zeichenfelder: gibt die vollen `len` Zeichen aus (inkl. Auffüllung), als UTF-8.
 ///
 /// # Safety
@@ -796,5 +808,22 @@ mod tests {
             );
             abap_rt_int_to_chars(std::ptr::null_mut(), 15, 42);
         }
+    }
+
+    /// i → n (T5): Betrag mit führenden Nullen, links abgeschnitten.
+    #[test]
+    fn int_to_num_keeps_leading_zeros_and_drops_the_sign() {
+        let cases = [
+            (42, 6, "000042"),
+            (-42, 6, "000042"),
+            (1234567, 6, "234567"),
+            (0, 4, "0000"),
+        ];
+        for (value, len, want) in cases {
+            let mut buf = vec![b'x' as u16; len];
+            unsafe { abap_rt_int_to_num(buf.as_mut_ptr(), len as u64, value) };
+            assert_eq!(String::from_utf16(&buf).unwrap(), want, "{value} -> n{len}");
+        }
+        unsafe { abap_rt_int_to_num(std::ptr::null_mut(), 6, 42) };
     }
 }

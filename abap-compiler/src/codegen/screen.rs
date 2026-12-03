@@ -767,7 +767,7 @@ impl<'ctx> Codegen<'ctx> {
                 &[self.lit(name).into(), self.utf16_len(name).into()],
             ),
             ScreenOp::GetCursor(target) => match self.dest(target, line)? {
-                Dest::Chars(p, n) => {
+                Dest::Chars(p, n, _) => {
                     self.call_void(self.rt.get_cursor, &[p.into(), self.len(n).into()])
                 }
                 _ => err(line, "GET CURSOR FIELD expects a character variable"),

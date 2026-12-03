@@ -264,8 +264,8 @@ Kleinschreibung, für `ASSIGN COMPONENT` auf feste Strukturen) und `abap_rt_str_
 
 - **Akzeptanzfälle:** `m54_create_data_dref`, `m54_runtime_dref_initial`, `m54_runtime_dref_component`. Unit-Tests in
   `lower/dref.rs`.
-- **Beobachtung (nicht Teil von FR-032):** `dref->nr = 12` mit einer NUMC-4-Komponente aus dem DDIC ergibt ` 12 ` statt
-  `0012` (bekannter Fehler int → NUMC im Codegen). Der Akzeptanzfall nutzt deshalb die INT4-Komponente.
+- **Beobachtung (nicht Teil von FR-032):** `dref->nr = 12` mit einer NUMC-4-Komponente aus dem DDIC ergab ` 12 ` statt
+  `0012` (Fehler int → NUMC im Codegen). Behoben mit FR-004 T5 (2026-12-03); der Akzeptanzfall prüft jetzt auch `nr`.
 - **Grenzen:** Zugriffe in String-Templates und in `ELSEIF`, typisierte Datenreferenzen (`TYPE REF TO i`), `REF #( )`
   mit Ausdruck statt Name, Vergleich zweier Datenreferenzen. Eine Referenz auf lokale Daten einer Routine wird nach
   deren Ende nicht ungültig gemacht.

@@ -134,7 +134,8 @@ enum Dest<'ctx> {
     Int(PointerValue<'ctx>),
     /// Gepackte Zahl: Speicherplatz, Bytezahl, Nachkommastellen
     Packed(PointerValue<'ctx>, usize, usize),
-    Chars(PointerValue<'ctx>, usize),
+    /// Zeichenfeld fester Länge mit Zeichenart (`n` braucht bei Zahlen eine eigene Regel)
+    Chars(PointerValue<'ctx>, usize, CharKind),
     /// Datum `d` (8 Zeichen): Zuweisung wie Zeichen, danach Regel für Leerzeichen (FR-011)
     Date(PointerValue<'ctx>),
     /// Slot, der das String-Handle hält
@@ -217,6 +218,8 @@ struct Rt<'ctx> {
     finish: FunctionValue<'ctx>,
     chars_move: FunctionValue<'ctx>,
     int_to_chars: FunctionValue<'ctx>,
+    /// i → n: Betrag mit führenden Nullen
+    int_to_num: FunctionValue<'ctx>,
     chars_cmp: FunctionValue<'ctx>,
     str_new: FunctionValue<'ctx>,
     str_from_chars: FunctionValue<'ctx>,
@@ -514,6 +517,10 @@ impl<'ctx> Codegen<'ctx> {
             ),
             int_to_chars: f(
                 "abap_rt_int_to_chars",
+                void.fn_type(&[ptrt.into(), i64t.into(), i32t.into()], false),
+            ),
+            int_to_num: f(
+                "abap_rt_int_to_num",
                 void.fn_type(&[ptrt.into(), i64t.into(), i32t.into()], false),
             ),
             chars_cmp: f(

@@ -424,18 +424,27 @@ SAP-Zeile dazu liegt im Repo nicht vor.
 | T12 | 1234 | c5 | `1234_` | Zeile |
 | T12 | 0 | c1 | `0` | Zeile |
 | T12 | -5 | c1 | `*` | Zeile |
+| T5 | 42 | n6 (`WRITE`) | `000042` | Zeile |
+| T5 | n6 = 42 | c15 | `000042_________` | Zeile |
+| T5 | -42 | n6 | `000042` | Regel |
+| T5 | 1234567 | n6 | `234567` | Regel |
+| T5 | 0 | n6 | `000000` | Regel |
+
+Ziel `n` (T5): Regel für ganze Zahlen an `n`: Betrag rechtsbündig mit führenden Nullen, das Vorzeichen entfällt, zu
+viele Stellen werden links abgeschnitten, ohne Fehler. Das gilt für jedes Schreibziel vom Typ `n` (Variable, Komponente,
+Teilfeld eines `n`-Feldes, DDIC-Typ `NUMC`). Vorher wurde wie bei `c` umgewandelt (` 42 ` statt `0042`).
 
 Akzeptanzfälle: `m21_t01_zahl_in_c15`, `m21_t02_zahl_in_c10`, `m21_t03_zahl_in_c9_und_c5`, `m21_t04_write_ganze_zahl`,
-`m21_t09_ueberlauf_c5`, `m21_t10_grenzen_c9_c10`, `m21_t12_randwerte_c5_c1`. Die Ausgabe enthält keine `|`-Markierung
-des Reports.
+`m21_t05_zahl_in_n6`, `m21_t09_ueberlauf_c5`, `m21_t10_grenzen_c9_c10`, `m21_t12_randwerte_c5_c1`. Die Ausgabe enthält
+keine `|`-Markierung des Reports.
 
 Abgrenzung: `WRITE` bleibt unverändert (Abschnitt 6, `m1_write_int`). Eine Dezimalzahl (`TYPE p`) an ein
 Zeichenfeld ist weiterhin ein Übersetzungsfehler, weil dafür keine Regel belegt ist.
 
-Nicht umgesetzt und ohne Akzeptanzfall: T5 (Typ `n`), T6 bis T8 und T11 (`MATNR` mit ALPHA-Konvertierung,
+Nicht umgesetzt und ohne Akzeptanzfall: T6 bis T8 und T11 (`MATNR` mit ALPHA-Konvertierung,
 `CALL FUNCTION`). Dafür gibt es im Repo keine SAP-Ausgabe, und sie gehören zu FR-005.
 
-Die Erwartungen T1 bis T12 stimmen mit der SAP-Ausgabe überein (Datei `doc/feature-requests/sap-belegtests-fr004-fr005.md`).
+Die Erwartungen T1 bis T12 (bei T5 die Zeilen mit „Zeile“) stimmen mit der SAP-Ausgabe überein (Datei `doc/feature-requests/sap-belegtests-fr004-fr005.md`).
 Offen: Die Länge 0 (`TYPE c LENGTH 0`) liefert eine leere Ausgabe. Das ist
 eine Annahme und nicht belegt.
 

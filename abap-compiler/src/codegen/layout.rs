@@ -178,9 +178,9 @@ impl<'ctx> Codegen<'ctx> {
                 let p = llvm(self.alloca.build_alloca(self.i32t, "tmp"))?;
                 Ok((p, Dest::Int(p)))
             }
-            Elem::Char(n, _) => {
+            Elem::Char(n, kind) => {
                 let p = llvm(self.alloca.build_alloca(self.char_array(n), "tmp"))?;
-                Ok((p, Dest::Chars(p, n)))
+                Ok((p, Dest::Chars(p, n, kind)))
             }
             Elem::Date => {
                 let p = llvm(self.alloca.build_alloca(self.char_array(DATE_LEN), "tmp"))?;
