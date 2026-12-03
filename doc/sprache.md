@@ -85,12 +85,18 @@ bestimmt den Initialwert, siehe unten.
 | `DATS` | `d` (`Ty::Date`) | FR-011 |
 | `INT4` | `i` | |
 | `STRG` | `string` | |
-| `DEC` | `p` (Bytezahl aus INTLEN oder LENG / 2 + 1, Nachkommastellen aus DECIMALS) | |
+| `DEC` | `p` mit Stellen (LENG) und Nachkommastellen (DECIMALS). Die Bytezahl folgt aus den Stellen (`packed_bytes`: Stellen / 2 + 1), nicht aus INTLEN (FR-031 Stufe 2b) | Bytes nur dort, wo Codegen, Dynpro oder Datei-Adapter einen Speicherbereich brauchen |
 | `INT1`, `INT2`, `INT8`, `CURR`, `QUAN`, `FLTP`, `RAW`, `RAWSTRING`, `XSTRING` | nicht abgebildet, Übersetzungsfehler | siehe unten |
 
 - Die Struktur bleibt beim Export erhalten, auch wenn ein Feld einen nicht abgebildeten Typ hat. Der Fehler kommt erst
-  beim Gebrauch des Typs, mit Typ- und Feldname: `Type 'ZS2' is not supported: component 'MENGE' has DDIC type INT2,
-  which is not supported yet`. Belegt: `m25_error_int2_component`, `m25_error_fltp_element`.
+  beim Gebrauch des Typs. Die Meldungen kommen seit FR-031 Stufe 2b aus dem Typ-Katalog (`types/error.rs`): Name in
+  Kleinbuchstaben, Komponente als `typ-feld`. Belegt: `m25_error_int2_component`, `m25_error_fltp_element`.
+  - Geändert (Stufe 2b), `m25_error_int2_component`. Alt: `Type 'ZS2' is not supported: component 'MENGE' has DDIC type
+    INT2, which is not supported yet`. Neu: `type 'zs2-menge' is not supported: has DDIC type INT2, which is not supported yet`.
+  - Geändert (Stufe 2b), `m25_error_fltp_element`. Alt: `Type 'ZE_FLOAT' has DDIC type FLTP, which is not supported yet`.
+    Neu: `type 'ze_float' is not supported: has DDIC type FLTP, which is not supported yet`.
+  - Geändert (Stufe 2b), `m25_error_ttyp_sorted`. Alt: `Type 'ZT_SORTED' has table access mode S, which is not supported
+    yet`. Neu: `type 'zt_sorted' is not supported: has table access mode S, which is not supported yet`.
 - Abgewiesen wird, weil der Codegen keine passende Breite und kein passendes Verhalten hat. `INT1` und `INT2` haben
   eigene Bereiche (0 bis 255, -32768 bis 32767), `INT8` hat 8 Byte, `FLTP` ist Gleitkomma. Ein Abbild als `i` würde den
   Bereich still ändern. `RAW`, `RAWSTRING` und `XSTRING` brauchen eine Byte-Darstellung. `CURR` und `QUAN` brauchen ein

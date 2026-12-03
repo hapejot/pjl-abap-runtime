@@ -133,7 +133,7 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Int => self.i32t.const_zero().into(),
             Ty::Char(n, kind) => self.const_chars(&kind.initial_text(n), n).into(),
             Ty::Date => self.const_chars(DATE_INITIAL, DATE_LEN).into(),
-            Ty::Packed { bytes, .. } => self.packed_zero(bytes).into(),
+            Ty::Packed { digits, .. } => self.packed_zero(packed_bytes(digits)).into(),
             Ty::Str | Ty::Table(_) | Ty::Ref(_) | Ty::Iface(_) | Ty::External(_) | Ty::Dynamic => {
                 self.ptrt.const_null().into()
             }

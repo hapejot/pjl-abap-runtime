@@ -1,6 +1,6 @@
 # FR-031: Zentrales Typ-Modul im Compiler (Typquelle, Katalog, Layout, Semantik), zunächst ohne Verdrahtung
 
-Status: Stufe 1 umgesetzt (2026-12-03). Die Entscheidungen aus der Messung (INT4 Breite 10, DEC mit Ziffernzahl) sind umgesetzt, siehe „Umsetzung nach der Messung“. Stufe 2 teilweise umgesetzt: Die RFC-Schnittstelle aus dem DDIC-Ordner löst ihre Typen über den Katalog auf, siehe „Verdrahtung RFC“. Übersetzung, Systemzugriff und Stufe 3 offen.
+Status: Stufe 1 umgesetzt (2026-12-03). Die Entscheidungen aus der Messung (INT4 Breite 10, DEC mit Ziffernzahl) sind umgesetzt, siehe „Umsetzung nach der Messung“. Stufe 2 teilweise umgesetzt: Die RFC-Schnittstelle aus dem DDIC-Ordner löst ihre Typen über den Katalog auf, siehe „Verdrahtung RFC“. Stufe 2b umgesetzt (2026-12-03): Die Übersetzung der Typen (Elemente, Strukturen, Tabellentypen, SQL-Layout, Dynpro-Typen) löst über den Katalog auf, siehe „Verdrahtung Übersetzung“. Systemzugriff und Stufe 3 offen.
 Beispiel: keines direkt (Grundlage für FR-030 Stufe 2 und 3 sowie für die Typen von FR-023).
 Stelle im Beispiel: keine.
 Voraussetzung: FR-030 Stufe 1 (DDIC-XML als Typquelle, umgesetzt in `abap-compiler/src/ddic.rs`).
@@ -121,8 +121,8 @@ Die Prüfung erfolgt über Unit-Tests in `abap-compiler/src/types/` (`#[cfg(test
 - **O6 Leerraum bei NUM:** Die Entfernung von Leerraum am Rand (A5) stammt aus `abap-rt`. Ob SAP beim Zuweisen von `c` nach `n`
   so verfährt, ist nicht belegt.
 - **O7 Verdrahtung:** RFC (`rfc.rs`, Schnittstelle aus dem DDIC-Ordner) nutzt das Modul seit dem Abschnitt „Verdrahtung RFC“.
-  Übersetzung der Anweisungen, Dateiadapter (`abap-rt/src/sql/`) und Laufzeit nutzen es noch nicht.
-  Die Doppelung mit `abap-rt` bleibt bis Stufe 3 bestehen.
+  Die Übersetzung (`lower/mod.rs`, `preload_ddic`) nutzt es seit „Verdrahtung Übersetzung“. Dateiadapter (`abap-rt/src/sql/`)
+  und Laufzeit nutzen es noch nicht. Die Doppelung mit `abap-rt` bleibt bis Stufe 3 bestehen.
 - **O8 Stand der Feldlängen:** Die Bytes je Typ (A1) entfallen seit der Festlegung vom 2026-12-03. Offen bleiben die Längen von
   INT1, INT2 und INT8 in Zeichen. Ein Abgleich mit der Doku des Datentyps steht aus.
 
@@ -275,3 +275,42 @@ Zusammenfassung der gemessenen Zeilen:
 - Bedeutung von OFFSET in DFIES (Bytes oder Zeichen) messen, falls O2 die Versätze braucht.
 - Nur ein System und ein Release gemessen. Andere Releases und Unicode-Stand nicht geprüft.
 - Die Probe ist nicht im Repo. Ein Akzeptanzfall ist für diese Messung nicht vorgesehen.
+
+## Verdrahtung Übersetzung (Stufe 2b, 2026-12-03)
+
+Die Übersetzung löst Elemente, Strukturen und Tabellentypen über den Katalog auf. Die Maps des Lowerers (`names`,
+`ddic_dynpro_types`, `ddic_unsupported`, `ddic_layouts`) füllt `preload_ddic` aus den Ergebnissen. `decl.rs` ist unverändert.
+
+- **Ein Katalog je Übersetzung:** `preload_ddic` legt einen `TypeCatalog` über `DirSource` an (ein `Ddic`-Klon). Die
+  Schnittstellen der Remote-Bausteine laufen über denselben Katalog: `rfc::interface_from_catalog`. `interface_from_ddic`
+  bleibt als Hülle für Aufrufer mit eigenem `Ddic` (nur Tests).
+- **Aufrufe je Art:** Element über `kind_of` und `element_type`. Struktur über `components`, ohne Layout, damit STRG, INT1
+  und die übrigen Komponenten nicht am Layout scheitern. Tabellentyp über `kind_of` und `table_row`; der Zeilentyp
+  kommt aus `names` (wie vorher). Ein Name, den der Katalog als andere Art führt, wird übergangen (Reihenfolge der
+  Quelle, O4).
+- **Abbildung:** `lowered_ty` (Katalogtyp zu `Ty`), `dynpro_of` (Katalogtyp zu `FieldType`). `table_layout` nimmt die
+  Komponenten des Katalogs. Das SQL-Layout (`abap-sql-ir`) bleibt im Format gleich.
+- **Ty::Packed trägt Stellen** (`digits`, `scale`), nicht Bytes. Festlegung b vom 2026-12-03 umgesetzt. Verwender:
+  `codegen/data.rs` (2), `codegen/decl.rs`, `codegen/layout.rs` (3), `lower/sql.rs` (3). Jeder Verwender rechnet die
+  Bytes lokal mit `packed_bytes(digits)` = `digits / 2 + 1`, mit Kommentar (`lower/ir.rs`).
+- **Bytes bleiben, wo die Quelle sie verlangt:** `FieldType::Packed { bytes }` (Dynpro, Laufzeit-ABI in Bytes) und
+  `abap-sql-ir` `AbapType::Packed { bytes }` (Zeilenformat des Datei-Adapters, `abap-rt/src/sql`). Beide werden aus den
+  Stellen berechnet. Die Laufzeit (`abap-rt`) hat keine Schnittstellenänderung.
+- **Regel für Bytes ohne DDIC** (`TYPE p LENGTH n`, n Bytes): 2n - 1 Stellen, dann `packed_bytes` wieder n. Der Übersetzer
+  erzeugt heute kein `Ty::Packed` ohne DDIC (lokales `TYPE p` wird nicht als gepackte Zahl geführt). Die Regel steht
+  im Code als Doku.
+
+**Annahme mit Verhaltensrisiko:** Die Bytezahl folgt jetzt aus den Stellen (`digits / 2 + 1`), nicht aus INTLEN. Das ist
+für die gemessenen Werte gleich (91 DEC-Zeilen der Messung, Schritt C). In den Fixtures des Projekts gibt es keine INTLEN
+außerhalb von `libraries/` und `sample-archives/`. Ein DDIC-Export mit anderem INTLEN würde anders übersetzt. Die Akzeptanzfälle
+mit Ausgabe bleiben unverändert grün. Belegung dieser Regel gegen SAP offen (O2, O8).
+
+**Geänderte Meldungen (Katalog statt `ddic.rs`):** Die Meldung eines nicht abbildbaren Typs ist jetzt der Text von
+`TypeError` (Name in Kleinbuchstaben, siehe `types/error.rs`). Alt und neu stehen in `doc/sprache.md`, Abschnitt 2. Akzeptanzfälle angepasst:
+`m25_error_fltp_element`, `m25_error_int2_component`, `m25_error_ttyp_sorted`. Die Meldungen der Zeilenart (`has row type ...
+which is not supported as a table row`) und die RFC-Meldungen (`m52_*`, `m42_*`) bleiben wörtlich.
+Neu und nur für einen nicht geführten Typ (INT1, INT2, INT8 oder Struktur als Komponente, die der Lader nicht liefert):
+`type '<name>' is not supported: the translator has no ABAP type for it`. Kein Akzeptanzfall, weil der Lader diesen Fall nicht liefert.
+
+**Offen:** Dateiadapter (`abap-rt/src/sql/`) und Laufzeit nutzen das Modul noch nicht (O7). Versätze für Datei und RFC in
+Bytes oder Zeichen (O2). INT1, INT2, INT8 bleiben abgewiesen (O8). Domänen (O3) und Namensgleichheit (O4).

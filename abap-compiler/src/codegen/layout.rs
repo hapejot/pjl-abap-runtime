@@ -32,7 +32,12 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Int => self.i32t.into(),
             Ty::Char(n, _) => self.char_array(n).into(),
             Ty::Date => self.char_array(DATE_LEN).into(),
-            Ty::Packed { bytes, .. } => self.ctx.i8_type().array_type(bytes as u32).into(),
+            // Speicher in Bytes, aus den Stellen (`packed_bytes`)
+            Ty::Packed { digits, .. } => self
+                .ctx
+                .i8_type()
+                .array_type(packed_bytes(digits) as u32)
+                .into(),
             Ty::Str | Ty::Table(_) | Ty::Ref(_) | Ty::Iface(_) | Ty::External(_) => {
                 self.ptrt.into()
             }
@@ -67,7 +72,7 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Int => 4,
             Ty::Char(n, _) => 2 * n as u64,
             Ty::Date => 2 * DATE_LEN as u64,
-            Ty::Packed { bytes, .. } => bytes as u64,
+            Ty::Packed { digits, .. } => packed_bytes(digits) as u64,
             Ty::Str | Ty::Table(_) | Ty::Ref(_) | Ty::Iface(_) | Ty::External(_) => 8,
             Ty::Struct(i) => self.layouts[i]
                 .fields
@@ -114,8 +119,8 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Date => {
                 llvm(b.build_store(slot, self.const_chars(DATE_INITIAL, DATE_LEN)))?;
             }
-            Ty::Packed { bytes, .. } => {
-                llvm(b.build_store(slot, self.packed_zero(bytes)))?;
+            Ty::Packed { digits, .. } => {
+                llvm(b.build_store(slot, self.packed_zero(packed_bytes(digits))))?;
             }
             Ty::Str => {
                 let e = self.empty_on(b)?;

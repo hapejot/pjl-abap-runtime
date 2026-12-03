@@ -1,1 +1,1 @@
-Type 'ZE_FLOAT' has DDIC type FLTP, which is not supported yet
+type 'ze_float' is not supported: has DDIC type FLTP, which is not supported yet

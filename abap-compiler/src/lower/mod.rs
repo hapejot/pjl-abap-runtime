@@ -27,8 +27,10 @@ use crate::ast::{
     err, literal_content, parse_call_args, parse_cond, parse_expr, CompileError, Cond, Expr,
     NamedArg,
 };
-use crate::ddic::{Ddic, DdicType, TableType};
+use crate::ddic::Ddic;
 use crate::symbols::SymbolCatalog;
+use crate::types::{AbapType, DirSource, NameKind, TypeCatalog};
+use std::path::PathBuf;
 
 /// Parst und übersetzt ein ABAP-Programm in die IR.
 /// Alle Fehler der Übersetzung; leer heißt Erfolg. Fehler je Anweisung werden gesammelt.
@@ -621,13 +623,65 @@ fn parse_l2_program(
     })
 }
 
+/// Abbildung eines Katalogtyps auf den Typ des Lowerers. `None` für Typen, die der DDIC-Lader nicht liefert (INT1,
+/// INT2, INT8) und für Struktur und Tabelle, die hier keine Komponenten sind.
+fn lowered_ty(t: &AbapType) -> Option<Ty> {
+    Some(match t {
+        AbapType::Char(n) => Ty::Char(*n, CharKind::C),
+        AbapType::Num(n) => Ty::Char(*n, CharKind::N),
+        AbapType::Time => Ty::Char(6, CharKind::T),
+        AbapType::Date => Ty::Date,
+        AbapType::Int4 => Ty::Int,
+        AbapType::Dec { digits, scale } => Ty::Packed {
+            digits: *digits,
+            scale: *scale,
+        },
+        AbapType::Str => Ty::Str,
+        AbapType::Int1
+        | AbapType::Int2
+        | AbapType::Int8
+        | AbapType::Struct(_)
+        | AbapType::Table(_) => return None,
+    })
+}
+
+/// Dynpro-Typ wie bei einer Deklaration mit dem ABAP-Basistyp (`c`, `n`, `d`, `t`, `i`, `p`, `string`). Die Länge
+/// der gepackten Zahl ist in Bytes, wie die Laufzeit-ABI sie für das Dynpro erwartet; sie folgt aus den Stellen.
+fn dynpro_of(t: &AbapType) -> Option<FieldType> {
+    Some(match t {
+        AbapType::Char(n) => FieldType::Char(*n),
+        AbapType::Num(n) => FieldType::Numc(*n),
+        AbapType::Date => FieldType::Date,
+        AbapType::Time => FieldType::Time,
+        AbapType::Int4 => FieldType::Int,
+        AbapType::Dec { digits, scale } => FieldType::Packed {
+            bytes: ir::packed_bytes(*digits),
+            decimals: *scale,
+        },
+        AbapType::Str => FieldType::String,
+        AbapType::Int1
+        | AbapType::Int2
+        | AbapType::Int8
+        | AbapType::Struct(_)
+        | AbapType::Table(_) => return None,
+    })
+}
+
+/// Meldung für einen DDIC-Typ, den der Lowerer nicht führt (siehe `lowered_ty`). Der Katalog liefert diesen Fall nicht.
+fn unlowered_message(name: &str) -> String {
+    format!(
+        "type '{name}' is not supported: the translator has no ABAP type for it",
+        name = name.to_lowercase()
+    )
+}
+
 /// Satzlayout einer DDIC-Tabelle für den Datei-Adapter (`doc/sql-spezifikation.md`, Abschnitt 7.4): die Felder in
 /// DDIC-Reihenfolge mit Breite in Zeichen, Typart und Schlüssel-Kennzeichen. `None`, wenn ein Feld nicht vom Typ
-/// C, N, D oder T ist oder eine Länge 0 hat. Die Typen `CLNT`, `LANG`, `CUKY` und `UNIT` sind im Ddic als Zeichenfeld
-/// `Char` abgebildet und zählen hier als C.
+/// C, N, D oder T ist oder eine Länge 0 hat. Die Typen `CLNT`, `LANG`, `CUKY` und `UNIT` sind im Katalog als Zeichenfeld
+/// `Char` abgebildet und zählen hier als C. Die Felder kommen aus dem Katalog (`TypeCatalog::components`).
 fn table_layout(
     name: &str,
-    fields: &[(String, DdicType)],
+    fields: &[(String, AbapType)],
     keys: &[(String, Vec<String>)],
 ) -> Option<abap_sql_ir::TableLayout> {
     let key_fields: &[String] = keys
@@ -638,10 +692,10 @@ fn table_layout(
     let mut layout = Vec::with_capacity(fields.len());
     for (field, ty) in fields {
         let (length, kind) = match ty {
-            DdicType::Char(n) if *n > 0 => (*n, abap_sql_ir::CharType::Char),
-            DdicType::Numc(n) if *n > 0 => (*n, abap_sql_ir::CharType::Numc),
-            DdicType::Date => (8, abap_sql_ir::CharType::Dats),
-            DdicType::Time => (6, abap_sql_ir::CharType::Tims),
+            AbapType::Char(n) if *n > 0 => (*n, abap_sql_ir::CharType::Char),
+            AbapType::Num(n) if *n > 0 => (*n, abap_sql_ir::CharType::Numc),
+            AbapType::Date => (8, abap_sql_ir::CharType::Dats),
+            AbapType::Time => (6, abap_sql_ir::CharType::Tims),
             _ => return None,
         };
         layout.push(abap_sql_ir::LayoutField {
@@ -892,81 +946,61 @@ impl Lowerer {
     /// Trägt DDIC-Datenelemente, -Strukturen und -Tabellentypen als bekannte Typen ein (FR-007).
     /// Nicht abbildbare Typen kommen in `ddic_unsupported` und werden beim Gebrauch gemeldet.
     fn preload_ddic(&mut self, ddic: &Ddic) {
+        // Ein Katalog für die ganze Übersetzung (FR-031, Stufe 2). Er liest das `Ddic` einmal; Schnittstellen und
+        // Typen lösen darüber auf. Die Maps unten werden aus den Ergebnissen gefüllt.
+        let catalog = TypeCatalog::new(DirSource::new(PathBuf::new(), ddic.clone()));
         // Schnittstellen der Remote-Bausteine aus dem DDIC-Ordner (FR-030, Stufe 1): ohne Verbindung zum System
         for function in &ddic.functions {
-            let result = crate::rfc::interface_from_ddic(function, ddic);
+            let result = crate::rfc::interface_from_catalog(function, &catalog);
             self.ddic_remote
                 .insert(function.name.to_uppercase(), result);
         }
-        fn ty(t: &DdicType) -> Option<Ty> {
-            Some(match t {
-                DdicType::Char(n) => Ty::Char(*n, CharKind::C),
-                DdicType::Numc(n) => Ty::Char(*n, CharKind::N),
-                DdicType::Time => Ty::Char(6, CharKind::T),
-                DdicType::Date => Ty::Date,
-                DdicType::Int => Ty::Int,
-                DdicType::Packed { bytes, scale, .. } => Ty::Packed {
-                    bytes: *bytes,
-                    scale: *scale,
-                },
-                DdicType::Str => Ty::Str,
-                DdicType::Unsupported(_) => return None,
-            })
-        }
-        // Dynpro-Typ wie bei einer Deklaration mit dem ABAP-Basistyp (`c`, `n`, `d`, `t`, `i`, `p`, `string`)
-        fn dynpro(t: &DdicType) -> Option<FieldType> {
-            Some(match t {
-                DdicType::Char(n) => FieldType::Char(*n),
-                DdicType::Numc(n) => FieldType::Numc(*n),
-                DdicType::Date => FieldType::Date,
-                DdicType::Time => FieldType::Time,
-                DdicType::Int => FieldType::Int,
-                DdicType::Packed { bytes, scale, .. } => FieldType::Packed {
-                    bytes: *bytes,
-                    decimals: *scale,
-                },
-                DdicType::Str => FieldType::String,
-                DdicType::Unsupported(_) => return None,
-            })
-        }
-        fn reason(t: &DdicType) -> &str {
-            match t {
-                DdicType::Unsupported(r) => r,
-                _ => "",
+        // Datenelemente. Ein Name, den der Katalog als Struktur führt (Struktur geht vor), wird hier übergangen.
+        for (name, _) in &ddic.elements {
+            match catalog.kind_of(name) {
+                Ok(Some(NameKind::Element)) => {}
+                Ok(_) => continue,
+                Err(e) => {
+                    self.ddic_unsupported.insert(name.clone(), e.to_string());
+                    continue;
+                }
             }
-        }
-        for (name, t) in &ddic.elements {
-            match ty(t) {
-                Some(ty) => {
-                    self.names.insert(name.clone(), ty);
-                    if let Some(field) = dynpro(t) {
+            match catalog.element_type(name) {
+                Ok(abap) => match (lowered_ty(&abap), dynpro_of(&abap)) {
+                    (Some(ty), Some(field)) => {
+                        self.names.insert(name.clone(), ty);
                         self.ddic_dynpro_types.insert(name.clone(), field);
                     }
-                }
-                None => {
-                    let msg = format!("Type '{}' {}", name.to_uppercase(), reason(t));
-                    self.ddic_unsupported.insert(name.clone(), msg);
+                    _ => {
+                        let msg = unlowered_message(name);
+                        self.ddic_unsupported.insert(name.clone(), msg);
+                    }
+                },
+                Err(e) => {
+                    self.ddic_unsupported.insert(name.clone(), e.to_string());
                 }
             }
         }
         for (name, routine) in &ddic.conversions {
             self.ddic_conversions.insert(name.clone(), routine.clone());
         }
-        for (name, fields) in &ddic.structs {
-            let mut out: Vec<(String, Ty)> = Vec::new();
+        // Strukturen: die Komponenten aus dem Katalog, ohne Layout (STRG, INT1 ... bleiben möglich). Eine nicht
+        // abbildbare Komponente macht die ganze Struktur unbrauchbar; die Meldung nennt `typ-feld`.
+        for (name, _) in &ddic.structs {
+            let components = match catalog.components(name) {
+                Ok(components) => components,
+                Err(e) => {
+                    self.ddic_unsupported.insert(name.clone(), e.to_string());
+                    continue;
+                }
+            };
+            let mut out: Vec<(String, Ty)> = Vec::with_capacity(components.len());
             let mut bad: Option<String> = None;
-            for (f, t) in fields {
-                match ty(t) {
+            for (f, t) in &components {
+                match lowered_ty(t) {
                     Some(ty) => out.push((f.clone(), ty)),
                     None => {
-                        bad.get_or_insert_with(|| {
-                            format!(
-                                "Type '{}' is not supported: component '{}' {}",
-                                name.to_uppercase(),
-                                f.to_uppercase(),
-                                reason(t)
-                            )
-                        });
+                        bad.get_or_insert_with(|| unlowered_message(&format!("{name}-{f}")));
                     }
                 }
             }
@@ -974,7 +1008,7 @@ impl Lowerer {
                 self.ddic_unsupported.insert(name.clone(), msg);
                 continue;
             }
-            let layout = table_layout(name, fields, &ddic.keys);
+            let layout = table_layout(name, &components, &ddic.keys);
             if let Ok(index) = self.define_struct(name, out, 0) {
                 self.names.insert(name.clone(), Ty::Struct(index));
                 if let Some(layout) = layout {
@@ -982,10 +1016,19 @@ impl Lowerer {
                 }
             }
         }
-        for (name, table) in &ddic.table_types {
-            match table {
-                TableType::Standard { row } => {
-                    let elem = match self.names.get(row).copied() {
+        // Tabellentypen: der Zeilentyp aus dem Katalog, dann die Art der Zeile aus den Namen oben.
+        for (name, _) in &ddic.table_types {
+            match catalog.kind_of(name) {
+                Ok(Some(NameKind::TableType)) => {}
+                Ok(_) => continue,
+                Err(e) => {
+                    self.ddic_unsupported.insert(name.clone(), e.to_string());
+                    continue;
+                }
+            }
+            match catalog.table_row(name) {
+                Ok(row) => {
+                    let elem = match self.names.get(&row).copied() {
                         Some(Ty::Struct(i)) => Some(Elem::Struct(i)),
                         Some(Ty::Char(n, k)) => Some(Elem::Char(n, k)),
                         Some(Ty::Int) => Some(Elem::Int),
@@ -1007,9 +1050,8 @@ impl Lowerer {
                         }
                     }
                 }
-                TableType::Unsupported(r) => {
-                    let msg = format!("Type '{}' {r}", name.to_uppercase());
-                    self.ddic_unsupported.insert(name.clone(), msg);
+                Err(e) => {
+                    self.ddic_unsupported.insert(name.clone(), e.to_string());
                 }
             }
         }
@@ -1053,8 +1095,10 @@ impl Lowerer {
 #[cfg(test)]
 mod tests {
     use super::{lower_program, parse_source};
+    use crate::dynpro::FieldType;
     use crate::inspect::abap::{parse_l1, FunctionGroup};
     use crate::lower::{ClassParent, Elem, InterfaceRef, Stmt, Target, Ty};
+    use crate::types::AbapType;
 
     #[test]
     fn lowers_initialization_before_start_of_selection() {
@@ -2335,5 +2379,106 @@ INCLUDE zinc.
             message.contains("RETURNING cannot be combined with EXPORTING or CHANGING"),
             "{message}"
         );
+    }
+
+    fn ddic_with(
+        elements: Vec<(&str, crate::ddic::DdicType)>,
+        structs: Vec<(&str, Vec<(&str, crate::ddic::DdicType)>)>,
+    ) -> crate::ddic::Ddic {
+        crate::ddic::Ddic {
+            structs: structs
+                .into_iter()
+                .map(|(n, f)| {
+                    (
+                        n.to_string(),
+                        f.into_iter().map(|(c, t)| (c.to_string(), t)).collect(),
+                    )
+                })
+                .collect(),
+            keys: Vec::new(),
+            elements: elements
+                .into_iter()
+                .map(|(n, t)| (n.to_string(), t))
+                .collect(),
+            conversions: Vec::new(),
+            table_types: Vec::new(),
+            skipped: Vec::new(),
+            functions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn unsupported_element_message_is_the_catalog_text_with_the_lowercase_name() {
+        let ddic = ddic_with(
+            vec![(
+                "ze_float",
+                crate::ddic::DdicType::Unsupported(
+                    "has DDIC type FLTP, which is not supported yet".into(),
+                ),
+            )],
+            Vec::new(),
+        );
+        let src = "REPORT zt.\nDATA lv TYPE ze_float.\nSTART-OF-SELECTION.\n  WRITE lv.\n";
+        let errors = super::parse_source_with(src, &ddic).expect_err("FLTP is refused");
+        assert!(
+            errors.iter().any(|e| e.message
+                == "type 'ze_float' is not supported: has DDIC type FLTP, which is not supported yet"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn dec_element_keeps_its_digits_and_its_dynpro_length_is_in_bytes() {
+        // Stellen 11, Nachkommastellen 2: 6 Bytes für das Dynpro (Laufzeit-ABI), Ty trägt die 11 Stellen.
+        let dec = AbapType::Dec {
+            digits: 11,
+            scale: 2,
+        };
+        assert_eq!(
+            super::lowered_ty(&dec),
+            Some(Ty::Packed {
+                digits: 11,
+                scale: 2
+            })
+        );
+        assert_eq!(
+            super::dynpro_of(&dec),
+            Some(FieldType::Packed {
+                bytes: 6,
+                decimals: 2
+            })
+        );
+    }
+
+    #[test]
+    fn int1_int2_and_int8_have_no_lowered_type() {
+        for ty in [AbapType::Int1, AbapType::Int2, AbapType::Int8] {
+            assert_eq!(super::lowered_ty(&ty), None, "{}", ty.describe());
+            assert_eq!(super::dynpro_of(&ty), None, "{}", ty.describe());
+        }
+    }
+
+    #[test]
+    fn struct_with_string_and_dec_components_still_translates() {
+        // Eine Struktur mit STRG bekommt kein Layout in Zeichen, bleibt aber übersetzbar (wie vor dem Katalog).
+        let ddic = ddic_with(
+            Vec::new(),
+            vec![(
+                "zs_mix",
+                vec![
+                    ("txt", crate::ddic::DdicType::Str),
+                    (
+                        "betr",
+                        crate::ddic::DdicType::Packed {
+                            bytes: 6,
+                            digits: 11,
+                            scale: 2,
+                        },
+                    ),
+                ],
+            )],
+        );
+        let src = "REPORT zt.\nDATA ls TYPE zs_mix.\nSTART-OF-SELECTION.\n  WRITE ls-txt.\n";
+        super::parse_source_with(src, &ddic).expect("struct with STRING and DEC translates");
     }
 }

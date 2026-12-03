@@ -439,16 +439,28 @@ pub fn missing_type_message(function: &str, owner: &str, typ: &str, file: &str) 
 ///
 /// Richtungen wie bei `remote_interface`: Ein `IMPORTING` im Baustein ist `Import` (ABAP `EXPORTING` des
 /// Aufrufers). Die Länge ist in Bytes wie `ucLength` (zwei je Zeichen); sie wird nur bei CHAR, NUM und TIMS geprüft.
+///
+/// Dieser Einstieg baut einen eigenen Katalog. Der Übersetzer nutzt `interface_from_catalog` mit einem Katalog für alle
+/// Bausteine, damit das `Ddic` nur einmal kopiert wird.
 pub fn interface_from_ddic(
     function: &XmlFunction,
     ddic: &Ddic,
 ) -> Result<Vec<RemoteParam>, String> {
     let catalog = TypeCatalog::new(DirSource::new(PathBuf::new(), ddic.clone()));
+    interface_from_catalog(function, &catalog)
+}
+
+/// Schnittstelle eines Bausteins aus einem vorhandenen Katalog (FR-031, Stufe 2). Wie `interface_from_ddic`, nur ohne
+/// eigene Kopie des `Ddic`.
+pub fn interface_from_catalog<S: TypeSource>(
+    function: &XmlFunction,
+    catalog: &TypeCatalog<S>,
+) -> Result<Vec<RemoteParam>, String> {
     let fname = function.name.to_uppercase();
     function
         .params
         .iter()
-        .map(|p| param_from_ddic(&fname, p, &catalog))
+        .map(|p| param_from_ddic(&fname, p, catalog))
         .collect()
 }
 

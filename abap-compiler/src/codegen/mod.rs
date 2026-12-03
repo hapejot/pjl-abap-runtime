@@ -40,7 +40,8 @@ use inkwell::{AddressSpace, IntPredicate};
 
 use crate::ast::{err, BinOp, CmpOp, CompileError, Cond, Expr, NamedArg};
 use crate::lower::{
-    Arg, CatchClause, CharKind, Elem, Form, Ir, LoopFilter, LoopTarget, Stmt, Target, Ty,
+    packed_bytes, Arg, CatchClause, CharKind, Elem, Form, Ir, LoopFilter, LoopTarget, Stmt, Target,
+    Ty,
 };
 
 type CResult<T> = Result<T, CompileError>;

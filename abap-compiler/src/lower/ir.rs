@@ -48,11 +48,24 @@ pub enum Ty {
     External(usize),
     /// Zur Übersetzungszeit unbekannt: untypisiertes oder `TYPE any` Feldsymbol, Typ erst zur Laufzeit
     Dynamic,
-    /// Gepackte Dezimalzahl (DEC/P): Bytezahl im Speicher und Nachkommastellen
+    /// Gepackte Dezimalzahl (DEC/P): Ziffernzahl (Stellen, LENG) und Nachkommastellen. Die Bytezahl im Speicher folgt
+    /// aus den Stellen (`packed_bytes`), wo Codegen oder Laufzeit sie brauchen (FR-031, Festlegung b).
     Packed {
-        bytes: usize,
+        digits: usize,
         scale: usize,
     },
+}
+
+/// Bytezahl einer gepackten Zahl mit `digits` Stellen: `digits / 2 + 1`. Zwei Stellen je Byte, das letzte Halbbyte
+/// trägt das Vorzeichen. Die Übersetzung rechnet in Stellen; diese Funktion ist nur die lokale Rechnung dort, wo ein
+/// Speicherbereich nötig ist (Codegen, Dynpro- und SQL-Layout). Für 10 und 11 Stellen ergibt das 6 Bytes, wie INTLEN
+/// in der Messung (FR-031).
+///
+/// Ein gepacktes Feld ohne DDIC gibt seine Länge in Bytes an (`TYPE p LENGTH n`). Dort gilt die Umkehrung: `2 * n - 1`
+/// Stellen, dann ergibt `packed_bytes` wieder `n` für `n >= 1`. Heute erzeugt der Übersetzer kein solches `Ty::Packed`.
+/// Das Dynpro behält seine Länge in Bytes, weil die Laufzeit-ABI sie so erwartet (`dynpro/mod.rs`).
+pub fn packed_bytes(digits: usize) -> usize {
+    digits / 2 + 1
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -661,4 +674,30 @@ pub struct ClassVariable {
     pub name: String,
     pub class: String,
     pub ty: Ty,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_bytes_of_ten_and_eleven_digits_is_six_bytes() {
+        assert_eq!(packed_bytes(10), 6);
+        assert_eq!(packed_bytes(11), 6);
+    }
+
+    #[test]
+    fn packed_bytes_counts_two_digits_per_byte_and_a_sign_nibble() {
+        assert_eq!(packed_bytes(1), 1);
+        assert_eq!(packed_bytes(3), 2);
+        assert_eq!(packed_bytes(15), 8);
+    }
+
+    #[test]
+    fn byte_length_of_a_non_ddic_packed_field_round_trips_through_digits() {
+        // `TYPE p LENGTH n` mit n Bytes hat 2n - 1 Stellen; packed_bytes führt zurück auf n.
+        for n in 1..=16 {
+            assert_eq!(packed_bytes(2 * n - 1), n, "LENGTH {n}");
+        }
+    }
 }

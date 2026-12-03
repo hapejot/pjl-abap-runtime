@@ -1398,8 +1398,9 @@ fn open_type(ty: Ty, dtype: sqlir::CharType) -> Option<sqlir::AbapType> {
             length: 8,
             dtype: sqlir::CharType::Dats,
         }),
-        Ty::Packed { bytes, scale } => Some(sqlir::AbapType::Packed {
-            bytes: bytes as u32,
+        // Die Zeile des Datei-Adapters führt Bytes (`abap-sql-ir`, `abap-rt/src/sql`); sie folgen aus den Stellen.
+        Ty::Packed { digits, scale } => Some(sqlir::AbapType::Packed {
+            bytes: packed_bytes(digits) as u32,
             scale: scale as u32,
         }),
         _ => None,
@@ -1420,7 +1421,8 @@ fn sql_size(ty: Ty) -> Option<u64> {
         Ty::Int => Some(4),
         Ty::Char(n, _) => Some(2 * n as u64),
         Ty::Date => Some(2 * 8),
-        Ty::Packed { bytes, .. } => Some(bytes as u64),
+        // Speicher im gepackten Layout in Bytes, aus den Stellen (`packed_bytes`)
+        Ty::Packed { digits, .. } => Some(packed_bytes(digits) as u64),
         _ => None,
     }
 }
@@ -1436,8 +1438,8 @@ fn field_type_for(ty: Ty, dtype: sqlir::CharType) -> FieldType {
             sqlir::CharType::Tims => FieldType::Time,
             sqlir::CharType::Char => FieldType::Char(n),
         },
-        Ty::Packed { bytes, scale } => FieldType::Packed {
-            bytes,
+        Ty::Packed { digits, scale } => FieldType::Packed {
+            bytes: packed_bytes(digits),
             decimals: scale,
         },
         _ => FieldType::Other,

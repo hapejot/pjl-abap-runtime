@@ -334,7 +334,7 @@ impl<'ctx> Codegen<'ctx> {
                 "dynamically typed field symbol: value access not supported yet",
             ),
             Ty::Int => Ok(Dest::Int(p)),
-            Ty::Packed { bytes, scale } => Ok(Dest::Packed(p, bytes, scale)),
+            Ty::Packed { digits, scale } => Ok(Dest::Packed(p, packed_bytes(digits), scale)),
             Ty::Char(n, _) => Ok(Dest::Chars(p, n)),
             Ty::Date => Ok(Dest::Date(p)),
             Ty::Str => Ok(Dest::Str(p)),
@@ -395,7 +395,7 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Int => Ok(Val::Int(
                 llvm(self.builder.build_load(self.i32t, p, "ld"))?.into_int_value(),
             )),
-            Ty::Packed { bytes, scale } => self.load_packed(p, bytes, scale),
+            Ty::Packed { digits, scale } => self.load_packed(p, packed_bytes(digits), scale),
             Ty::Char(n, _) => Ok(Val::Chars(p, n)),
             Ty::Date => Ok(Val::Chars(p, DATE_LEN)),
             Ty::Str => Ok(Val::Str(
