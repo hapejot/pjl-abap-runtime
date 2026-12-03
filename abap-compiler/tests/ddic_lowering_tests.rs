@@ -109,7 +109,7 @@ fn unsupported_element_is_reported_at_use_with_type_name() {
     assert_eq!(errors[0].line, 2);
     assert_eq!(
         errors[0].message,
-        "Type 'ZFLOAT' has DDIC type FLTP, which is not supported yet"
+        "type 'zfloat' is not supported: has DDIC type FLTP, which is not supported yet"
     );
 }
 
@@ -119,7 +119,7 @@ fn unsupported_component_is_reported_with_structure_and_component_name() {
     let errors = lower_program_with(&prog, &ddic_fr007()).unwrap_err();
     assert_eq!(
         errors[0].message,
-        "Type 'ZD' is not supported: component 'PREIS' has DDIC type FLTP, which is not supported yet"
+        "type 'zd-preis' is not supported: has DDIC type FLTP, which is not supported yet"
     );
 }
 
@@ -167,6 +167,6 @@ fn sorted_table_type_is_reported_at_use() {
     let errors = lower_program_with(&prog, &ddic_fr007()).unwrap_err();
     assert_eq!(
         errors[0].message,
-        "Type 'ZT_SORTED' has table access mode S, which is not supported yet"
+        "type 'zt_sorted' is not supported: has table access mode S, which is not supported yet"
     );
 }
