@@ -1,4 +1,5 @@
 *.zip
+*.dll
 *.7z
 .vs
 abapgit-inspect/target
