@@ -76,6 +76,8 @@ enum Sub {
     Analyze(analyze::Options),
     /// Fetch DDIC definitions and function interfaces from an SAP system (read only) as abapGit XML into a DDIC folder (FR-030)
     DdicFetch(ddicfetch::Options),
+    /// Read a function module's interface from an SAP system (read only) and print the CALL FUNCTION statement as ABAP
+    RfcCall(ddicfetch::aufruf::Options),
     /// Manage external libraries
     #[command(subcommand)]
     Library(LibraryCmd),
@@ -388,6 +390,12 @@ fn main() {
         }
         Some(Sub::DdicFetch(opts)) => {
             if let Err(e) = ddicfetch::run(opts) {
+                fail(e);
+            }
+            return;
+        }
+        Some(Sub::RfcCall(opts)) => {
+            if let Err(e) = ddicfetch::aufruf::run(opts) {
                 fail(e);
             }
             return;

@@ -17,6 +17,8 @@
 #[cfg(feature = "rfc")]
 pub mod sap;
 
+pub mod aufruf;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
