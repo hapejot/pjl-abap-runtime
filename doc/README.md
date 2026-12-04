@@ -11,6 +11,9 @@ Laufzeit `abap-rt`. Sie ist kein Pflichtenheft.
   wie Akzeptanzfälle angelegt werden und wie eine neue Anweisung hinzukommt.
 - [llvm-installation.md](llvm-installation.md): Voraussetzungen für LLVM 21 und die Build-Umgebung
   unter Windows, Linux und macOS.
+- [sql-dateiadapter-anleitung.md](sql-dateiadapter-anleitung.md): Anleitung für Anwender zum SQL-Dateiadapter
+  (Datendatei, Konfiguration, Übersetzen, Grenzen, Fehlermeldungen). Die Spezifikation steht in
+  [sql-spezifikation.md](sql-spezifikation.md).
 
 ## Kennzeichnung der Aussagen
 
