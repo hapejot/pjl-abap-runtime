@@ -272,7 +272,7 @@ impl<'ctx> Codegen<'ctx> {
             match e {
                 Some(e) => {
                     let v = cg.int_operand(e, line)?;
-                    llvm(cg.builder.build_int_s_extend(v, cg.i64t, "create_size"))
+                    cg.int64(v)
                 }
                 None => Ok(cg.i64t.const_all_ones()),
             }
@@ -573,14 +573,7 @@ impl<'ctx> Codegen<'ctx> {
         )?
         .into_pointer_value();
         let (name_ptr, name_len, index) = match self.eval(&component, line)? {
-            Val::Int(i) => (
-                self.ptrt.const_null(),
-                self.len(0),
-                llvm(
-                    self.builder
-                        .build_int_s_extend(i, self.i64t, "component_index"),
-                )?,
-            ),
+            Val::Int(i) => (self.ptrt.const_null(), self.len(0), self.int64(i)?),
             other => {
                 let (p, n) = self.char_units(other, "ASSIGN COMPONENT", line)?;
                 (p, n, self.i64t.const_all_ones())
@@ -694,7 +687,7 @@ impl<'ctx> Codegen<'ctx> {
                 (Val::Int(i), _) => llvm(self.builder.build_int_compare(
                     IntPredicate::EQ,
                     *i,
-                    self.i32t.const_int(position as u64, false),
+                    self.i64t.const_int(position as u64, false),
                     "component_position",
                 ))?,
                 (_, None) => continue,
@@ -881,9 +874,10 @@ impl<'ctx> Codegen<'ctx> {
         tag: PointerValue<'ctx>,
     ) -> CResult<Val<'ctx>> {
         Ok(match mode {
-            ReadMode::Int => Val::Int(
-                llvm(self.builder.build_load(self.i32t, data, "dyn_int"))?.into_int_value(),
-            ),
+            ReadMode::Int => {
+                let v = llvm(self.builder.build_load(self.i32t, data, "dyn_int"))?.into_int_value();
+                Val::Int(self.int64(v)?)
+            }
             ReadMode::Dec => {
                 Val::Dec(self.call_ptr(self.rt.dyn_to_dec, &[data.into(), tag.into()])?)
             }
@@ -1042,10 +1036,7 @@ impl<'ctx> Codegen<'ctx> {
                 line,
             } if table == name => {
                 let index = self.int_operand(index, *line)?;
-                let index = llvm(
-                    self.builder
-                        .build_int_s_extend(index, self.i64t, "read_index"),
-                )?;
+                let index = self.int64(index)?;
                 let zero_based = llvm(self.builder.build_int_sub(
                     index,
                     self.i64t.const_int(1, false),

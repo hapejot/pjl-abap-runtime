@@ -373,7 +373,7 @@ pub unsafe extern "C" fn abap_rt_dec_pack(h: *const Dec, ptr: *mut u8, len: u64,
 
 /// Ganze Zahl (Skala 0) als Handle.
 #[no_mangle]
-pub extern "C" fn abap_rt_dec_from_int(v: i32) -> *mut Dec {
+pub extern "C" fn abap_rt_dec_from_int(v: i64) -> *mut Dec {
     let digits: Vec<u8> = v
         .unsigned_abs()
         .to_string()
@@ -440,19 +440,21 @@ pub unsafe extern "C" fn abap_rt_dec_cmp(a: *const Dec, b: *const Dec) -> i32 {
 
 /// Ganzzahliger Wert (Nachkommastellen fallen weg). Passt der Wert nicht in `i32`, bricht das Programm ab.
 #[no_mangle]
-pub unsafe extern "C" fn abap_rt_dec_to_int(a: *const Dec) -> i32 {
+pub unsafe extern "C" fn abap_rt_dec_to_int(a: *const Dec) -> i64 {
     let d = value(a).rescale(0);
-    if d.digits.len() > 10 {
-        fail("Overflow converting to integer");
-    }
-    let magnitude = d.digits.iter().fold(0i64, |acc, &x| acc * 10 + x as i64);
-    if magnitude > i32::MAX as i64 + 1 || (!d.neg && magnitude > i32::MAX as i64) {
-        fail("Overflow converting to integer");
-    }
-    if d.neg {
-        (-magnitude) as i32
-    } else {
-        magnitude as i32
+    // Betrag in i128, damit 19 Stellen ohne Überlauf der Rechnung bleiben; danach Bereich von i64 prüfen
+    let magnitude = d
+        .digits
+        .iter()
+        .try_fold(0i128, |acc, &x| {
+            let next = acc * 10 + x as i128;
+            (next <= i64::MAX as i128 + 1).then_some(next)
+        })
+        .unwrap_or_else(|| fail("Overflow converting to integer"));
+    let signed = if d.neg { -magnitude } else { magnitude };
+    match i64::try_from(signed) {
+        Ok(v) => v,
+        Err(_) => fail("Overflow converting to integer"),
     }
 }
 

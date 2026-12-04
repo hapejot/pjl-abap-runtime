@@ -86,7 +86,9 @@ bestimmt den Initialwert, siehe unten.
 | `INT4` | `i` | |
 | `STRG` | `string` | |
 | `DEC` | `p` mit Stellen (LENG) und Nachkommastellen (DECIMALS). Die Bytezahl folgt aus den Stellen (`packed_bytes`: Stellen / 2 + 1), nicht aus INTLEN (FR-031 Stufe 2b) | Bytes nur dort, wo Codegen, Dynpro oder Datei-Adapter einen Speicherbereich brauchen |
-| `INT1`, `INT2`, `INT8`, `CURR`, `QUAN`, `FLTP`, `RAW`, `RAWSTRING`, `XSTRING` | nicht abgebildet, Übersetzungsfehler | siehe unten |
+| `INT1`, `INT2`, `INT8` (als DDIC-Komponente) | nicht abgebildet, Übersetzungsfehler | siehe unten. Im Programm als `TYPE int1`, `int2`, `int8` seit Abschnitt 5z |
+| `RAW n` (DDIC, Datenelement) | Bytefeld fester Länge, `n` Bytes (LENG). Seit Abschnitt 5z-2 (Stufe 2) als `TYPE` nutzbar, nicht als Parameter einer Remote-Schnittstelle | siehe 5z-2, Stufe 2 |
+| `CURR`, `QUAN`, `FLTP`, `RAWSTRING`, `XSTRING` (DDIC) | nicht abgebildet, Übersetzungsfehler | siehe unten. Im Programm sind `x` und `xstring` seit Abschnitt 5z-2 nutzbar |
 
 - Die Struktur bleibt beim Export erhalten, auch wenn ein Feld einen nicht abgebildeten Typ hat. Der Fehler kommt erst
   beim Gebrauch des Typs. Die Meldungen kommen seit FR-031 Stufe 2b aus dem Typ-Katalog (`types/error.rs`): Name in
@@ -97,9 +99,10 @@ bestimmt den Initialwert, siehe unten.
     Neu: `type 'ze_float' is not supported: has DDIC type FLTP, which is not supported yet`.
   - Geändert (Stufe 2b), `m25_error_ttyp_sorted`. Alt: `Type 'ZT_SORTED' has table access mode S, which is not supported
     yet`. Neu: `type 'zt_sorted' is not supported: has table access mode S, which is not supported yet`.
-- Abgewiesen wird, weil der Codegen keine passende Breite und kein passendes Verhalten hat. `INT1` und `INT2` haben
-  eigene Bereiche (0 bis 255, -32768 bis 32767), `INT8` hat 8 Byte, `FLTP` ist Gleitkomma. Ein Abbild als `i` würde den
-  Bereich still ändern. `RAW`, `RAWSTRING` und `XSTRING` brauchen eine Byte-Darstellung. `CURR` und `QUAN` brauchen ein
+- Abgewiesen wird, weil der Codegen keine passende Breite und kein passendes Verhalten hat. Für `INT1`, `INT2` und `INT8`
+  gilt das als DDIC-Komponente, siehe Abschnitt 5z. Im Programm sind sie seit 5z als eigene Typen nutzbar. `INT1` und
+  `INT2` haben eigene Bereiche (0 bis 255, -32768 bis 32767), `INT8` hat 8 Byte, `FLTP` ist Gleitkomma. Ein Abbild als
+  `i` würde den Bereich still ändern. `RAW` ist seit 5z-2 abgebildet. `RAWSTRING` und `XSTRING` sind nicht belegt (siehe 5z-2). `CURR` und `QUAN` brauchen ein
   Referenzfeld (Währungs- und Mengenformat), das ist ein eigener Punkt.
 - Tabellentypen (TTYP): nur Zeilenart Struktur mit Standardzugriff. `DATA x TYPE zt_tab.`, Parameter `TYPE zt_tab` und
   Attribut `TYPE zt_tab` sind Tabellen mit dieser Zeile. Belegt: `m25_ttyp_param_attr`. Sortierte und gehashte Tabellen
@@ -1467,6 +1470,72 @@ Beschreibung entstehen zur Laufzeit) und fangbare Ausnahme bei unbekanntem Namen
 **Festlegung des Projekts**: Die Felder `SY-ARGC` und `SY-ARG0` bis `SY-ARG9` gibt es im SAP-Standard nicht in dieser
 Form. Die Namen und die Länge sind eine Vorgabe des Projekts. Die Zuordnung (Argument 0 ist das erste Argument nach dem
 Programmnamen) ist eine Festlegung und nicht aus dem Standard belegt.
+
+## 5z. Ganzzahlen INT1, INT2, INT8 und Rechnung in 64 Bit (FR-012, Stufe 1)
+
+Die Typen `TYPE int1`, `TYPE int2` und `TYPE int8` sind im Programm nutzbar. Die Rechnung folgt einer Festlegung des
+Projekts, die vom ABAP-Standard abweicht. Der Nutzer hat sie ausdrücklich zugelassen: Die ABAP-Kompatibilität muss nicht
+vollständig sein, sinnvolle Erweiterungen sind gewollt.
+
+| Thema | Festlegung | Beleg |
+|-------|------------|-------|
+| Rechnung | Alle Ganzzahl-Ausdrücke rechnen in 64 Bit. Auch Zwischenergebnisse über den Bereich von `TYPE i` hinaus sind erlaubt. | `m60c_int_intermediate_64`: `100000 * 100000 / 100000` ergibt `100000` |
+| Überlauf der Rechnung | Überlauf bei Addition, Subtraktion, Multiplikation und Negation der 64-Bit-Rechnung bricht mit `arithmetic overflow` ab. Dasselbe gilt für `MIN / -1`. | Laufzeitfehler, nicht still |
+| Bereichsprüfung beim Speichern | Vor dem Schreiben in ein Ziel prüft das Programm den Bereich des Ziels. `TYPE i`: -2147483648 bis 2147483647. `INT1`: 0 bis 255. `INT2`: -32768 bis 32767. `INT8`: volle 64-Bit-Spanne (ohne Prüfung). Außerhalb des Bereichs bricht das Programm mit `arithmetic overflow` ab. | `m10_int_overflow`, `m60b_int1_overflow` |
+| Speicherbreite | `INT1` 1 Byte, `INT2` 2 Bytes, `INT8` 8 Bytes. Beim Lesen ist `INT1` vorzeichenlos, `INT2` und `INT8` haben ein Vorzeichen. | `m60_int_widths` |
+| Division | Kaufmännische Rundung (Hälfte von Null weg) wie bisher, auch im 64-Bit-Bereich ohne Verdopplung, die überlaufen könnte. Die Division ganzzahlig (`DIV`) schneidet zur Null hin ab. `MOD` mit `-1` ergibt `0`. | `m10b_int_division_zero`, `m60c_int_intermediate_64` |
+| DO-Anzahl | Die Anzahl von `DO n TIMES` muss in `TYPE i` passen. Größere Werte brechen ab. | `m2_nested_do` |
+
+**Noch nicht umgesetzt**:
+
+- Ausgabe mit `WRITE` für `INT1`, `INT2` und `INT8`: Das Format ist offen. Die Ausgabe von `TYPE i` gilt bisher. Ein
+  Zwischenwert über den Bereich von `TYPE i` hinaus wird vollständig ausgegeben (`WRITE / 100000 * 100000.` druckt
+  `10000000000`). Ob das dem Standard entspricht, ist nicht gegen SAP geprüft. Die Probe auf dem System `h20`
+  (`scratchpad/probe/zprobe_int_raw.abap`) ist ausstehend.
+- Ausnahmeklasse beim Überlauf: Der Laufzeitfehler ist ein Abbruch, keine ABAP-Ausnahme. Die Klasse
+  `CX_SY_CONVERSION_OVERFLOW` wäre die Entsprechung im Standard. Das ist nicht umgesetzt und nicht belegt.
+- DDIC-Komponenten `INT1`, `INT2` und `INT8` (Strukturen, Tabellenzeilen, RFC) bleiben abgewiesen. Die Ursache ist, dass
+  das DDIC-Layout jeder Komponente eine Länge in Zeichen braucht, und die hat `INT1`, `INT2` und `INT8` nicht (FR-031, O8).
+  Diese Entscheidung steht aus.
+- Die Ausgabe eines Zwischenwerts als Zeichenfeld (`n`, `c`) und die Umwandlung nach DEC nutzen die 64-Bit-Werte. Das
+  ist nicht gegen SAP geprüft.
+
+## 5z-2. Bytetypen `x` und `xstring` (FR-014, Stufe 1)
+
+Im Programm gibt es `TYPE x` (1 Byte), `TYPE x LENGTH n` und `TYPE xstring`, sowie das Byteliteral `X'FF01'`. Die
+Festlegungen stehen hier. Sie sind nicht gegen ein SAP-System gemessen, außer wo „belegt“ steht.
+
+| Thema | Festlegung | Beleg |
+|-------|------------|-------|
+| Initialwert `x` | Nullbytes über die ganze Länge. | `m61_bytes_basic` (`IS INITIAL`, `CLEAR`) |
+| Initialwert `xstring` | leer; `IS INITIAL` ist wahr, wenn die Länge 0 ist. | `m61_bytes_basic` |
+| Literal | `X'…'` mit Hexziffern in Paaren, Groß- oder Kleinbuchstaben. Ungerade Anzahl ist ein Übersetzungsfehler. | `m61c_error_bad_hex_literal` |
+| Zuweisung `x` ← `x` oder `xstring` | Rechts abschneiden, rechts mit `X'00'` auffüllen. | `m61_bytes_basic` (`X'FF01'` → `FF010000` → `AABB`) |
+| Zuweisung `xstring` ← `x` | Die Bytes des Bytefelds werden vollständig übernommen, ohne Auffüllung. | `m61_bytes_basic` |
+| Vergleich | Die kürzere Seite wird rechts mit `X'00'` aufgefüllt, dann byteweise. Gilt für `x` und `xstring` gleich. | `m61_bytes_basic` (`X'AABB'` = `AABB`) |
+| Ausgabe `WRITE` | Je Byte zwei Großbuchstaben, ohne Trennzeichen. | `m61_bytes_basic` |
+| `xstrlen( x )` | Länge in Bytes, für `x` die feste Länge. | `m61_bytes_basic` |
+| Zeichen ↔ Bytes | Abgewiesen, Übersetzungsfehler „not supported yet“. Die Regel der Konvertierung ist nicht belegt; die Probe auf `h20` (`zprobe_int_raw.abap`) hat sie noch nicht beantwortet. | `m61b_error_byte_from_char` |
+| Zahl ↔ Bytes, String ↔ Bytes | Abgewiesen, „not supported yet“. | Codegen, Zuweisung |
+
+### Stufe 2: DDIC-Typ `RAW n`
+
+| Thema | Festlegung | Beleg |
+|-------|------------|-------|
+| DDIC-Abbildung | `DATATYPE RAW` mit `LENG` in Bytes; Abbild `AbapType::Raw(n)`, im Programm `Ty::Bytes(n)` wie `x LENGTH n`. | `DATATYPE RAW`, `LENG 000016` am Datenelement GUID_16 auf `h20` (`ddic-fetch`); Test `m61d_ddic_raw` |
+| Länge in der flachen Struktur | Ein Byte zählt wie ein Zeichen. Festlegung für das Layout, nicht gegen die Datenbank gemessen. | `raw_element_resolves_to_bytes_with_its_length` |
+| Initialwert | `n` Nullbytes. | `m61d_ddic_raw` (`IS INITIAL`, `CLEAR`) |
+| Dynpro | Kein Dynpro-Typ. Im Dynpro gilt `FieldType::Other`, wie bei fehlender Zuordnung. Bytefelder im Dynpro sind offen. | Festlegung, nicht belegt |
+| Dynamische Beschreibung (`TypeDesc`) | Nicht abgebildet (wie INT1, INT2, INT8). | Code in `typeinfo.rs` |
+| Remote-Parameter und Strukturkomponenten | Abgewiesen: „has type RAW(n), which is not supported yet“. Der Byte-Transfer ist in FR-023 nicht umgesetzt. | `interface_from_ddic_reports_an_unsupported_type_with_its_reason` |
+
+**Nicht belegt, bleibt abgewiesen**: `XSTRING` und `RAWSTRING` als DDIC-Typ. Auf `h20` schlug die Abfrage der
+Funktionsschnittstelle für `GUID_CREATE` mit `Number:000` fehl. Für `SCMS_XSTRING_TO_BINARY` und
+`SCMS_BINARY_TO_XSTRING` kam ein Abbruch im System (`DO 410 XSTRING`). Die Ursache ist nicht geklärt. Der DDIC-Typ
+für variable Bytes heißt in SAP `RAWSTRING`. Sein Kürzel in `DD04V` ist nicht auf `h20` gemessen.
+
+**Noch nicht umgesetzt**: `RAWSTRING` und `XSTRING` als DDIC-Typ. Ebenso die Datenbankabbildung (Datei-Adapter und
+SQLite) und die Konvertierung zwischen Zeichen und Bytes. Bytetypen in Dynpros sind nicht festgelegt.
 
 ## 6. Ausgabe
 

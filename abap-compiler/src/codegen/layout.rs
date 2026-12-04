@@ -30,6 +30,11 @@ impl<'ctx> Codegen<'ctx> {
         match ty {
             Ty::Dynamic => self.ptrt.into(),
             Ty::Int => self.i32t.into(),
+            // Speicher mit der Breite des Formats (INT1: 1 Byte, INT2: 2 Bytes, INT8: 8 Bytes)
+            Ty::IntN(w) => self.int_storage(w).into(),
+            // Bytefeld: ein Array aus Bytes; xstring: Handle (null ist der leere Wert)
+            Ty::Bytes(n) => self.ctx.i8_type().array_type(n as u32).into(),
+            Ty::XStr => self.ptrt.into(),
             Ty::Char(n, _) => self.char_array(n).into(),
             Ty::Date => self.char_array(DATE_LEN).into(),
             // Speicher in Bytes, aus den Stellen (`packed_bytes`)
@@ -42,6 +47,15 @@ impl<'ctx> Codegen<'ctx> {
                 self.ptrt.into()
             }
             Ty::Struct(i) => self.layouts[i].st.into(),
+        }
+    }
+
+    /// Speichertyp einer Ganzzahl mit der Breite des Formats. Die Rechnung läuft in i64 (`int_value_i64`).
+    pub(super) fn int_storage(&self, w: IntWidth) -> inkwell::types::IntType<'ctx> {
+        match w {
+            IntWidth::I1 => self.ctx.i8_type(),
+            IntWidth::I2 => self.ctx.i16_type(),
+            IntWidth::I8 => self.ctx.i64_type(),
         }
     }
 
@@ -70,10 +84,12 @@ impl<'ctx> Codegen<'ctx> {
         match ty {
             Ty::Dynamic => 8,
             Ty::Int => 4,
+            Ty::IntN(w) => w.bytes() as u64,
+            Ty::Bytes(n) => n as u64,
             Ty::Char(n, _) => 2 * n as u64,
             Ty::Date => 2 * DATE_LEN as u64,
             Ty::Packed { digits, .. } => packed_bytes(digits) as u64,
-            Ty::Str | Ty::Table(_) | Ty::Ref(_) | Ty::Iface(_) | Ty::External(_) => 8,
+            Ty::Str | Ty::XStr | Ty::Table(_) | Ty::Ref(_) | Ty::Iface(_) | Ty::External(_) => 8,
             Ty::Struct(i) => self.layouts[i]
                 .fields
                 .iter()
@@ -112,6 +128,16 @@ impl<'ctx> Codegen<'ctx> {
             }
             Ty::Int => {
                 llvm(b.build_store(slot, self.i32t.const_zero()))?;
+            }
+            Ty::IntN(w) => {
+                llvm(b.build_store(slot, self.int_storage(w).const_zero()))?;
+            }
+            Ty::Bytes(n) => {
+                let zeros = self.ctx.i8_type().array_type(n as u32).const_zero();
+                llvm(b.build_store(slot, zeros))?;
+            }
+            Ty::XStr => {
+                llvm(b.build_store(slot, self.ptrt.const_null()))?;
             }
             Ty::Char(n, kind) => {
                 llvm(b.build_store(slot, self.const_chars(&kind.initial_text(n), n)))?;
@@ -177,6 +203,21 @@ impl<'ctx> Codegen<'ctx> {
             Elem::Int => {
                 let p = llvm(self.alloca.build_alloca(self.i32t, "tmp"))?;
                 Ok((p, Dest::Int(p)))
+            }
+            Elem::IntN(w) => {
+                let p = llvm(self.alloca.build_alloca(self.int_storage(w), "tmp"))?;
+                Ok((p, Dest::IntN(p, w)))
+            }
+            Elem::Bytes(n) => {
+                let ty = self.ctx.i8_type().array_type(n as u32);
+                let p = llvm(self.alloca.build_alloca(ty, "tmp"))?;
+                llvm(self.builder.build_store(p, ty.const_zero()))?;
+                Ok((p, Dest::Bytes(p, n)))
+            }
+            Elem::XStr => {
+                let p = llvm(self.alloca.build_alloca(self.ptrt, "tmp"))?;
+                llvm(self.builder.build_store(p, self.ptrt.const_null()))?;
+                Ok((p, Dest::XStr(p)))
             }
             Elem::Packed { digits, scale } => {
                 let bytes = packed_bytes(digits);

@@ -194,6 +194,65 @@ pub fn name_pruefen(roh: &str) -> Result<String, String> {
     Ok(name)
 }
 
+/// Längste Zeile der Bedingung (`OPTIONS-TEXT` von `RFC_READ_TABLE`, 72 Zeichen). Längere Bedingungen lehnt das System
+/// mit einem Parserfehler ab.
+pub const OPTIONS_ZEILE: usize = 72;
+
+/// Zerlegt eine Bedingung für `RFC_READ_TABLE` in Zeilen von höchstens `OPTIONS_ZEILE` Zeichen. Umbruch nur nach einem
+/// Leerzeichen, das am Ende der vorigen Zeile bleibt. So ergibt das Zusammenfügen der Zeilen wieder den Originaltext,
+/// egal ob das System die Zeilen mit oder ohne Trennzeichen verbindet.
+pub fn bedingung_zeilen(text: &str) -> Result<Vec<String>, String> {
+    let mut zeilen: Vec<String> = Vec::new();
+    let mut aktuell = String::new();
+    for stueck in text.split_inclusive(' ') {
+        if aktuell.len() + stueck.len() > OPTIONS_ZEILE && !aktuell.is_empty() {
+            zeilen.push(std::mem::take(&mut aktuell));
+        }
+        if stueck.len() > OPTIONS_ZEILE {
+            return Err(format!(
+                "condition part is longer than {OPTIONS_ZEILE} characters: {stueck}"
+            ));
+        }
+        aktuell.push_str(stueck);
+    }
+    if !aktuell.is_empty() {
+        zeilen.push(aktuell);
+    }
+    Ok(zeilen)
+}
+
+#[cfg(test)]
+mod bedingung_tests {
+    use super::*;
+
+    #[test]
+    fn kurze_bedingung_bleibt_eine_zeile() {
+        let text = "ROLLNAME = 'ZKUNDE' AND AS4LOCAL = 'A' AND AS4VERS = '0000'";
+        assert_eq!(bedingung_zeilen(text).unwrap(), vec![text.to_string()]);
+    }
+
+    #[test]
+    fn lange_bedingung_wird_nach_leerzeichen_geteilt_und_ergibt_zusammen_den_text() {
+        // Der Name aus dem Fehlerfall: 73 Zeichen, zu lang für eine OPTIONS-Zeile
+        let text = "ROLLNAME = 'BAPI_USER_GET_DETAIL' AND AS4LOCAL = 'A' AND AS4VERS = '0000'";
+        let zeilen = bedingung_zeilen(text).unwrap();
+        assert!(zeilen.len() >= 2, "{zeilen:?}");
+        assert!(
+            zeilen.iter().all(|z| z.len() <= OPTIONS_ZEILE),
+            "{zeilen:?}"
+        );
+        assert_eq!(zeilen.concat(), text);
+        // Der Umbruch liegt nach einem Leerzeichen, kein Wort wird zerteilt
+        assert!(zeilen[..zeilen.len() - 1].iter().all(|z| z.ends_with(' ')));
+    }
+
+    #[test]
+    fn ein_einzelnes_zu_langes_wort_ist_ein_fehler() {
+        let text = format!("ROLLNAME = '{}'", "X".repeat(80));
+        assert!(bedingung_zeilen(&text).is_err());
+    }
+}
+
 /// Prüft den Destination-Namen. Er steht im Herkunftskommentar, deshalb keine Zeichen, die XML nicht erlaubt.
 pub fn destination_pruefen(dest: &str) -> Result<(), String> {
     let gueltig = !dest.is_empty()

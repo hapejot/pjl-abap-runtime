@@ -31,7 +31,7 @@ pub enum TextKind {
 /// Wert einer Quelle.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
-    Int(i32),
+    Int(i64),
     Dec(Dec),
     Text { units: Vec<u16>, kind: TextKind },
 }
@@ -55,7 +55,7 @@ pub unsafe fn read(data: *const u8, desc: &TypeDesc) -> Result<Value, String> {
         TypeDesc::Num { len } => text(*len, TextKind::Num),
         TypeDesc::Date => text(8, TextKind::Date),
         TypeDesc::Time => text(6, TextKind::Time),
-        TypeDesc::Int4 => Value::Int(std::ptr::read_unaligned(data as *const i32)),
+        TypeDesc::Int4 => Value::Int(i64::from(std::ptr::read_unaligned(data as *const i32))),
         TypeDesc::Dec { digits, scale } => {
             let bytes = std::slice::from_raw_parts(data, packed_bytes(*digits));
             Value::Dec(Dec::unpack(bytes, *scale).map_err(|_| "invalid packed number".to_string())?)
@@ -292,7 +292,7 @@ pub fn to_date(value: &Value) -> Result<Vec<u16>, String> {
 pub fn to_time(value: &Value) -> Result<Vec<u16>, String> {
     let seconds = match value {
         Value::Text { units, .. } => return Ok(left(units, 6)),
-        Value::Int(i) => *i as i64,
+        Value::Int(i) => *i,
         Value::Dec(d) => to_int(&Value::Dec(d.clone()))? as i64,
     };
     let s = seconds.rem_euclid(DAY_SECONDS);
@@ -307,7 +307,7 @@ pub fn to_time(value: &Value) -> Result<Vec<u16>, String> {
 /// Ziel `i`: kaufmännisch gerundet, außerhalb des Wertebereichs ein Überlauf.
 pub fn to_int(value: &Value) -> Result<i32, String> {
     if let Value::Int(i) = value {
-        return Ok(*i);
+        return i32::try_from(*i).map_err(|_| format!("overflow in conversion of {i} to INT4"));
     }
     let d = round(&number(value)?, 0);
     let text: String = d

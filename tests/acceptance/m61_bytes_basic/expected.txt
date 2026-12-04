@@ -1,0 +1,9 @@
+initial
+FF01
+FF010000
+AABB
+FF010000
+cleared
+equal
+         0
+         4

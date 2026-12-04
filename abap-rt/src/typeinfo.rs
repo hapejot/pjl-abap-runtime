@@ -92,7 +92,7 @@ impl TypeDesc {
         }
     }
 
-    /// Beschreibung eines aufgelösten Typs. `None` für Typen ohne Beschreibung (INT1, INT2, INT8) und für Strukturen oder
+    /// Beschreibung eines aufgelösten Typs. `None` für Typen ohne Beschreibung (INT1, INT2, INT8, RAW) und für Strukturen oder
     /// Tabellen, die einen solchen Typ enthalten. Die Abbildung ist Serialisierung, keine Auflösung. Der Compiler
     /// (eingebettete Tabelle) und die Ordner-Quelle nutzen dieselbe Abbildung.
     pub fn from_abap(ty: &AbapType) -> Option<TypeDesc> {
@@ -124,7 +124,8 @@ impl TypeDesc {
             AbapType::Table(row) => TypeDesc::Table {
                 row: Box::new(TypeDesc::from_abap(row)?),
             },
-            AbapType::Int1 | AbapType::Int2 | AbapType::Int8 => return None,
+            // RAW hat noch keine Beschreibung für dynamische Zugriffe (wie INT1, INT2, INT8).
+            AbapType::Int1 | AbapType::Int2 | AbapType::Int8 | AbapType::Raw(_) => return None,
         })
     }
 }

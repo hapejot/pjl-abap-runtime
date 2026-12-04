@@ -131,6 +131,9 @@ impl<'ctx> Codegen<'ctx> {
         let lt = self.llvm_ty(ty);
         let init: BasicValueEnum<'ctx> = match ty {
             Ty::Int => self.i32t.const_zero().into(),
+            Ty::IntN(w) => self.int_storage(w).const_zero().into(),
+            Ty::Bytes(n) => self.ctx.i8_type().array_type(n as u32).const_zero().into(),
+            Ty::XStr => self.ptrt.const_null().into(),
             Ty::Char(n, kind) => self.const_chars(&kind.initial_text(n), n).into(),
             Ty::Date => self.const_chars(DATE_INITIAL, DATE_LEN).into(),
             Ty::Packed { digits, .. } => self.packed_zero(packed_bytes(digits)).into(),

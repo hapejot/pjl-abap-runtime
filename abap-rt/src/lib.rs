@@ -7,6 +7,7 @@
 //! Strings (`TYPE string`) sind Handles auf `RtStr`. Sie werden nicht freigegeben (kein GC).
 
 pub mod args;
+pub mod bytes;
 pub mod convexit;
 pub mod date;
 pub mod ddic;
@@ -288,7 +289,7 @@ unsafe fn move_into(dst: *mut u16, dlen: u64, src: &[u16]) {
 /// rechtsbündig in 10 Stellen. Negative Zahlen haben das Minuszeichen danach, dadurch 11 Zeichen.
 /// Positive Zahlen haben 10 Zeichen, das Alignment zwischen Feldern kommt über die Tabs.
 #[no_mangle]
-pub extern "C" fn abap_rt_write_int(value: i32) {
+pub extern "C" fn abap_rt_write_int(value: i64) {
     let mut s = format!("{:>10}", value.unsigned_abs());
     if value < 0 {
         s.push('-');
@@ -298,7 +299,7 @@ pub extern "C" fn abap_rt_write_int(value: i32) {
 }
 
 #[no_mangle]
-pub extern "C" fn abap_rt_int_to_str(value: i32) -> *mut RtStr {
+pub extern "C" fn abap_rt_int_to_str(value: i64) -> *mut RtStr {
     Box::into_raw(Box::new(RtStr {
         data: value.to_string().encode_utf16().collect(),
     }))
@@ -316,7 +317,7 @@ pub extern "C" fn abap_rt_int_to_str(value: i32) -> *mut RtStr {
 ///
 /// Kein Fehler und kein Abbruch bei Überlauf. Die Umwandlung ist keine Ausgabe mit `WRITE`.
 /// Das Ergebnis hat immer genau `len` Zeichen (bei `len` = 0 ist es leer).
-pub(crate) fn int_to_char_field(value: i32, len: usize) -> Vec<u16> {
+pub(crate) fn int_to_char_field(value: i64, len: usize) -> Vec<u16> {
     if len == 0 {
         return Vec::new();
     }
@@ -346,7 +347,7 @@ pub(crate) fn int_to_char_field(value: i32, len: usize) -> Vec<u16> {
 /// # Safety
 /// `dst` muss auf `dlen` gültige UTF-16-Einheiten zeigen oder null sein (dann geschieht nichts).
 #[no_mangle]
-pub unsafe extern "C" fn abap_rt_int_to_chars(dst: *mut u16, dlen: u64, value: i32) {
+pub unsafe extern "C" fn abap_rt_int_to_chars(dst: *mut u16, dlen: u64, value: i64) {
     let text = int_to_char_field(value, dlen as usize);
     move_into(dst, dlen, &text);
 }
@@ -358,7 +359,7 @@ pub unsafe extern "C" fn abap_rt_int_to_chars(dst: *mut u16, dlen: u64, value: i
 /// # Safety
 /// `dst` muss auf `dlen` gültige UTF-16-Einheiten zeigen oder null sein (dann geschieht nichts).
 #[no_mangle]
-pub unsafe extern "C" fn abap_rt_int_to_num(dst: *mut u16, dlen: u64, value: i32) {
+pub unsafe extern "C" fn abap_rt_int_to_num(dst: *mut u16, dlen: u64, value: i64) {
     let text = dyn_convert::to_num(&dyn_convert::Value::Int(value), dlen as usize);
     move_into(dst, dlen, &text);
 }
@@ -615,7 +616,7 @@ pub extern "C" fn abap_rt_type_mismatch() -> ! {
 pub extern "C" fn abap_rt_arith_error(kind: i32) -> ! {
     let _ = io::stdout().flush();
     match kind {
-        0 => eprintln!("Runtime error: arithmetic overflow for integer (TYPE i)"),
+        0 => eprintln!("Runtime error: arithmetic overflow for integer (INT1, INT2, INT8, TYPE i or intermediate result)"),
         _ => eprintln!("Runtime error: division by 0"),
     }
     std::process::exit(1)
@@ -706,7 +707,7 @@ mod table_tests {
 mod tests {
     use super::*;
 
-    fn field(value: i32, len: usize) -> String {
+    fn field(value: i64, len: usize) -> String {
         String::from_utf16(&int_to_char_field(value, len)).expect("valid UTF-16")
     }
 
@@ -762,9 +763,15 @@ mod tests {
 
     #[test]
     fn i32_limits_are_formatted_without_overflow_panic() {
-        assert_eq!(field(i32::MAX, 10), "2147483647");
-        assert_eq!(field(i32::MIN, 11), "2147483648-");
-        assert_eq!(field(i32::MIN, 10), "*47483648-");
+        assert_eq!(field(i32::MAX as i64, 10), "2147483647");
+        assert_eq!(field(i32::MIN as i64, 11), "2147483648-");
+        assert_eq!(field(i32::MIN as i64, 10), "*47483648-");
+    }
+
+    #[test]
+    fn int64_limits_are_formatted_without_overflow_panic() {
+        assert_eq!(field(i64::MAX, 19), "9223372036854775807");
+        assert_eq!(field(i64::MIN, 20), "9223372036854775808-");
     }
 
     #[test]
@@ -784,8 +791,8 @@ mod tests {
             12345,
             -12345,
             123456789,
-            i32::MAX,
-            i32::MIN,
+            i32::MAX as i64,
+            i32::MIN as i64,
         ];
         for len in 1..=12 {
             for value in values {

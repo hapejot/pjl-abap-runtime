@@ -247,16 +247,21 @@ pub fn check_argument(
     Ok(())
 }
 
-/// Prüft die Komponenten einer Struktur als Argument. Der Wrapper setzt Strukturen nur mit Zeichenkomponenten.
+/// Prüft die Komponenten einer Struktur als Argument. Zeichen-, Zahl-, Datums- und Zeitkomponenten gehen über den
+/// Wrapper (`fill_structure` und `read_field` in `sapnwrfc`). Ganzzahlen (INT4) nicht: die Übergabe schickt jede
+/// Komponente als Text, und der Wrapper setzt eine INT4-Komponente aus Text nicht.
 /// `components` sind Name, Art und Länge je Komponente.
 pub fn check_struct_components(
     param: &str,
     components: &[(String, AbapKind, usize)],
 ) -> Result<(), String> {
     for (component, kind, _) in components {
-        if *kind != AbapKind::Char {
+        if !matches!(
+            kind,
+            AbapKind::Char | AbapKind::Num | AbapKind::Date | AbapKind::Time
+        ) {
             return Err(format!(
-                "Component '{component}' of structure parameter '{param}' has type {}; only character components are supported in a remote structure yet (FR-023)",
+                "Component '{component}' of structure parameter '{param}' has type {}; only character, number, date and time components are supported in a remote structure yet (FR-023)",
                 kind.describe()
             ));
         }
@@ -349,11 +354,13 @@ pub fn check_table_argument(
                 component.name
             ));
         };
-        // Zulässig: CHAR gegen lokales `c`, NUM gegen lokales `c` oder `n` (R23). Andere SAP-Typen sind noch
-        // Übersetzungsfehler.
-        let (numeric, expected) = match component.rfc_type {
-            0 => (false, "CHAR"),
-            6 => (true, "NUM (c or n)"),
+        // Zulässig: CHAR gegen lokales `c`, NUM gegen lokales `c` oder `n` (R23), DATS gegen `d`, TIMS gegen `t`.
+        // Andere SAP-Typen sind noch Übersetzungsfehler.
+        let (expected_kind, expected) = match component.rfc_type {
+            0 => (AbapKind::Char, "CHAR"),
+            6 => (AbapKind::Num, "NUM (c or n)"),
+            1 => (AbapKind::Date, "DATE (d)"),
+            3 => (AbapKind::Time, "TIME (t)"),
             other => {
                 return Err(format!(
                     "Component '{}' of TABLES parameter '{name}' has SAP type {}, which is not supported in a remote table row yet (FR-023)",
@@ -363,8 +370,10 @@ pub fn check_table_argument(
             }
         };
         let kind_matches = match found.kind {
-            AbapKind::Char => true,
-            AbapKind::Num => numeric,
+            AbapKind::Char => matches!(expected_kind, AbapKind::Char | AbapKind::Num),
+            AbapKind::Num => expected_kind == AbapKind::Num,
+            AbapKind::Date => expected_kind == AbapKind::Date,
+            AbapKind::Time => expected_kind == AbapKind::Time,
             _ => false,
         };
         if !kind_matches {
@@ -385,7 +394,7 @@ pub fn check_table_argument(
             name: component.name.clone(),
             offset: found.offset,
             len: sap_chars,
-            numeric,
+            numeric: expected_kind == AbapKind::Num,
         });
     }
     if let Some(extra) = local.iter().find(|l| {
@@ -938,6 +947,29 @@ mod tests {
     }
 
     #[test]
+    fn tables_row_date_component_with_a_date_local_is_accepted() {
+        // DATS (SAP-Typ 1, 16 Bytes Wire) gegen lokales `d` (8 Zeichen)
+        let p = table_param(vec![component("FROM_DAT", 1, 16)]);
+        let locals = [local("FROM_DAT", AbapKind::Date, 8, 0)];
+        let fields = check_table_argument("H20_TEST", "BAPI_USER_GET_DETAIL", &p, &locals).unwrap();
+        assert_eq!(fields.len(), 1);
+        assert!(!fields[0].numeric);
+        assert_eq!(fields[0].len, 8);
+    }
+
+    #[test]
+    fn tables_row_date_component_with_a_char_local_is_a_type_error() {
+        let p = table_param(vec![component("FROM_DAT", 1, 16)]);
+        let locals = [local("FROM_DAT", AbapKind::Char, 8, 0)];
+        let err =
+            check_table_argument("H20_TEST", "BAPI_USER_GET_DETAIL", &p, &locals).unwrap_err();
+        assert!(
+            err.contains("'FROM_DAT'") && err.contains("DATE (d)"),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn tables_row_num_component_with_a_date_local_is_a_type_error() {
         let p = table_param(vec![component("POSITION", 6, 8)]);
         let locals = [local("POSITION", AbapKind::Date, 8, 0)];
@@ -1105,10 +1137,22 @@ mod tests {
     }
 
     #[test]
-    fn structure_with_a_date_component_names_the_component() {
-        let comps = vec![("DATUM".to_string(), AbapKind::Date, 8usize)];
+    fn structure_with_number_date_and_time_components_is_accepted() {
+        // Wie in BAPI_USER_GET_DETAIL (ADMINDATA: ERDAT, MODDATE; NUMC und TIMS nach FR-023)
+        let comps = vec![
+            ("ERDAT".to_string(), AbapKind::Date, 8usize),
+            ("NUMC".to_string(), AbapKind::Num, 4usize),
+            ("TIMS".to_string(), AbapKind::Time, 6usize),
+        ];
+        assert!(check_struct_components("S_IN", &comps).is_ok());
+    }
+
+    #[test]
+    fn structure_with_an_integer_component_names_the_component() {
+        // INT4 geht über Text nicht in den Wrapper, deshalb bleibt die Ablehnung
+        let comps = vec![("ZAHL".to_string(), AbapKind::Int, 0usize)];
         let err = check_struct_components("S_IN", &comps).unwrap_err();
-        assert!(err.contains("'DATUM'") && err.contains("'S_IN'"), "{err}");
+        assert!(err.contains("'ZAHL'") && err.contains("'S_IN'"), "{err}");
     }
 
     /// Schnittstelle wie in einer `*.fugr.xml`: `IMPORTING TABNAME TYPE ZRFC_TABNAME`, `EXPORTING DFIES_WA TYPE DFIES`,
@@ -1258,8 +1302,9 @@ mod tests {
             err.contains("'ZRFC_RAW'") && err.contains("'UCLEN'"),
             "{err}"
         );
+        // RAW ist als Element abbildbar (FR-014 Stufe 2), aber nicht als Parameter einer Remote-Schnittstelle.
         assert!(
-            err.contains("has DDIC type RAW, which is not supported yet"),
+            err.contains("has type RAW(1), which is not supported yet"),
             "{err}"
         );
     }

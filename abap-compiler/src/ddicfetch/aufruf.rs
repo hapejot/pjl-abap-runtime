@@ -43,7 +43,14 @@ struct Zeile {
 
 /// ABAP-Text des Aufrufs. Enthält die `DATA`-Deklarationen der Parameter und den `CALL FUNCTION`-Aufruf mit allen
 /// Parametern in der Reihenfolge EXPORTING, IMPORTING, CHANGING, TABLES und den Ausnahmen.
-pub fn aufruf_text(baustein: &FunktionQuelle, destination: &str) -> String {
+///
+/// `tabellentypen` sind die DDIC-Namen der TABLES-Parameter, die Tabellentypen sind (DD40L). Alle übrigen TABLES-Typen
+/// sind Strukturen; deren Tabelle wird mit `STANDARD TABLE OF ... WITH DEFAULT KEY` deklariert.
+pub fn aufruf_text(
+    baustein: &FunktionQuelle,
+    destination: &str,
+    tabellentypen: &[String],
+) -> String {
     let mut out = format!(
         "\" Interface of {} in destination {} (abapc rfc-call)\n",
         baustein.name, destination
@@ -52,6 +59,10 @@ pub fn aufruf_text(baustein: &FunktionQuelle, destination: &str) -> String {
     for p in &baustein.parameter {
         let var = variable(&p.name);
         match &p.typ {
+            Some(typ) if p.richtung == Richtung::Tabellen && !tabellentypen.contains(typ) => out
+                .push_str(&format!(
+                    "DATA {var} TYPE STANDARD TABLE OF {typ} WITH DEFAULT KEY.\n"
+                )),
             Some(typ) => out.push_str(&format!("DATA {var} TYPE {typ}.\n")),
             None => out.push_str(&format!(
                 "DATA {var} TYPE <fill in>. \" no DDIC name from the system for {}\n",
@@ -83,14 +94,7 @@ pub fn aufruf_text(baustein: &FunktionQuelle, destination: &str) -> String {
             kommentar: String::new(),
         });
         for p in params {
-            let kommentar = match (p.optional, richtung) {
-                (true, Richtung::Tabellen) => {
-                    "optional; TYPE is a table type or a structure, check which"
-                }
-                (true, _) => "optional",
-                (false, Richtung::Tabellen) => "TYPE is a table type or a structure, check which",
-                (false, _) => "",
-            };
+            let kommentar = if p.optional { "optional" } else { "" };
             zeilen.push(Zeile {
                 code: format!("    {} = {}", p.name.to_lowercase(), variable(&p.name)),
                 kommentar: kommentar.to_string(),
@@ -141,7 +145,16 @@ pub fn run(opts: Options) -> Result<(), String> {
     destination_pruefen(&dest)?;
     let quelle = super::sap::SapSource::verbinden(&dest)?;
     let baustein = quelle.funktion(&name)?;
-    print!("{}", aufruf_text(&baustein, &dest));
+    // Welche TABLES-Typen Tabellentypen sind, steht nur im Katalog (DD40L). Alle übrigen sind Strukturen.
+    let mut tabellentypen = Vec::new();
+    for p in &baustein.parameter {
+        if let (Richtung::Tabellen, Some(typ)) = (p.richtung, &p.typ) {
+            if quelle.ttyp(typ)?.is_some() {
+                tabellentypen.push(typ.clone());
+            }
+        }
+    }
+    print!("{}", aufruf_text(&baustein, &dest, &tabellentypen));
     Ok(())
 }
 
@@ -178,8 +191,13 @@ mod tests {
             ],
             ausnahmen: vec!["NOT_FOUND".to_string(), "NO_AUTH".to_string()],
         };
-        let text = aufruf_text(&baustein, "H20");
+        let text = aufruf_text(&baustein, "H20", &[]);
         assert!(text.contains("DATA l_iv_kunnr TYPE KUNNR."), "{text}");
+        // ZTT_KUNDE steht nicht unter den Tabellentypen, also ist es eine Struktur
+        assert!(
+            text.contains("DATA l_it_tab TYPE STANDARD TABLE OF ZTT_KUNDE WITH DEFAULT KEY."),
+            "{text}"
+        );
         assert!(
             text.contains("CALL FUNCTION 'ZKUNDE_LESEN' DESTINATION 'H20'\n"),
             "{text}"
@@ -197,7 +215,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("  TABLES\n    it_tab = l_it_tab  \" optional; TYPE is a table type"),
+            text.contains("  TABLES\n    it_tab = l_it_tab  \" optional\n"),
             "{text}"
         );
         assert!(
@@ -214,7 +232,7 @@ mod tests {
             parameter: vec![param("IV_X", Richtung::Importing, None, false)],
             ausnahmen: Vec::new(),
         };
-        let text = aufruf_text(&baustein, "D");
+        let text = aufruf_text(&baustein, "D", &[]);
         assert!(text.contains("DATA l_iv_x TYPE <fill in>."), "{text}");
         assert!(text.contains("    iv_x = l_iv_x.\n"), "{text}");
     }
@@ -227,9 +245,28 @@ mod tests {
             parameter: Vec::new(),
             ausnahmen: Vec::new(),
         };
-        let text = aufruf_text(&baustein, "D");
+        let text = aufruf_text(&baustein, "D", &[]);
         assert!(
             text.ends_with("CALL FUNCTION 'ZLEER' DESTINATION 'D'.\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn tabellentyp_wird_direkt_deklariert_struktur_als_standardtabelle() {
+        let baustein = FunktionQuelle {
+            name: "ZX".to_string(),
+            gruppe: None,
+            parameter: vec![
+                param("IT_TT", Richtung::Tabellen, Some("ZTT_KUNDE"), false),
+                param("IT_ST", Richtung::Tabellen, Some("ZKUNDE"), false),
+            ],
+            ausnahmen: Vec::new(),
+        };
+        let text = aufruf_text(&baustein, "D", &["ZTT_KUNDE".to_string()]);
+        assert!(text.contains("DATA l_it_tt TYPE ZTT_KUNDE.\n"), "{text}");
+        assert!(
+            text.contains("DATA l_it_st TYPE STANDARD TABLE OF ZKUNDE WITH DEFAULT KEY.\n"),
             "{text}"
         );
     }

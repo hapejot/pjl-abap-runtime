@@ -528,15 +528,11 @@ impl<'ctx> Codegen<'ctx> {
                     );
                 }
                 let index = self.int_operand(index, *line)?;
+                let index = self.int64(index)?;
                 let zero_based = llvm(self.builder.build_int_sub(
                     index,
-                    self.i32t.const_int(1, false),
+                    self.i64t.const_int(1, false),
                     "read_index",
-                ))?;
-                let zero_based = llvm(self.builder.build_int_z_extend(
-                    zero_based,
-                    self.i64t,
-                    "read_index_i64",
                 ))?;
                 let row = self.call_ptr(self.rt.table_row, &[handle.into(), zero_based.into()])?;
                 llvm(self.builder.build_store(target_symbol.slot, row))?;
@@ -561,6 +557,19 @@ impl<'ctx> Codegen<'ctx> {
                     Dest::Mem(p, i) => self.init_value(&self.builder, p, Ty::Struct(i))?,
                     Dest::Int(p) => {
                         llvm(self.builder.build_store(p, self.i32t.const_zero()))?;
+                    }
+                    Dest::Bytes(p, n) => {
+                        let zeros = self.ctx.i8_type().array_type(n as u32).const_zero();
+                        llvm(self.builder.build_store(p, zeros))?;
+                    }
+                    Dest::XStr(p) => {
+                        llvm(self.builder.build_store(p, self.ptrt.const_null()))?;
+                    }
+                    Dest::IntN(p, w) => {
+                        llvm(
+                            self.builder
+                                .build_store(p, self.int_storage(w).const_zero()),
+                        )?;
                     }
                     Dest::Packed(p, bytes, _) => {
                         llvm(self.builder.build_store(p, self.packed_zero(bytes)))?;
@@ -819,6 +828,11 @@ impl<'ctx> Codegen<'ctx> {
                 self.call_void(self.rt.write_chars, &[p.into(), self.len(n).into()])?
             }
             Val::Str(h) => self.call_void(self.rt.write_str, &[h.into()])?,
+            // Bytes als Hex, je Byte zwei Großbuchstaben (FR-014, Festlegung in doc/sprache.md)
+            Val::Bytes(p, n) => {
+                self.call_void(self.rt.bytes_write, &[p.into(), self.len(n).into()])?
+            }
+            Val::XStr(h) => self.call_void(self.rt.xstr_write, &[h.into()])?,
         }
         Ok(())
     }
@@ -921,16 +935,29 @@ impl<'ctx> Codegen<'ctx> {
                 _ => err(line, "Value cannot be assigned to a structure"),
             },
             Dest::Packed(p, bytes, scale) => self.store_packed(p, bytes, scale, v, line),
+            // TYPE i: 64-Bit-Ergebnis wird auf i32 geprüft, sonst Abbruch (Überlauf)
             Dest::Int(p) => match v {
                 Val::Int(i) => {
-                    llvm(self.builder.build_store(p, i))?;
+                    let i32v = self.checked_i32(i)?;
+                    llvm(self.builder.build_store(p, i32v))?;
                     Ok(())
                 }
-                // DEC -> ganze Zahl: Nachkommastellen fallen weg (zur Null hin)
+                // DEC -> ganze Zahl: Nachkommastellen fallen weg (zur Null hin), dann Bereichsprüfung
                 Val::Dec(h) => {
-                    let i = self.dec_to_i32(h)?;
-                    llvm(self.builder.build_store(p, i))?;
+                    let i = self.dec_to_int64(h)?;
+                    let i32v = self.checked_i32(i)?;
+                    llvm(self.builder.build_store(p, i32v))?;
                     Ok(())
+                }
+                Val::Mem(..) => err(line, "Structure cannot be assigned to an integer field"),
+                _ => err(line, "Text cannot be assigned to an integer field"),
+            },
+            // INT1, INT2, INT8: Bereichsprüfung des Formats, dann Speicherbreite des Formats
+            Dest::IntN(p, w) => match v {
+                Val::Int(i) => self.store_int_n(p, w, i),
+                Val::Dec(h) => {
+                    let i = self.dec_to_int64(h)?;
+                    self.store_int_n(p, w, i)
                 }
                 Val::Mem(..) => err(line, "Structure cannot be assigned to an integer field"),
                 _ => err(line, "Text cannot be assigned to an integer field"),
@@ -978,10 +1005,65 @@ impl<'ctx> Codegen<'ctx> {
                     "Number cannot be assigned to a character field (not supported yet)",
                 ),
                 Val::Mem(..) => err(line, "Structure cannot be assigned to a character field"),
+                Val::Bytes(..) | Val::XStr(_) => {
+                    err(line, "Byte field cannot be assigned to a character field (not supported yet)")
+                }
             },
+            // Bytefeld: rechts abschneiden bzw. mit X'00' auffüllen. Zeichen und Zahlen sind nicht belegt (FR-014).
+            Dest::Bytes(p, n) => {
+                let (sp, sl) = match v {
+                    v @ (Val::Bytes(..) | Val::XStr(_)) => self.bytes_view(v, line)?,
+                    Val::Chars(..) => {
+                        return err(line, "Character field cannot be assigned to a byte field (not supported yet)")
+                    }
+                    Val::Int(_) | Val::Dec(_) => {
+                        return err(line, "Number cannot be assigned to a byte field (not supported yet)")
+                    }
+                    Val::Str(_) => {
+                        return err(line, "String cannot be assigned to a byte field (not supported yet)")
+                    }
+                    Val::Mem(..) => return err(line, "Structure cannot be assigned to a byte field"),
+                    Val::Ref(..) | Val::Iface(..) => {
+                        return err(line, "Object reference cannot be assigned to a byte field")
+                    }
+                    Val::Table(_) => return err(line, "Table cannot be assigned to a byte field"),
+                };
+                self.call_void(
+                    self.rt.bytes_move,
+                    &[p.into(), self.len(n).into(), sp.into(), sl.into()],
+                )
+            }
+            // xstring: Bytefeld wird vollständig übernommen, Handle wird geteilt (Werte sind unveränderlich)
+            Dest::XStr(slot) => {
+                let h = match v {
+                    Val::XStr(h) => h,
+                    Val::Bytes(sp, sn) => {
+                        self.call_ptr(self.rt.xstr_new, &[sp.into(), self.len(sn).into()])?
+                    }
+                    Val::Chars(..) => {
+                        return err(line, "Character field cannot be assigned to a xstring (not supported yet)")
+                    }
+                    Val::Int(_) | Val::Dec(_) => {
+                        return err(line, "Number cannot be assigned to a xstring (not supported yet)")
+                    }
+                    Val::Str(_) => {
+                        return err(line, "String cannot be assigned to a xstring (not supported yet)")
+                    }
+                    Val::Mem(..) => return err(line, "Structure cannot be assigned to a xstring"),
+                    Val::Ref(..) | Val::Iface(..) => {
+                        return err(line, "Object reference cannot be assigned to a xstring")
+                    }
+                    Val::Table(_) => return err(line, "Table cannot be assigned to a xstring"),
+                };
+                llvm(self.builder.build_store(slot, h))?;
+                Ok(())
+            }
             Dest::Str(slot) => {
                 let h = match v {
                     Val::Str(h) => h,
+                    Val::Bytes(..) | Val::XStr(_) => {
+                        return err(line, "Byte field cannot be assigned to a string (not supported yet)")
+                    }
                     // Zeichenfeld -> String: nachgestellte Leerzeichen entfallen
                     Val::Chars(sp, sl) => {
                         self.call_ptr(self.rt.str_from_chars, &[sp.into(), self.len(sl).into()])?
@@ -1167,7 +1249,9 @@ impl<'ctx> Codegen<'ctx> {
                 let cnt = llvm(self.alloca.build_alloca(self.i32t, "do_counter"))?;
                 // Zähler bei jedem Eintritt zurücksetzen (wichtig bei Verschachtelung)
                 llvm(self.builder.build_store(cnt, self.i32t.const_zero()))?;
-                llvm(self.builder.build_store(limit, n))?;
+                // Die Schleifenzähler sind 32 Bit; eine Anzahl außerhalb von i32 bricht ab
+                let n32 = self.checked_i32(n)?;
+                llvm(self.builder.build_store(limit, n32))?;
                 Some((cnt, limit))
             }
             None => None,

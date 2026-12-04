@@ -42,7 +42,7 @@ impl<'ctx> Codegen<'ctx> {
                 Val::Int(value) => llvm(self.builder.build_int_compare(
                     IntPredicate::NE,
                     value,
-                    self.i32t.const_zero(),
+                    self.i64t.const_zero(),
                     "truthy_int",
                 )),
                 value => {
@@ -58,7 +58,7 @@ impl<'ctx> Codegen<'ctx> {
                 llvm(self.builder.build_int_compare(
                     IntPredicate::NE,
                     bits,
-                    self.i32t.const_zero(),
+                    self.i64t.const_zero(),
                     "is_bit_set",
                 ))
             }
@@ -69,7 +69,7 @@ impl<'ctx> Codegen<'ctx> {
                 llvm(self.builder.build_int_compare(
                     IntPredicate::EQ,
                     bits,
-                    self.i32t.const_zero(),
+                    self.i64t.const_zero(),
                     "is_bit_clear",
                 ))
             }
@@ -228,6 +228,16 @@ impl<'ctx> Codegen<'ctx> {
                 )?;
                 llvm(self.builder.build_int_compare(pred, r, zero, "ccmp"))
             }
+            // Bytes: kürzere Seite mit X'00' auffüllen (FR-014, Festlegung in doc/sprache.md, 5z-2)
+            (x @ (Val::Bytes(..) | Val::XStr(_)), y @ (Val::Bytes(..) | Val::XStr(_))) => {
+                let (p1, l1) = self.bytes_view(x, line)?;
+                let (p2, l2) = self.bytes_view(y, line)?;
+                let r = self.call_int(
+                    self.rt.bytes_cmp,
+                    &[p1.into(), l1.into(), p2.into(), l2.into()],
+                )?;
+                llvm(self.builder.build_int_compare(pred, r, zero, "bcmp"))
+            }
             _ => {
                 // Zeichenfeld wird für den Vergleich mit String ohne nachgestellte Leerzeichen gelesen
                 let x = self.as_handle_trimmed(a, line)?;
@@ -249,12 +259,32 @@ impl<'ctx> Codegen<'ctx> {
             Val::Str(h) => Ok(h),
             Val::Chars(p, n) => self.call_ptr(self.rt.str_new, &[p.into(), self.len(n).into()]),
             Val::Int(_) | Val::Dec(_) => err(line, format!("Number cannot be {what} (text only)")),
+            Val::Bytes(..) | Val::XStr(_) => {
+                err(line, format!("Byte field cannot be {what} (text only)"))
+            }
             Val::Mem(..) => err(line, format!("Structure cannot be {what} (text only)")),
             Val::Ref(..) | Val::Iface(..) => err(
                 line,
                 format!("Object reference cannot be {what} (text only)"),
             ),
             Val::Table(_) => err(line, format!("Table cannot be {what} (text only)")),
+        }
+    }
+
+    /// Zeiger und Länge in Bytes eines Bytefelds oder `xstring` (FR-014). Der Zeiger eines leeren `xstring` ist null.
+    pub(super) fn bytes_view(
+        &mut self,
+        v: Val<'ctx>,
+        line: usize,
+    ) -> CResult<(PointerValue<'ctx>, IntValue<'ctx>)> {
+        match v {
+            Val::Bytes(p, n) => Ok((p, self.len(n))),
+            Val::XStr(h) => {
+                let p = self.call_ptr(self.rt.xstr_data, &[h.into()])?;
+                let n = self.call_int(self.rt.xstr_len, &[h.into()])?;
+                Ok((p, n))
+            }
+            _ => err(line, "Byte value expected"),
         }
     }
 
@@ -274,11 +304,24 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn eval(&mut self, e: &Expr, line: usize) -> CResult<Val<'ctx>> {
         match e {
-            Expr::Int(v) => {
-                let v32 = i32::try_from(*v)
-                    .or_else(|_| err(line, format!("Number out of range for i: {v}")))?;
-                Ok(Val::Int(self.i32t.const_int(v32 as u64, true)))
+            // Byteliteral: unveränderliche Konstante im Modul (FR-014)
+            Expr::Bytes(bytes) => {
+                let i8t = self.ctx.i8_type();
+                let values: Vec<_> = bytes
+                    .iter()
+                    .map(|b| i8t.const_int(*b as u64, false))
+                    .collect();
+                let global = self.module.add_global(
+                    i8t.array_type(bytes.len() as u32),
+                    None,
+                    "abap_bytes_lit",
+                );
+                global.set_constant(true);
+                global.set_initializer(&i8t.const_array(&values));
+                Ok(Val::Bytes(global.as_pointer_value(), bytes.len()))
             }
+            // Literale rechnen in i64; die Bereichsprüfung des Ziels folgt beim Speichern
+            Expr::Int(v) => Ok(Val::Int(self.i64t.const_int(*v as u64, true))),
             Expr::Lit(s) => Ok(Val::Chars(self.lit(s), s.encode_utf16().count())),
             Expr::Attr { obj, attr } => {
                 let (p, c) = self.object(obj, line)?;
@@ -314,9 +357,7 @@ impl<'ctx> Codegen<'ctx> {
                     None => self.table(name, line)?.0,
                 };
                 let count = self.call_int(self.rt.table_count, &[handle.into()])?;
-                Ok(Val::Int(llvm(
-                    self.builder.build_int_truncate(count, self.i32t, "lines"),
-                )?))
+                Ok(Val::Int(self.int64(count)?))
             }
             // Jeder Schritt arbeitet auf dem Ergebnis des vorigen: Zwischenwerte müssen Objektreferenzen sein
             Expr::Chain { base, steps } => {
@@ -395,9 +436,15 @@ impl<'ctx> Codegen<'ctx> {
                 let handle = self.eval(value, line)?;
                 let handle = self.as_handle_trimmed(handle, line)?;
                 let length = self.call_int(self.rt.str_length, &[handle.into()])?;
-                Ok(Val::Int(llvm(
-                    self.builder.build_int_truncate(length, self.i32t, "strlen"),
-                )?))
+                Ok(Val::Int(self.int64(length)?))
+            }
+            Expr::XStrLen(value) => {
+                let v = self.eval(value, line)?;
+                let (_, length) = match v {
+                    Val::Bytes(..) | Val::XStr(_) => self.bytes_view(v, line)?,
+                    _ => return err(line, "xstrlen expects a byte field or xstring"),
+                };
+                Ok(Val::Int(length))
             }
             Expr::DynamicSlice { name, off, len } => {
                 let value = self.data(name, line)?;
@@ -405,6 +452,9 @@ impl<'ctx> Codegen<'ctx> {
                 let handle = self.as_handle_trimmed(handle, line)?;
                 let offset = self.int_operand(off, line)?;
                 let length = self.int_operand(len, line)?;
+                // Die Laufzeit nimmt Offset und Länge als i32 entgegen; größere Werte brechen ab
+                let offset = self.checked_i32(offset)?;
+                let length = self.checked_i32(length)?;
                 let sliced = self.call_ptr(
                     self.rt.str_slice,
                     &[handle.into(), offset.into(), length.into()],
@@ -422,7 +472,7 @@ impl<'ctx> Codegen<'ctx> {
                     .filter(|_| !self.globals.contains_key(name))
                 {
                     if matches!(component, "index" | "tabix" | "fdpos" | "dynnr") {
-                        return Ok(Val::Int(self.i32t.const_zero()));
+                        return Ok(Val::Int(self.i64t.const_zero()));
                     }
                     return Ok(Val::Chars(self.lit(""), 0));
                 }
@@ -649,9 +699,28 @@ impl<'ctx> Codegen<'ctx> {
             Val::Int(value) => llvm(self.builder.build_int_compare(
                 IntPredicate::EQ,
                 value,
-                self.i32t.const_zero(),
+                self.i64t.const_zero(),
                 "is_initial_int",
             )),
+            // Bytefeld: initial, wenn alle Bytes Null sind. Bytestring: initial, wenn er leer ist (FR-014)
+            Val::Bytes(p, n) => {
+                let zero_bytes = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    self.call_int(self.rt.bytes_is_zero, &[p.into(), self.len(n).into()])?,
+                    self.i32t.const_zero(),
+                    "is_initial_bytes",
+                ))?;
+                Ok(zero_bytes)
+            }
+            Val::XStr(h) => {
+                let n = self.call_int(self.rt.xstr_len, &[h.into()])?;
+                llvm(self.builder.build_int_compare(
+                    IntPredicate::EQ,
+                    n,
+                    self.i64t.const_zero(),
+                    "is_initial_xstr",
+                ))
+            }
             v @ Val::Dec(_) => self.packed_is_zero(v, line),
             Val::Chars(pointer, length) => {
                 let initial = kind.initial_text(length);

@@ -96,7 +96,7 @@ Umgesetzt (uncommittet):
 - Parsen: `CALL FUNCTION 'NAME' DESTINATION 'DEST' …` mit Zeichenliteral (`lower/function.rs`, `Stmt::CallFunctionRemote`).
 - Übersetzungszeit (`abap-compiler/src/rfc.rs`): Schnittstelle über `Connection::function(name)` und `parameters()`.
   Je Aktualparameter geprüft: Name, Richtung, Typ und Länge (`check_argument`). Strukturkomponenten: nur CHAR
-  (`check_struct_components`). Meldungen englisch, mit Parametername.
+  (`check_struct_components`, Stand: CHAR, NUM, DATS, TIMS). Meldungen englisch, mit Parametername.
 - Codegen (`codegen/function.rs`, `emit_call_function_remote`): Argumentarray und EXCEPTIONS-Liste, Aufruf
   `abap_rt_rfc_call` (in `codegen/mod.rs` deklariert), SY-SUBRC über `set_sy_subrc`.
 - Laufzeit (`abap-rt/src/rfc.rs`, rein; `abap-rt/src/rfc_sap.rs`, Feature `rfc`): Verbindung je Destination einmal und
@@ -111,7 +111,11 @@ Typabdeckung (Stufe 1, nach dem Wrapper):
 - CHAR, DATS: Eingabe und Ausgabe.
 - NUM, TIMS: nur Eingabe. Ausgabe ist ein Übersetzungsfehler, der Wrapper liest diese Typen nicht.
 - INT4: nur Ausgabe. Eingabe ist ein Übersetzungsfehler, der Wrapper setzt nur Zeichenketten.
-- Struktur: nur CHAR-Komponenten (der Wrapper setzt Strukturen mit NUM, DATS, TIMS nicht).
+- Struktur: CHAR, NUM, DATS und TIMS als Komponenten (Stand: Wrapper setzt Komponenten dieser Typen über
+  `fill_structure` und liest sie über `read_field`; Prüfung in `check_struct_components`). INT4-Komponenten bleiben
+  Übersetzungsfehler, weil die Übergabe Komponenten als Text schickt. **Noch nicht gegen ein System gemessen.**
+- TABLES-Zeilen: CHAR und NUM wie bisher, dazu DATS (gegen lokales `d`) und TIMS (gegen lokales `t`). Auch hier
+  **noch nicht gegen ein System gemessen.** Offen bleiben RAW, INT2, INT4 und DEC.
 - DEC (BCD), STRING, XSTRING, Tabellen (`TABLES`): Übersetzungsfehler mit dem SAP-Typnamen; TABLES ist Stufe 2.
 
 Nicht geprüft oder offen:

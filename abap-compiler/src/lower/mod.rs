@@ -677,6 +677,7 @@ fn lowered_ty(t: &AbapType) -> Option<Ty> {
             scale: *scale,
         },
         AbapType::Str => Ty::Str,
+        AbapType::Raw(n) => Ty::Bytes(*n),
         AbapType::Int1
         | AbapType::Int2
         | AbapType::Int8
@@ -702,6 +703,7 @@ fn dynpro_of(t: &AbapType) -> Option<FieldType> {
         AbapType::Int1
         | AbapType::Int2
         | AbapType::Int8
+        | AbapType::Raw(_)
         | AbapType::Struct(_)
         | AbapType::Table(_) => return None,
     })
@@ -1008,13 +1010,16 @@ impl Lowerer {
                 }
             }
             match catalog.element_type(name) {
-                Ok(abap) => match (lowered_ty(&abap), dynpro_of(&abap)) {
-                    (Some(ty), Some(field)) => {
+                Ok(abap) => match lowered_ty(&abap) {
+                    Some(ty) => {
                         self.names.insert(name.clone(), ty);
                         self.ddic_type_names.insert(name.clone());
-                        self.ddic_dynpro_types.insert(name.clone(), field);
+                        // Ohne Dynpro-Typ (RAW) gilt im Dynpro FieldType::Other, wie bei fehlender Zuordnung.
+                        if let Some(field) = dynpro_of(&abap) {
+                            self.ddic_dynpro_types.insert(name.clone(), field);
+                        }
                     }
-                    _ => {
+                    None => {
                         let msg = unlowered_message(name);
                         self.ddic_unsupported.insert(name.clone(), msg);
                     }
@@ -2498,6 +2503,12 @@ INCLUDE zinc.
                 decimals: 2
             })
         );
+    }
+
+    #[test]
+    fn raw_lowers_to_bytes_without_a_dynpro_type() {
+        assert_eq!(super::lowered_ty(&AbapType::Raw(16)), Some(Ty::Bytes(16)));
+        assert_eq!(super::dynpro_of(&AbapType::Raw(16)), None);
     }
 
     #[test]

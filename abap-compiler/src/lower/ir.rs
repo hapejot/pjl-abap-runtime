@@ -26,9 +26,57 @@ impl CharKind {
     }
 }
 
+/// Speicherbreite einer Ganzzahl. `Int` (`TYPE i`) ist fest 4 Bytes; die schmaleren und breiteren Formate
+/// (INT1, INT2, INT8) behalten im Speicher ihre Breite, rechnen intern aber in 64 Bit (Projektfestlegung,
+/// siehe `doc/sprache.md`, Abschnitt Ganzzahlen).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntWidth {
+    /// INT1: 1 Byte, vorzeichenlos 0 bis 255
+    I1,
+    /// INT2: 2 Bytes, -32768 bis 32767
+    I2,
+    /// INT8: 8 Bytes, volle i64-Spanne
+    I8,
+}
+
+impl IntWidth {
+    /// Bytezahl im Speicher.
+    pub fn bytes(self) -> usize {
+        match self {
+            IntWidth::I1 => 1,
+            IntWidth::I2 => 2,
+            IntWidth::I8 => 8,
+        }
+    }
+
+    /// Kleinster und größter Wert, den das Format speichern kann.
+    pub fn range(self) -> (i64, i64) {
+        match self {
+            IntWidth::I1 => (0, 255),
+            IntWidth::I2 => (i16::MIN as i64, i16::MAX as i64),
+            IntWidth::I8 => (i64::MIN, i64::MAX),
+        }
+    }
+
+    /// ABAP-Name des Formats für Meldungen.
+    pub fn abap_name(self) -> &'static str {
+        match self {
+            IntWidth::I1 => "INT1",
+            IntWidth::I2 => "INT2",
+            IntWidth::I8 => "INT8",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ty {
     Int,
+    /// Bytefeld fester Länge `x LENGTH n` (in Bytes), FR-014. Der Initialwert sind Nullbytes.
+    Bytes(usize),
+    /// Bytestring variabler Länge `xstring` (FR-014). Speicher als Handle wie `Str`.
+    XStr,
+    /// INT1, INT2 oder INT8 (siehe `IntWidth`)
+    IntN(IntWidth),
     /// Zeichenfeld fester Länge (in Zeichen) und Zeichenart
     Char(usize, CharKind),
     /// Datum `d` (DATS): 8 Zeichen im Speicher, Initialwert `00000000` (FR-011)
@@ -78,6 +126,12 @@ pub struct LoopFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Elem {
     Int,
+    /// INT1, INT2 oder INT8 als Zeilenfeld
+    IntN(IntWidth),
+    /// Bytefeld fester Länge als Zeilenfeld (FR-014)
+    Bytes(usize),
+    /// Bytestring als Zeilenfeld (FR-014)
+    XStr,
     /// Gepackte Zahl `p` (FR-004/FR-032): Stellen und Nachkommastellen wie bei `Ty::Packed`
     Packed {
         digits: usize,
@@ -95,6 +149,9 @@ impl Elem {
     pub fn ty(self) -> Ty {
         match self {
             Elem::Int => Ty::Int,
+            Elem::IntN(w) => Ty::IntN(w),
+            Elem::Bytes(n) => Ty::Bytes(n),
+            Elem::XStr => Ty::XStr,
             Elem::Packed { digits, scale } => Ty::Packed { digits, scale },
             Elem::Char(n, kind) => Ty::Char(n, kind),
             Elem::Date => Ty::Date,

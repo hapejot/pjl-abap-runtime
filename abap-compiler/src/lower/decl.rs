@@ -1390,27 +1390,25 @@ impl Lowerer {
                 digits: 15,
                 scale: 0,
             }),
-            [t] if matches!(
-                t.text.to_uppercase().as_str(),
-                "INT1" | "INT2" | "INT4" | "INT8" | "F"
-            ) =>
-            {
-                Ok(Elem::Int)
-            }
+            [t] if t.is_word("int1") => Ok(Elem::IntN(IntWidth::I1)),
+            [t] if t.is_word("int2") => Ok(Elem::IntN(IntWidth::I2)),
+            [t] if t.is_word("int8") => Ok(Elem::IntN(IntWidth::I8)),
+            [t] if matches!(t.text.to_uppercase().as_str(), "INT4" | "F") => Ok(Elem::Int),
             [t] if t.is_word("string") => Ok(Elem::Str),
             [t] if matches!(
                 t.text.to_uppercase().as_str(),
-                "ANY" | "CLIKE" | "CSEQUENCE" | "DATA" | "XSTRING"
+                "ANY" | "CLIKE" | "CSEQUENCE" | "DATA"
             ) =>
             {
                 Ok(Elem::Str)
             }
+            [t] if t.is_word("xstring") => Ok(Elem::XStr),
             [t] if t.is_word("c") => Ok(Elem::Char(1, CharKind::C)),
             [t] if t.is_word("n") => Ok(Elem::Char(1, CharKind::N)),
             [t] if t.is_word("d") => Ok(Elem::Date),
             [t] if t.is_word("t") => Ok(Elem::Char(6, CharKind::T)),
-            // `x` wird wie `c` gespeichert; sein Initialwert (X'00') ist noch nicht umgesetzt.
-            [t] if t.is_word("x") => Ok(Elem::Char(1, CharKind::C)),
+            // `x` ohne Länge hat 1 Byte (FR-014)
+            [t] if t.is_word("x") => Ok(Elem::Bytes(1)),
             [t] if t.is_word("abap_bool") => Ok(Elem::Char(1, CharKind::C)),
             [t] if t.is_word("symsgid") || t.is_word("scx_attrname") => {
                 Ok(Elem::Char(20, CharKind::C))
@@ -1445,11 +1443,14 @@ impl Lowerer {
                 if len == 0 {
                     return err(line, "Length must be greater than 0");
                 }
-                Ok(Elem::Char(len, CharKind::C))
+                Ok(Elem::Bytes(len))
             }
             [t, rest @ ..] if t.is_word("p") && !rest.is_empty() => packed_elem(rest, line),
             [t] => match self.names.get(&word(t)) {
                 Some(Ty::Int) => Ok(Elem::Int),
+                Some(Ty::IntN(w)) => Ok(Elem::IntN(*w)),
+                Some(Ty::Bytes(n)) => Ok(Elem::Bytes(*n)),
+                Some(Ty::XStr) => Ok(Elem::XStr),
                 Some(Ty::Str) => Ok(Elem::Str),
                 Some(Ty::Char(n, k)) => Ok(Elem::Char(*n, *k)),
                 Some(Ty::Date) => Ok(Elem::Date),
@@ -1477,6 +1478,9 @@ impl Lowerer {
                     let name = self.qualified_type(&word(t));
                     match self.names.get(&name).copied() {
                         Some(Ty::Int) => Ok(Elem::Int),
+                        Some(Ty::IntN(w)) => Ok(Elem::IntN(w)),
+                        Some(Ty::Bytes(n)) => Ok(Elem::Bytes(n)),
+                        Some(Ty::XStr) => Ok(Elem::XStr),
                         Some(Ty::Str) => Ok(Elem::Str),
                         Some(Ty::Char(n, k)) => Ok(Elem::Char(n, k)),
                         Some(Ty::Date) => Ok(Elem::Date),
@@ -1515,6 +1519,9 @@ impl Lowerer {
     fn elem_named(&mut self, name: &str, line: usize) -> Result<Elem, CompileError> {
         match self.names.get(&name.to_lowercase()) {
             Some(Ty::Int) => Ok(Elem::Int),
+            Some(Ty::IntN(w)) => Ok(Elem::IntN(*w)),
+            Some(Ty::Bytes(n)) => Ok(Elem::Bytes(*n)),
+            Some(Ty::XStr) => Ok(Elem::XStr),
             Some(Ty::Str) => Ok(Elem::Str),
             Some(Ty::Char(n, k)) => Ok(Elem::Char(*n, *k)),
             Some(Ty::Date) => Ok(Elem::Date),

@@ -1,9 +1,9 @@
 //! DDIC-Definitionen aus einem abapGit-Export: Strukturen (TABL), Datenelemente (DTEL), Domänen (DOMA)
 //! und Tabellentypen (TTYP).
 //!
-//! Abgebildet werden `CHAR`, `NUMC`, `ACCP`, `CLNT`, `LANG`, `CUKY`, `UNIT`, `DATS`, `TIMS`, `INT4`, `STRG`
-//! und `DEC` (FR-007 Stufe 1). Jeder andere Typ (`INT1`, `INT2`, `INT8`, `CURR`, `QUAN`, `FLTP`, `RAW`,
-//! `RAWSTRING`, ...) wird als `DdicType::Unsupported` mit Grund gespeichert. Die Struktur bleibt erhalten;
+//! Abgebildet werden `CHAR`, `NUMC`, `ACCP`, `CLNT`, `LANG`, `CUKY`, `UNIT`, `DATS`, `TIMS`, `INT4`, `STRG`,
+//! `DEC` (FR-007 Stufe 1) und `RAW` mit der Länge in Bytes (FR-014 Stufe 2). Jeder andere Typ (`INT1`, `INT2`,
+//! `INT8`, `CURR`, `QUAN`, `FLTP`, `RAWSTRING`, ...) wird als `DdicType::Unsupported` mit Grund gespeichert. Die Struktur bleibt erhalten;
 //! der Übersetzer meldet den Fehler erst, wenn der Typ benutzt wird (mit Typ- und Feldname).
 //! `.INCLUDE` wird flach an der Stelle des Includes aufgelöst (FR-007 Stufe 2). Tabellentypen mit
 //! Zeilenart Struktur und Standardzugriff werden übernommen; andere Tabellentypen sind nicht unterstützt.
@@ -30,6 +30,8 @@ pub enum DdicType {
     Int,
     /// Variable Zeichenkette (STRG)
     Str,
+    /// Bytefeld fester Länge (RAW): Länge in Bytes (LENG). Belegt auf h20: GUID_16 hat `DATATYPE RAW`, `LENG 000016`.
+    Raw(usize),
     /// Gepackte Dezimalzahl (DEC): Bytezahl (INTLEN), Ziffernzahl (LENG, einschließlich Nachkommastellen) und
     /// Nachkommastellen (DECIMALS). Die Ziffernzahl ist nötig, weil LENG 10 und 11 beide 6 Bytes ergeben (FR-031, O1).
     Packed {
@@ -91,6 +93,7 @@ fn base_type(block: &str, datatype: &str) -> DdicType {
         "TIMS" => DdicType::Time,
         "STRG" => DdicType::Str,
         "INT4" => DdicType::Int,
+        "RAW" => DdicType::Raw(leng),
         "DEC" => {
             // Länge in Ziffern (LENG); INTLEN ist die Bytezahl, sonst gilt LENG / 2 + 1.
             let bytes = xml_value(block, "INTLEN")
@@ -526,16 +529,22 @@ mod tests {
     }
 
     #[test]
+    fn raw_is_mapped_with_length_in_bytes() {
+        // Beleg h20: GUID_16 (Datenelement) hat DATATYPE RAW und LENG 000016.
+        let d = from_files(&[dtel("ZE_GUID", "RAW", "000016")]);
+        assert_eq!(d.elements, vec![("ze_guid".to_string(), DdicType::Raw(16))]);
+    }
+
+    #[test]
     fn unsupported_basic_types_are_marked_not_mapped() {
         // INT1 und INT2 (eigene Bytebreite und Bereich), INT8 (kein 8-Byte-Typ), FLTP (kein Gleitkomma),
-        // RAW, RAWSTRING, XSTRING (Initialwert und Hexdarstellung nicht abgebildet), CURR und QUAN
-        // (Referenzfeld ist eigener Punkt).
+        // RAWSTRING (variable Länge, DDIC-Kürzel nicht auf h20 belegt), XSTRING (kein DDIC-Typ, nicht belegt),
+        // CURR und QUAN (Referenzfeld ist eigener Punkt).
         for datatype in [
             "INT1",
             "INT2",
             "INT8",
             "FLTP",
-            "RAW",
             "RAWSTRING",
             "XSTRING",
             "CURR",

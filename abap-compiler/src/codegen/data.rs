@@ -331,11 +331,14 @@ impl<'ctx> Codegen<'ctx> {
         line: usize,
     ) -> CResult<Dest<'ctx>> {
         match ty {
+            Ty::Bytes(n) => Ok(Dest::Bytes(p, n)),
+            Ty::XStr => Ok(Dest::XStr(p)),
             Ty::Dynamic => err(
                 line,
                 "dynamically typed field symbol: value access not supported yet",
             ),
             Ty::Int => Ok(Dest::Int(p)),
+            Ty::IntN(w) => Ok(Dest::IntN(p, w)),
             Ty::Packed { digits, scale } => Ok(Dest::Packed(p, packed_bytes(digits), scale)),
             Ty::Char(n, kind) => Ok(Dest::Chars(p, n, kind)),
             Ty::Date => Ok(Dest::Date(p)),
@@ -394,9 +397,27 @@ impl<'ctx> Codegen<'ctx> {
                 _line,
                 "dynamically typed field symbol: value access not supported yet",
             ),
-            Ty::Int => Ok(Val::Int(
-                llvm(self.builder.build_load(self.i32t, p, "ld"))?.into_int_value(),
-            )),
+            Ty::Bytes(n) => Ok(Val::Bytes(p, n)),
+            Ty::XStr => {
+                let h =
+                    llvm(self.builder.build_load(self.ptrt, p, "ld_xstr"))?.into_pointer_value();
+                Ok(Val::XStr(h))
+            }
+            Ty::Int => {
+                let v = llvm(self.builder.build_load(self.i32t, p, "ld"))?.into_int_value();
+                Ok(Val::Int(self.int64(v)?))
+            }
+            // INT1 ist vorzeichenlos (0 bis 255), INT2 und INT8 haben Vorzeichen
+            Ty::IntN(w) => {
+                let v =
+                    llvm(self.builder.build_load(self.int_storage(w), p, "ld"))?.into_int_value();
+                let v64 = if w == IntWidth::I1 {
+                    llvm(self.builder.build_int_z_extend(v, self.i64t, "ld64"))?
+                } else {
+                    self.int64(v)?
+                };
+                Ok(Val::Int(v64))
+            }
             Ty::Packed { digits, scale } => self.load_packed(p, packed_bytes(digits), scale),
             Ty::Char(n, _) => Ok(Val::Chars(p, n)),
             Ty::Date => Ok(Val::Chars(p, DATE_LEN)),

@@ -41,8 +41,8 @@ use inkwell::{AddressSpace, IntPredicate};
 
 use crate::ast::{err, BinOp, CmpOp, CompileError, Cond, Expr, NamedArg};
 use crate::lower::{
-    packed_bytes, Arg, CatchClause, CharKind, Elem, Form, Ir, LoopFilter, LoopTarget, Stmt, Target,
-    Ty,
+    packed_bytes, Arg, CatchClause, CharKind, Elem, Form, IntWidth, Ir, LoopFilter, LoopTarget,
+    Stmt, Target, Ty,
 };
 
 type CResult<T> = Result<T, CompileError>;
@@ -114,6 +114,8 @@ enum Val<'ctx> {
     Table(PointerValue<'ctx>),
     /// Struktur: Zeiger auf den Speicher und Index des Strukturtyps
     Mem(PointerValue<'ctx>, usize),
+    /// Ganzzahl. Die Rechnung läuft immer in i64 (Festlegung: Zwischenergebnisse dürfen 64 Bit breit sein);
+    /// die Bereichsprüfung beim Speichern bestimmt die Breite des Ziels.
     Int(IntValue<'ctx>),
     /// Gepackte Zahl: Handle auf einen Laufzeitwert `Dec`
     Dec(PointerValue<'ctx>),
@@ -121,6 +123,10 @@ enum Val<'ctx> {
     Chars(PointerValue<'ctx>, usize),
     /// Handle auf einen Runtime-String
     Str(PointerValue<'ctx>),
+    /// Bytefeld (FR-014): Zeiger auf die Bytes und Länge in Bytes
+    Bytes(PointerValue<'ctx>, usize),
+    /// Handle auf einen `xstring` (FR-014)
+    XStr(PointerValue<'ctx>),
 }
 
 /// Speicherort eines Schreibziels.
@@ -132,6 +138,8 @@ enum Dest<'ctx> {
     Iface(PointerValue<'ctx>, usize),
     Mem(PointerValue<'ctx>, usize),
     Int(PointerValue<'ctx>),
+    /// INT1, INT2 oder INT8: Speicherplatz und Format (Breite im Speicher, Bereichsprüfung beim Schreiben)
+    IntN(PointerValue<'ctx>, IntWidth),
     /// Gepackte Zahl: Speicherplatz, Bytezahl, Nachkommastellen
     Packed(PointerValue<'ctx>, usize, usize),
     /// Zeichenfeld fester Länge mit Zeichenart (`n` braucht bei Zahlen eine eigene Regel)
@@ -140,6 +148,10 @@ enum Dest<'ctx> {
     Date(PointerValue<'ctx>),
     /// Slot, der das String-Handle hält
     Str(PointerValue<'ctx>),
+    /// Bytefeld fester Länge (FR-014): Speicherplatz und Länge in Bytes
+    Bytes(PointerValue<'ctx>, usize),
+    /// Slot, der das `xstring`-Handle hält (FR-014)
+    XStr(PointerValue<'ctx>),
 }
 
 /// Signatur einer FORM: LLVM-Funktion und (Typ, CHANGING) je Parameter.
@@ -287,6 +299,15 @@ struct Rt<'ctx> {
     str_contains_any: FunctionValue<'ctx>,
     str_contains_only: FunctionValue<'ctx>,
     str_length: FunctionValue<'ctx>,
+    // Bytetypen (FR-014): Bytefelder und xstring
+    bytes_move: FunctionValue<'ctx>,
+    bytes_cmp: FunctionValue<'ctx>,
+    bytes_is_zero: FunctionValue<'ctx>,
+    bytes_write: FunctionValue<'ctx>,
+    xstr_new: FunctionValue<'ctx>,
+    xstr_len: FunctionValue<'ctx>,
+    xstr_data: FunctionValue<'ctx>,
+    xstr_write: FunctionValue<'ctx>,
     str_slice: FunctionValue<'ctx>,
     screen_sy: FunctionValue<'ctx>,
     /// Anzahl der Kommandozeilenargumente (`SY-ARGC`), `abap_rt_sy_argc() -> i32`
@@ -448,7 +469,7 @@ impl<'ctx> Codegen<'ctx> {
 
         let f = |name: &str, ty| module.add_function(name, ty, Some(Linkage::External));
         let rt = Rt {
-            write_int: f("abap_rt_write_int", void.fn_type(&[i32t.into()], false)),
+            write_int: f("abap_rt_write_int", void.fn_type(&[i64t.into()], false)),
             dec_unpack: f(
                 "abap_rt_dec_unpack",
                 ptrt.fn_type(&[ptrt.into(), i64t.into(), i64t.into()], false),
@@ -457,7 +478,7 @@ impl<'ctx> Codegen<'ctx> {
                 "abap_rt_dec_pack",
                 void.fn_type(&[ptrt.into(), ptrt.into(), i64t.into(), i64t.into()], false),
             ),
-            dec_from_int: f("abap_rt_dec_from_int", ptrt.fn_type(&[i32t.into()], false)),
+            dec_from_int: f("abap_rt_dec_from_int", ptrt.fn_type(&[i64t.into()], false)),
             dec_add: f(
                 "abap_rt_dec_add",
                 ptrt.fn_type(&[ptrt.into(), ptrt.into()], false),
@@ -486,7 +507,7 @@ impl<'ctx> Codegen<'ctx> {
                 "abap_rt_dec_cmp",
                 i32t.fn_type(&[ptrt.into(), ptrt.into()], false),
             ),
-            dec_to_int: f("abap_rt_dec_to_int", i32t.fn_type(&[ptrt.into()], false)),
+            dec_to_int: f("abap_rt_dec_to_int", i64t.fn_type(&[ptrt.into()], false)),
             dec_write: f(
                 "abap_rt_dec_write",
                 void.fn_type(&[ptrt.into(), i64t.into()], false),
@@ -521,11 +542,11 @@ impl<'ctx> Codegen<'ctx> {
             ),
             int_to_chars: f(
                 "abap_rt_int_to_chars",
-                void.fn_type(&[ptrt.into(), i64t.into(), i32t.into()], false),
+                void.fn_type(&[ptrt.into(), i64t.into(), i64t.into()], false),
             ),
             int_to_num: f(
                 "abap_rt_int_to_num",
-                void.fn_type(&[ptrt.into(), i64t.into(), i32t.into()], false),
+                void.fn_type(&[ptrt.into(), i64t.into(), i64t.into()], false),
             ),
             chars_cmp: f(
                 "abap_rt_chars_cmp",
@@ -551,7 +572,7 @@ impl<'ctx> Codegen<'ctx> {
                 "abap_rt_str_cmp",
                 i32t.fn_type(&[ptrt.into(), ptrt.into()], false),
             ),
-            int_to_str: f("abap_rt_int_to_str", ptrt.fn_type(&[i32t.into()], false)),
+            int_to_str: f("abap_rt_int_to_str", ptrt.fn_type(&[i64t.into()], false)),
             table_new: f("abap_rt_table_new", ptrt.fn_type(&[i64t.into()], false)),
             table_append: f(
                 "abap_rt_table_append",
@@ -634,7 +655,7 @@ impl<'ctx> Codegen<'ctx> {
             ),
             dyn_store_int: f(
                 "abap_rt_dyn_store_int",
-                void.fn_type(&[ptrt.into(), ptrt.into(), i32t.into()], false),
+                void.fn_type(&[ptrt.into(), ptrt.into(), i64t.into()], false),
             ),
             dyn_store_dec: f(
                 "abap_rt_dyn_store_dec",
@@ -761,6 +782,29 @@ impl<'ctx> Codegen<'ctx> {
                 i32t.fn_type(&[ptrt.into(), ptrt.into()], false),
             ),
             str_length: f("abap_rt_str_length", i64t.fn_type(&[ptrt.into()], false)),
+            bytes_move: f(
+                "abap_rt_bytes_move",
+                void.fn_type(&[ptrt.into(), i64t.into(), ptrt.into(), i64t.into()], false),
+            ),
+            bytes_cmp: f(
+                "abap_rt_bytes_cmp",
+                i32t.fn_type(&[ptrt.into(), i64t.into(), ptrt.into(), i64t.into()], false),
+            ),
+            bytes_is_zero: f(
+                "abap_rt_bytes_is_zero",
+                i32t.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
+            bytes_write: f(
+                "abap_rt_bytes_write",
+                void.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
+            xstr_new: f(
+                "abap_rt_xstr_new",
+                ptrt.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
+            xstr_len: f("abap_rt_xstr_len", i64t.fn_type(&[ptrt.into()], false)),
+            xstr_data: f("abap_rt_xstr_data", ptrt.fn_type(&[ptrt.into()], false)),
+            xstr_write: f("abap_rt_xstr_write", void.fn_type(&[ptrt.into()], false)),
             str_slice: f(
                 "abap_rt_str_slice",
                 ptrt.fn_type(&[ptrt.into(), i32t.into(), i32t.into()], false),

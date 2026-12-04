@@ -32,6 +32,8 @@ pub enum AbapType {
     /// Gepackte Dezimalzahl: Ziffernzahl (LENG, einschließlich Nachkommastellen) und Nachkommastellen. Die Ziffernzahl
     /// ist die physische Länge (FR-031, Entscheidung A).
     Dec { digits: usize, scale: usize },
+    /// Bytefeld fester Länge in Bytes (DDIC RAW, FR-014 Stufe 2). In der flachen Struktur zählt ein Byte wie ein Zeichen.
+    Raw(usize),
     /// Zeichenkette variabler Länge (STRG). Keine feste Größe: das Einpassen kürzt nicht (FR-031, Festlegung 5).
     Str,
     /// Flache Struktur mit Layout in Zeichen
@@ -60,6 +62,7 @@ impl AbapType {
             AbapType::Int4 => "INT4".into(),
             AbapType::Int8 => "INT8".into(),
             AbapType::Dec { digits, scale } => format!("DEC({digits}, {scale})"),
+            AbapType::Raw(n) => format!("RAW({n})"),
             AbapType::Str => "STRING".into(),
             AbapType::Struct(l) => format!("STRUCTURE ({} characters)", l.width()),
             AbapType::Table(row) => format!("TABLE OF {}", row.describe()),
@@ -76,6 +79,7 @@ impl AbapType {
             AbapType::Time => Some(6),
             AbapType::Int4 => Some(INT4_DIGITS),
             AbapType::Dec { digits, .. } => Some(*digits),
+            AbapType::Raw(n) => Some(*n),
             AbapType::Struct(l) => Some(l.width()),
             _ => None,
         }
@@ -92,6 +96,8 @@ impl AbapType {
             AbapType::Time => Ok(Value::Text("000000".into())),
             AbapType::Int1 | AbapType::Int2 | AbapType::Int4 | AbapType::Int8 => Ok(Value::Int(0)),
             AbapType::Str => Ok(Value::Text(String::new())),
+            // Ein Nullbyte je Zeichen des Textes (U+0000), wie die flache Struktur sie zählt.
+            AbapType::Raw(n) => Ok(Value::Text("\u{0}".repeat(*n))),
             AbapType::Struct(l) => Ok(Value::Text(l.initial_text()?)),
             AbapType::Dec { .. } | AbapType::Table(_) => {
                 Err(unsupported(self, "its initial value is not defined yet"))

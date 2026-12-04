@@ -1,0 +1,5 @@
+REPORT zt.
+DATA x2 TYPE x LENGTH 2.
+START-OF-SELECTION.
+  x2 = X'ABC'.
+  WRITE / x2.

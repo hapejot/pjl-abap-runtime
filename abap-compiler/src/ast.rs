@@ -8,6 +8,8 @@ pub enum Expr {
     Int(i64),
     /// Zeichenkettenliteral (Inhalt ohne Anführungszeichen); Länge in Zeichen
     Lit(String),
+    /// Byteliteral `X'...'` (FR-014): die Bytes in der Reihenfolge des Textes
+    Bytes(Vec<u8>),
     Var(String),
     /// Attribut eines Objekts: `obj->attr` (auch `me->attr`)
     Attr {
@@ -33,6 +35,8 @@ pub enum Expr {
     },
     Bool(Box<Cond>),
     StrLen(Box<Expr>),
+    /// `xstrlen( x )`: Länge in Bytes (FR-014)
+    XStrLen(Box<Expr>),
     DynamicSlice {
         name: String,
         off: Box<Expr>,
@@ -185,6 +189,19 @@ pub fn literal_content(text: &str) -> Option<String> {
 
     let inner = text.get(1..text.len().checked_sub(1)?)?;
     Some(inner.replace(&format!("{quote}{quote}"), &quote.to_string()))
+}
+
+/// Bytes aus dem Text eines Byteliterals: Hexziffern in Paaren, Groß- und Kleinbuchstaben. Leerer Text ist ein
+/// leeres Byteliteral. Ungerade Anzahl oder andere Zeichen ergeben `None`.
+pub fn parse_hex_bytes(digits: &str) -> Option<Vec<u8>> {
+    if !digits.len().is_multiple_of(2) || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    digits
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
 }
 
 fn parse_template(text: &str, line: usize) -> Result<Expr, CompileError> {
@@ -714,6 +731,23 @@ impl Parser<'_> {
                 None => err(self.line, format!("invalid literal: {}", t.text)),
             },
             Kind::Template => parse_template(&t.text, self.line),
+            // Byteliteral `X'FF01'`: das Wort X und das Literal stehen direkt nebeneinander (FR-014)
+            Kind::Word
+                if t.text.eq_ignore_ascii_case("x")
+                    && matches!(self.peek(), Some(n) if n.kind == Kind::Literal
+                        && n.line == t.line && n.col == t.col + 1) =>
+            {
+                let literal = self.peek().cloned().unwrap();
+                self.pos += 1;
+                let digits = literal_content(&literal.text).unwrap_or_default();
+                match parse_hex_bytes(&digits) {
+                    Some(bytes) => Ok(Expr::Bytes(bytes)),
+                    None => err(
+                        self.line,
+                        format!("invalid byte literal: X'{digits}' (hex digits in pairs)"),
+                    ),
+                }
+            }
             Kind::Word if t.text.chars().all(|c| c.is_ascii_digit()) => t
                 .text
                 .parse::<i64>()
@@ -844,6 +878,15 @@ impl Parser<'_> {
                     }
                     self.pos += 1;
                     return Ok(Expr::StrLen(Box::new(value)));
+                }
+                // xstrlen( ): Länge eines Bytefelds oder xstring in Bytes (FR-014)
+                if t.is_word("xstrlen") {
+                    let value = self.concat()?;
+                    if !matches!(self.peek(), Some(token) if token.is_punct(")")) {
+                        return err(self.line, "xstrlen: ')' expected");
+                    }
+                    self.pos += 1;
+                    return Ok(Expr::XStrLen(Box::new(value)));
                 }
                 let (mut args, receiving) = self.arg_list(true)?;
                 if receiving.is_some() {

@@ -639,7 +639,9 @@ pub unsafe extern "C" fn abap_rt_dyn_write(data: *const u8, tag: *const u8) {
             let field = crate::date::date_output_field(&units);
             crate::out(String::from_utf16_lossy(&field).as_bytes());
         }
-        TypeDesc::Int4 => crate::abap_rt_write_int(std::ptr::read_unaligned(data as *const i32)),
+        TypeDesc::Int4 => {
+            crate::abap_rt_write_int(i64::from(std::ptr::read_unaligned(data as *const i32)))
+        }
         TypeDesc::Dec { scale, .. } => {
             let bytes = std::slice::from_raw_parts(data, desc.size);
             match Dec::unpack(bytes, *scale) {
@@ -815,7 +817,7 @@ pub unsafe extern "C" fn abap_rt_dyn_to_dec(data: *const u8, tag: *const u8) -> 
 /// # Safety
 /// `data` zeigt auf das Datenobjekt zum Tag (siehe `runtime_tag`).
 #[no_mangle]
-pub unsafe extern "C" fn abap_rt_dyn_store_int(data: *mut u8, tag: *const u8, value: i32) {
+pub unsafe extern "C" fn abap_rt_dyn_store_int(data: *mut u8, tag: *const u8, value: i64) {
     store(data, tag, &dyn_convert::Value::Int(value));
 }
 

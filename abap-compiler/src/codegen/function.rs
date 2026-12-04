@@ -598,6 +598,7 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Char(n, CharKind::T) => (AbapKind::Time, n),
             Ty::Date => (AbapKind::Date, DATE_LEN),
             Ty::Int => (AbapKind::Int, 0),
+            Ty::IntN(w) => (AbapKind::Other(w.abap_name().to_lowercase()), 0),
             Ty::Struct(_) => (AbapKind::Struct, 0),
             Ty::Str => (AbapKind::Other("string".to_string()), 0),
             Ty::Packed { .. } => (AbapKind::Other("p".to_string()), 0),

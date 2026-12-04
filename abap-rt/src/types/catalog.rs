@@ -215,6 +215,7 @@ fn from_ddic(name: &str, ty: &DdicType) -> Result<AbapType, TypeError> {
             scale: *scale,
         },
         DdicType::Str => AbapType::Str,
+        DdicType::Raw(n) => AbapType::Raw(*n),
         DdicType::Unsupported(reason) => {
             return Err(TypeError::Unsupported {
                 name: name.into(),
@@ -272,6 +273,22 @@ mod tests {
         assert_eq!(catalog.resolve("ze_txt").unwrap(), AbapType::Char(20));
         assert_eq!(catalog.resolve("ze_zahl").unwrap(), AbapType::Int4);
         assert_eq!(catalog.resolve("ze_dat").unwrap(), AbapType::Date);
+    }
+
+    #[test]
+    fn raw_element_resolves_to_bytes_with_its_length() {
+        let catalog = TypeCatalog::new(FakeSource::new(vec![(
+            "ze_guid",
+            element(DdicType::Raw(16)),
+        )]));
+        let ty = catalog.resolve("ze_guid").unwrap();
+        assert_eq!(ty, AbapType::Raw(16));
+        assert_eq!(ty.char_len(), Some(16));
+        assert_eq!(
+            ty.initial().unwrap(),
+            crate::types::Value::Text("\u{0}".repeat(16))
+        );
+        assert_eq!(ty.describe(), "RAW(16)");
     }
 
     #[test]

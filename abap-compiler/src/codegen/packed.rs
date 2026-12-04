@@ -77,7 +77,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Prüfung auf Initialwert (Null).
     pub(super) fn packed_is_zero(&self, v: Val<'ctx>, line: usize) -> CResult<IntValue<'ctx>> {
-        self.packed_compare(IntPredicate::EQ, v, Val::Int(self.i32t.const_zero()), line)
+        self.packed_compare(IntPredicate::EQ, v, Val::Int(self.i64t.const_zero()), line)
     }
 
     /// Schreibt eine Zahl in ein gepacktes Feld. Nachkommastellen werden abgeschnitten, Überlauf bricht ab.
@@ -107,7 +107,9 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// DEC -> ganze Zahl (Nachkommastellen fallen weg).
-    pub(super) fn dec_to_i32(&self, h: PointerValue<'ctx>) -> CResult<IntValue<'ctx>> {
+    /// Ganzzahl aus einer Dezimalzahl (Nachkommastellen fallen weg). Ergebnis i64; die Bereichsprüfung des Ziels
+    /// folgt beim Speichern.
+    pub(super) fn dec_to_int64(&self, h: PointerValue<'ctx>) -> CResult<IntValue<'ctx>> {
         self.call_int(self.rt.dec_to_int, &[h.into()])
     }
 }

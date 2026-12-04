@@ -1,6 +1,10 @@
 # FR-014: Bytetypen RAW, RAWSTRING, XSTRING
 
-Status: offen
+Status: Stufe 1 umgesetzt (Programm: `x LENGTH n`, `xstring`, Literal `X'…'`, Zuweisung, Vergleich, `IS INITIAL`,
+`CLEAR`, `WRITE` als Hex, `xstrlen( )`). Stufe 2: DDIC-Typ `RAW n` als Datenelement umgesetzt (Beleg: GUID_16 auf h20,
+`DATATYPE RAW`, `LENG` in Bytes). Festlegungen in `doc/sprache.md`, Abschnitt 5z-2. Offen: DDIC-Typen `RAWSTRING` und
+`XSTRING` (auf h20 nicht belegt), RAW als Remote-Parameter (FR-023), Konvertierung Zeichen ↔ Bytes, Datenbankabbildung.
+Belege: `m61_*`, `m61d_ddic_raw`.
 Beispiel: keines direkt. Aus FR-007 (abgewiesene Typen).
 Stelle im Compiler: `abap-compiler/src/lower/ir.rs` (kein Bytetyp), `abap-compiler/src/ddic.rs` (Abweisung),
 `abap-compiler/src/codegen/layout.rs`, `abap-rt/src/` (Zeichenketten), `abap-compiler/src/lower/sql.rs` (DB-Abbildung).

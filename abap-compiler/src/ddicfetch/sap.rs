@@ -18,7 +18,8 @@ use fugrgen::Richtung;
 use librfc_rust::{Connection, ParameterDeclaration, ParameterDirection, Value};
 
 use super::{
-    DomaQuelle, DtelQuelle, FunktionQuelle, Metadaten, ParamQuelle, TablQuelle, TtypQuelle,
+    bedingung_zeilen, DomaQuelle, DtelQuelle, FunktionQuelle, Metadaten, ParamQuelle, TablQuelle,
+    TtypQuelle,
 };
 
 /// Verbindung zur Destination. Alle Zugriffe sind lesend.
@@ -105,10 +106,15 @@ impl SapSource {
             .iter()
             .map(|n| serde_json::json!({ "FIELDNAME": n }))
             .collect();
+        // Die Bedingung geht in Zeilen von höchstens 72 Zeichen (OPTIONS-TEXT), siehe `bedingung_zeilen`
+        let optionen: Vec<serde_json::Value> = bedingung_zeilen(bedingung)?
+            .into_iter()
+            .map(|zeile| serde_json::json!({ "TEXT": zeile }))
+            .collect();
         f.set_parameters(&serde_json::json!({
             "QUERY_TABLE": tabelle,
             "ROWCOUNT": 2,
-            "OPTIONS": [{ "TEXT": bedingung }],
+            "OPTIONS": optionen,
             "FIELDS": feld_liste,
         }))
         .map_err(|e| self.fehler(&format!("RFC_READ_TABLE {tabelle}"), e))?;
