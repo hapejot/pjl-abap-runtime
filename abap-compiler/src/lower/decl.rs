@@ -1741,7 +1741,11 @@ fn packed_elem(toks: &[Token], line: usize) -> Result<Elem, CompileError> {
 fn system_field_type(name: &str) -> Option<Ty> {
     match name {
         "sy-subrc" | "sy-tabix" | "sy-index" | "sy-dbcnt" | "sy-cucol" | "sy-curow"
-        | "sy-fdpos" | "sy-tfill" | "sy-loopc" | "sy-stepl" => Some(Ty::Int),
+        | "sy-fdpos" | "sy-tfill" | "sy-loopc" | "sy-stepl" | "sy-argc" => Some(Ty::Int),
+        "sy-arg0" | "sy-arg1" | "sy-arg2" | "sy-arg3" | "sy-arg4" | "sy-arg5" | "sy-arg6"
+        | "sy-arg7" | "sy-arg8" | "sy-arg9" => {
+            Some(Ty::Char(abap_rt::args::SY_ARG_LENGTH, CharKind::C))
+        }
         "sy-repid" => Some(Ty::Char(40, CharKind::C)),
         "sy-uname" => Some(Ty::Char(12, CharKind::C)),
         "sy-ucomm" => Some(Ty::Char(crate::dynpro::UCOMM_LENGTH, CharKind::C)),

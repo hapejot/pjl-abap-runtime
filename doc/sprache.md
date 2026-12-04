@@ -1448,6 +1448,26 @@ Beschreibung entstehen zur Laufzeit) und fangbare Ausnahme bei unbekanntem Namen
 | `p` in `DATA` und `TYPES` (D26) | `p`, `p LENGTH n`, `p DECIMALS d` und `p LENGTH n DECIMALS d` sind gepackte Zahlen. Länge in Bytes (1 bis 16, Standard 8), Stellen `2 · Länge − 1`, Nachkommastellen höchstens so viele wie Stellen (Standard 0). Vorher wurde `p` als `i` übersetzt. Text an ein gepacktes Feld ist weiter ein Übersetzungsfehler. | ABAP-Standard für `p` und die Stellenregel des DDIC-Typs DEC; Fall `m54_create_data_packed_decl`. |
 | Mehrere Feldsymbole ohne Typ (D25) | Eine Anweisung darf mehrere Feldsymbole ohne Typ enthalten (vorher Übersetzungsfehler „multiple dynamic field symbols“). Der Typ wird eines nach dem anderen festgelegt, das Ziel einer Zuweisung zuletzt. Der Code wächst mit dem Produkt der Typzahlen. | Festlegung (FR-032, Stufe 2, Teil 4). Fall `m54_create_data_dref` (`x = dref->a * dref->a`, `<r>-a = <r>-a + 1`). |
 
+## 5y. Kommandozeilenargumente (`SY-ARGC`, `SY-ARG0` bis `SY-ARG9`)
+
+- `SY-ARGC` (`TYPE i`) ist die Anzahl der Argumente nach dem Programmnamen. Ohne Argumente ist es 0.
+- `SY-ARG0` bis `SY-ARG9` (`TYPE c LENGTH 255`) enthalten das Argument mit der Nummer 0 bis 9. Argument 0 ist das
+  erste Argument nach dem Programmnamen. Fehlt ein Argument, ist das Feld leer (Leerzeichen).
+- Ein Argument, das länger als 255 Zeichen ist, wird abgeschnitten. Mit mehr als zehn Argumenten zählt `SY-ARGC` alle,
+  die Felder erreichen nur die ersten zehn.
+- Die Argumente werden als UTF-16 übergeben, eine Einheit je Zeichen. Ungültige Bytes im Betriebssystem ersetzt die
+  Laufzeit.
+- Der Prolog von `main` füllt die Felder, bevor das Programm läuft (`abap_rt::args`).
+
+| Fall | Erwartung | Beleg |
+|------|-----------|-------|
+| Ohne Argumente | `SY-ARGC` 0, `SY-ARG0` und `SY-ARG9` leer | `m55_sy_args_default` |
+| Werte mit Argumenten | Wert, abgeschnitten und aufgefüllt, Umlaute | Unit-Tests in `abap-rt/src/args.rs` |
+
+**Festlegung des Projekts**: Die Felder `SY-ARGC` und `SY-ARG0` bis `SY-ARG9` gibt es im SAP-Standard nicht in dieser
+Form. Die Namen und die Länge sind eine Vorgabe des Projekts. Die Zuordnung (Argument 0 ist das erste Argument nach dem
+Programmnamen) ist eine Festlegung und nicht aus dem Standard belegt.
+
 ## 6. Ausgabe
 
 - `WRITE` schreibt Felder hintereinander auf dieselbe Zeile. `/` beginnt eine neue Zeile

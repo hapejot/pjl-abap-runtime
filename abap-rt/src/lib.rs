@@ -6,6 +6,7 @@
 //! Zeichenfelder (`TYPE c`) sind Puffer fester Länge, der Compiler kennt die Länge.
 //! Strings (`TYPE string`) sind Handles auf `RtStr`. Sie werden nicht freigegeben (kein GC).
 
+pub mod args;
 pub mod convexit;
 pub mod date;
 pub mod ddic;

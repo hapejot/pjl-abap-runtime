@@ -289,6 +289,10 @@ struct Rt<'ctx> {
     str_length: FunctionValue<'ctx>,
     str_slice: FunctionValue<'ctx>,
     screen_sy: FunctionValue<'ctx>,
+    /// Anzahl der Kommandozeilenargumente (`SY-ARGC`), `abap_rt_sy_argc() -> i32`
+    sy_argc: FunctionValue<'ctx>,
+    /// Ein Argument in ein Feld (`SY-ARGn`), `abap_rt_sy_arg(index, ziel, len)`
+    sy_arg: FunctionValue<'ctx>,
     screen_begin: FunctionValue<'ctx>,
     screen_text: FunctionValue<'ctx>,
     screen_field: FunctionValue<'ctx>,
@@ -766,6 +770,12 @@ impl<'ctx> Codegen<'ctx> {
                 "abap_rt_screen_sy",
                 void.fn_type(&[ptrt.into(), i64t.into(), ptrt.into(), i64t.into()], false),
             ),
+            // Kommandozeilenargumente (SY-ARGC, SY-ARG0 bis SY-ARG9), Prolog von `main`
+            sy_argc: f("abap_rt_sy_argc", i32t.fn_type(&[], false)),
+            sy_arg: f(
+                "abap_rt_sy_arg",
+                void.fn_type(&[i32t.into(), ptrt.into(), i64t.into()], false),
+            ),
             screen_begin: f(
                 "abap_rt_screen_begin",
                 void.fn_type(
@@ -1103,6 +1113,26 @@ impl<'ctx> Codegen<'ctx> {
     /// Typtabelle des Projekts (FR-030, Stufe 3a): konstante Bytes im Datensegment, beim Start an die Laufzeit übergeben.
     /// Ohne Typtabelle entsteht nichts. Die Laufzeit meldet eine ungültige Tabelle selbst auf stderr; der Rückgabewert
     /// wird hier nicht ausgewertet, weil keine ABAP-Anweisung die Tabelle nutzt.
+    /// Prolog: `SY-ARGC` und `SY-ARG0` bis `SY-ARG9` aus den Kommandozeilenargumenten (`doc/sprache.md`, 5y).
+    fn emit_sy_args(&self) -> CResult<()> {
+        let argc = self.call_int(self.rt.sy_argc, &[])?;
+        let slot = self.sy_slot("sy-argc")?;
+        llvm(self.builder.build_store(slot, argc))?;
+        for index in 0..abap_rt::args::SY_ARG_COUNT {
+            let slot = self.sy_slot(&format!("sy-arg{index}"))?;
+            let index = self.i32t.const_int(index as u64, false);
+            self.call_void(
+                self.rt.sy_arg,
+                &[
+                    index.into(),
+                    slot.into(),
+                    self.len(abap_rt::args::SY_ARG_LENGTH).into(),
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
     fn emit_type_table(&self, ir: &Ir) -> CResult<()> {
         let Some(table) = &ir.type_table else {
             return Ok(());
@@ -1293,6 +1323,8 @@ impl<'ctx> Codegen<'ctx> {
         self.alloca.position_at_end(entry);
         // SY-Felder für Dynpros: Programmvariablen, die der Prolog der Laufzeit meldet (Spec 8.2)
         // SY-SUBRC und SY-DBCNT setzt die Laufzeit nach SQL-Anweisungen (Startwert 0)
+        // Kommandozeilenargumente: SY-ARGC und SY-ARG0 bis SY-ARG9 (`abap_rt::args`, `doc/sprache.md` 5y)
+        let arg = Ty::Char(abap_rt::args::SY_ARG_LENGTH, CharKind::C);
         for (name, ty) in [
             ("sy-ucomm", Ty::Char(UCOMM_LENGTH, CharKind::C)),
             ("sy-dynnr", Ty::Char(4, CharKind::C)),
@@ -1301,6 +1333,17 @@ impl<'ctx> Codegen<'ctx> {
             // Tabellenkontrolle (FR-017): Zeilen sichtbar und Schleifenindex
             ("sy-loopc", Ty::Int),
             ("sy-stepl", Ty::Int),
+            ("sy-argc", Ty::Int),
+            ("sy-arg0", arg),
+            ("sy-arg1", arg),
+            ("sy-arg2", arg),
+            ("sy-arg3", arg),
+            ("sy-arg4", arg),
+            ("sy-arg5", arg),
+            ("sy-arg6", arg),
+            ("sy-arg7", arg),
+            ("sy-arg8", arg),
+            ("sy-arg9", arg),
         ] {
             let slot = self.global_slot(name, ty);
             self.pending_init.push((slot, ty));
@@ -1362,6 +1405,7 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_program_types(&ir.program_types)?;
         self.emit_type_table(ir)?;
         self.emit_pending_values()?;
+        self.emit_sy_args()?;
         if let Some(file) = &ir.screens {
             self.emit_screen_prolog(file, ir)?;
         }
