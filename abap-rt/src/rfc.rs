@@ -33,6 +33,23 @@ pub const KIND_INT: i64 = 5;
 pub const KIND_STRUCT: i64 = 6;
 /// Art: interne Tabelle (TABLES) mit Zeilen aus CHAR-Komponenten
 pub const KIND_TABLE: i64 = 7;
+/// Art: INT1 (1 Byte, vorzeichenlos). Im Speicher binär, bei der Übergabe als Dezimaltext.
+pub const KIND_INT1: i64 = 11;
+/// Art: INT2 (2 Byte). Im Speicher binär, bei der Übergabe als Dezimaltext.
+pub const KIND_INT2: i64 = 12;
+/// Art: INT8 (8 Byte). Im Speicher binär, bei der Übergabe als Dezimaltext.
+pub const KIND_INT8: i64 = 13;
+
+/// Größe in Bytes einer Ganzzahl je Art (`KIND_INT`, `KIND_INT1`, `KIND_INT2`, `KIND_INT8`), sonst 0.
+pub fn int_size_of_kind(kind: i64) -> usize {
+    match kind {
+        KIND_INT => 4,
+        KIND_INT1 => 1,
+        KIND_INT2 => 2,
+        KIND_INT8 => 8,
+        _ => 0,
+    }
+}
 
 /// Richtung: EXPORTING des Aufrufers, der Wert geht an den Baustein
 pub const DIR_TO_FUNCTION: i64 = 0;
@@ -78,6 +95,85 @@ pub struct FieldSpec {
     pub offset: usize,
     pub len: usize,
     pub numeric: bool,
+    /// Größe einer Ganzzahl im ABAP-Speicher in Bytes (1, 2, 4, 8). 0 für Zeichenarten. Eine Ganzzahl liegt binär im
+    /// Speicher und geht bei der Übergabe als Dezimaltext an den Wrapper.
+    pub int_bytes: usize,
+}
+
+/// Ganzzahl aus Text mit Vorzeichen vorn oder hinten (`-5`, `5-`), Leerraum am Rand. `None` bei leerem oder nicht
+/// numerischem Text.
+pub fn parse_int_text(text: &str) -> Option<i128> {
+    let t = text.trim();
+    let (negative, digits) = if let Some(rest) = t.strip_suffix('-') {
+        (true, rest)
+    } else if let Some(rest) = t.strip_prefix('-') {
+        (true, rest)
+    } else {
+        (false, t.strip_prefix('+').unwrap_or(t))
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let magnitude: i128 = digits.parse().ok()?;
+    Some(if negative { -magnitude } else { magnitude })
+}
+
+/// Dezimaltext einer Ganzzahl aus ihren Bytes (little endian). INT1 ist vorzeichenlos, die anderen Größen sind mit
+/// Vorzeichen.
+pub fn int_text(bytes: &[u8]) -> String {
+    match bytes.len() {
+        1 => bytes[0].to_string(),
+        2 => i16::from_le_bytes([bytes[0], bytes[1]]).to_string(),
+        4 => i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]).to_string(),
+        8 => {
+            let mut b = [0u8; 8];
+            b.copy_from_slice(bytes);
+            i64::from_le_bytes(b).to_string()
+        }
+        _ => String::new(),
+    }
+}
+
+/// Bytes (little endian) einer Ganzzahl aus Dezimaltext. Der Wert muss in die Größe passen: INT1 0 bis 255, sonst
+/// Vorzeichen wie in ABAP. Ein Verstoß ist ein Fehler, der Wert wird nicht gekürzt.
+pub fn int_bytes(size: usize, text: &str) -> Result<Vec<u8>, String> {
+    let value = parse_int_text(text).ok_or_else(|| format!("value '{text}' is not an integer"))?;
+    let (name, fits) = match size {
+        1 => ("INT1", (0..=i128::from(u8::MAX)).contains(&value)),
+        2 => (
+            "INT2",
+            (i128::from(i16::MIN)..=i128::from(i16::MAX)).contains(&value),
+        ),
+        4 => (
+            "INT4",
+            (i128::from(i32::MIN)..=i128::from(i32::MAX)).contains(&value),
+        ),
+        _ => (
+            "INT8",
+            (i128::from(i64::MIN)..=i128::from(i64::MAX)).contains(&value),
+        ),
+    };
+    if !fits {
+        return Err(format!("value '{text}' does not fit into {name}"));
+    }
+    Ok(match size {
+        1 => vec![value as u8],
+        2 => (value as i16).to_le_bytes().to_vec(),
+        4 => (value as i32).to_le_bytes().to_vec(),
+        _ => (value as i64).to_le_bytes().to_vec(),
+    })
+}
+
+/// Text eines Feldes der Zeile: Ganzzahlen werden aus ihren Bytes als Dezimaltext gelesen, Zeichenarten als Zeichen.
+///
+/// # Safety
+/// `row` zeigt für das Feld auf mindestens `f.int_bytes` bzw. `2 * f.len` gültige Bytes am Versatz `f.offset`.
+pub unsafe fn field_text(row: *const u8, f: &FieldSpec) -> String {
+    if f.int_bytes > 0 {
+        int_text(std::slice::from_raw_parts(row.add(f.offset), f.int_bytes))
+    } else {
+        read_chars(row.add(f.offset), f.len)
+    }
 }
 
 /// Zeichen eines CHAR-Feldes als UTF-16-Bytes (little endian): auf `n` Zeichen gekürzt, rechts mit Leerzeichen
@@ -117,7 +213,7 @@ pub unsafe fn decode_row(
         .map(|f| {
             (
                 f.name.clone(),
-                serde_json::Value::String(read_chars(row.add(f.offset), f.len)),
+                serde_json::Value::String(field_text(row, f)),
             )
         })
         .collect()
@@ -138,7 +234,9 @@ pub fn encode_row(
             Some(other) => other.to_string(),
             None => String::new(),
         };
-        let bytes = if f.numeric {
+        let bytes = if f.int_bytes > 0 {
+            int_bytes(f.int_bytes, &text).map_err(|e| format!("component '{}': {e}", f.name))?
+        } else if f.numeric {
             num_bytes(f.len, &text).map_err(|e| format!("component '{}': {e}", f.name))?
         } else {
             chars_bytes(f.len, &text)
@@ -418,6 +516,7 @@ mod tests {
             offset,
             len,
             numeric: false,
+            int_bytes: 0,
         }
     }
 
@@ -427,7 +526,73 @@ mod tests {
             offset,
             len,
             numeric: true,
+            int_bytes: 0,
         }
+    }
+
+    fn int_field(name: &str, offset: usize, size: usize) -> FieldSpec {
+        FieldSpec {
+            name: name.to_string(),
+            offset,
+            len: 0,
+            numeric: false,
+            int_bytes: size,
+        }
+    }
+
+    #[test]
+    fn int_text_reads_the_bytes_of_each_width() {
+        assert_eq!(int_text(&[255]), "255");
+        assert_eq!(int_text(&(-2i16).to_le_bytes()), "-2");
+        assert_eq!(int_text(&i32::MIN.to_le_bytes()), "-2147483648");
+        assert_eq!(int_text(&i64::MAX.to_le_bytes()), "9223372036854775807");
+    }
+
+    #[test]
+    fn int_bytes_accepts_sap_signs_and_checks_the_range() {
+        assert_eq!(int_bytes(2, "-5").unwrap(), (-5i16).to_le_bytes().to_vec());
+        assert_eq!(
+            int_bytes(2, "32768-").unwrap(),
+            (-32768i16).to_le_bytes().to_vec()
+        );
+        assert_eq!(int_bytes(1, "255").unwrap(), vec![255]);
+        assert!(int_bytes(1, "256").unwrap_err().contains("INT1"));
+        assert!(int_bytes(1, "-1").unwrap_err().contains("INT1"));
+        assert!(int_bytes(2, "32768").unwrap_err().contains("INT2"));
+        assert!(int_bytes(8, "9223372036854775808")
+            .unwrap_err()
+            .contains("INT8"));
+        assert!(int_bytes(4, "").unwrap_err().contains("not an integer"));
+    }
+
+    #[test]
+    fn decode_and_encode_row_convert_integers_between_bytes_and_text() {
+        // Zeile: CHAR(1) an 0, INT2 an 2 (2 Byte), INT8 an 4 (8 Byte)
+        let fields = vec![field("A", 0, 1), int_field("B", 2, 2), int_field("C", 4, 8)];
+        let mut values = serde_json::Map::new();
+        values.insert("A".into(), serde_json::Value::String("x".into()));
+        values.insert("B".into(), serde_json::Value::String("-300".into()));
+        values.insert(
+            "C".into(),
+            serde_json::Value::String("9223372036854775807".into()),
+        );
+        let row = encode_row(12, &fields, &values).unwrap();
+        assert_eq!(&row[2..4], &(-300i16).to_le_bytes());
+        let back = unsafe { decode_row(row.as_ptr(), &fields) };
+        assert_eq!(back.get("B").unwrap(), "-300");
+        assert_eq!(back.get("C").unwrap(), "9223372036854775807");
+    }
+
+    #[test]
+    fn encode_row_names_the_integer_component_that_does_not_fit() {
+        let fields = vec![int_field("B", 0, 1)];
+        let mut values = serde_json::Map::new();
+        values.insert("B".into(), serde_json::Value::String("300".into()));
+        let err = encode_row(1, &fields, &values).unwrap_err();
+        assert!(
+            err.contains("component 'B'") && err.contains("INT1"),
+            "{err}"
+        );
     }
 
     /// UTF-16-Bytes eines ASCII-Textes, zum Vergleich mit `num_bytes`.

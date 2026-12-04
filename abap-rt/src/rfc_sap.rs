@@ -12,9 +12,10 @@ use librfc_rust::{Connection, Function, RfcError, Value};
 
 use crate::function::DynException;
 use crate::rfc::{
-    chars_bytes, decode_row, encode_row, outcome, read_chars, trace_line, Failure, FieldSpec,
-    Outcome, RemoteArg, DIR_CHANGING, DIR_FROM_FUNCTION, DIR_TO_FUNCTION, KIND_CHAR, KIND_DATE,
-    KIND_INT, KIND_NUM, KIND_STRUCT, KIND_TABLE, KIND_TIME,
+    chars_bytes, decode_row, encode_row, field_text, int_bytes, int_size_of_kind, outcome,
+    read_chars, trace_line, Failure, FieldSpec, Outcome, RemoteArg, DIR_CHANGING,
+    DIR_FROM_FUNCTION, DIR_TO_FUNCTION, KIND_CHAR, KIND_DATE, KIND_INT, KIND_NUM, KIND_STRUCT,
+    KIND_TABLE, KIND_TIME,
 };
 use crate::RtTable;
 
@@ -113,6 +114,7 @@ unsafe fn field_specs(arg: &RemoteArg) -> Vec<FieldSpec> {
             offset: f.offset as usize,
             len: f.len as usize,
             numeric: f.kind == KIND_NUM,
+            int_bytes: int_size_of_kind(f.kind),
         })
         .collect()
 }
@@ -128,10 +130,9 @@ unsafe fn set_inputs(function: &Function, arg: &RemoteArg, name: &str) -> Result
         }
         KIND_STRUCT => {
             let mut obj = serde_json::Map::new();
-            for field in items(arg.fields, arg.nfields) {
-                let fname = text(field.name, field.name_len).to_uppercase();
-                let value = read_chars(data.add(field.offset as usize), field.len as usize);
-                obj.insert(fname, serde_json::Value::String(value));
+            for field in field_specs(arg) {
+                let value = field_text(data, &field);
+                obj.insert(field.name, serde_json::Value::String(value));
             }
             let mut top = serde_json::Map::new();
             top.insert(name.to_string(), serde_json::Value::Object(obj));
@@ -194,9 +195,16 @@ unsafe fn read_outputs(
                     Some(other) => other.to_string(),
                     None => continue,
                 };
+                let bytes = if field.int_bytes > 0 {
+                    int_bytes(field.int_bytes, &part).map_err(|e| {
+                        Failure::Other(format!("component {} of parameter {name}: {e}", field.name))
+                    })?
+                } else {
+                    chars_bytes(field.len, &part)
+                };
                 stores.push(Store::Bytes {
                     dst: data.add(field.offset),
-                    bytes: chars_bytes(field.len, &part),
+                    bytes,
                 });
             }
             Ok(stores)

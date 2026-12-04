@@ -598,7 +598,9 @@ impl<'ctx> Codegen<'ctx> {
             Ty::Char(n, CharKind::T) => (AbapKind::Time, n),
             Ty::Date => (AbapKind::Date, DATE_LEN),
             Ty::Int => (AbapKind::Int, 0),
-            Ty::IntN(w) => (AbapKind::Other(w.abap_name().to_lowercase()), 0),
+            Ty::IntN(crate::lower::IntWidth::I1) => (AbapKind::Int1, 0),
+            Ty::IntN(crate::lower::IntWidth::I2) => (AbapKind::Int2, 0),
+            Ty::IntN(crate::lower::IntWidth::I8) => (AbapKind::Int8, 0),
             Ty::Struct(_) => (AbapKind::Struct, 0),
             Ty::Str => (AbapKind::Other("string".to_string()), 0),
             Ty::Packed { .. } => (AbapKind::Other("p".to_string()), 0),
@@ -618,6 +620,9 @@ impl<'ctx> Codegen<'ctx> {
             AbapKind::Int => 5,
             AbapKind::Struct => 6,
             AbapKind::Table => 7,
+            AbapKind::Int1 => 11,
+            AbapKind::Int2 => 12,
+            AbapKind::Int8 => 13,
             AbapKind::Other(_) => 0,
         }
     }
@@ -737,10 +742,20 @@ impl<'ctx> Codegen<'ctx> {
                 let components = fields
                     .into_iter()
                     .map(|f| {
-                        let kind = if f.numeric {
-                            crate::rfc::AbapKind::Num
-                        } else {
-                            crate::rfc::AbapKind::Char
+                        // Ganzzahlen behalten die Art der lokalen Komponente: die Laufzeit wandelt sie um.
+                        let local_kind = local
+                            .iter()
+                            .find(|l| l.name == f.name)
+                            .map(|l| l.kind.clone());
+                        let kind = match local_kind {
+                            Some(
+                                k @ (crate::rfc::AbapKind::Int
+                                | crate::rfc::AbapKind::Int1
+                                | crate::rfc::AbapKind::Int2
+                                | crate::rfc::AbapKind::Int8),
+                            ) => k,
+                            _ if f.numeric => crate::rfc::AbapKind::Num,
+                            _ => crate::rfc::AbapKind::Char,
                         };
                         (f.name, kind, f.len, f.offset)
                     })

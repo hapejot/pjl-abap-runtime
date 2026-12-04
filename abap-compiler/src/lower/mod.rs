@@ -678,11 +678,10 @@ fn lowered_ty(t: &AbapType) -> Option<Ty> {
         },
         AbapType::Str => Ty::Str,
         AbapType::Raw(n) => Ty::Bytes(*n),
-        AbapType::Int1
-        | AbapType::Int2
-        | AbapType::Int8
-        | AbapType::Struct(_)
-        | AbapType::Table(_) => return None,
+        AbapType::Int1 => Ty::IntN(ir::IntWidth::I1),
+        AbapType::Int2 => Ty::IntN(ir::IntWidth::I2),
+        AbapType::Int8 => Ty::IntN(ir::IntWidth::I8),
+        AbapType::Struct(_) | AbapType::Table(_) => return None,
     })
 }
 
@@ -2512,9 +2511,20 @@ INCLUDE zinc.
     }
 
     #[test]
-    fn int1_int2_and_int8_have_no_lowered_type() {
+    fn int1_int2_and_int8_lower_to_their_widths() {
+        assert_eq!(
+            super::lowered_ty(&AbapType::Int1),
+            Some(Ty::IntN(crate::lower::IntWidth::I1))
+        );
+        assert_eq!(
+            super::lowered_ty(&AbapType::Int2),
+            Some(Ty::IntN(crate::lower::IntWidth::I2))
+        );
+        assert_eq!(
+            super::lowered_ty(&AbapType::Int8),
+            Some(Ty::IntN(crate::lower::IntWidth::I8))
+        );
         for ty in [AbapType::Int1, AbapType::Int2, AbapType::Int8] {
-            assert_eq!(super::lowered_ty(&ty), None, "{}", ty.describe());
             assert_eq!(super::dynpro_of(&ty), None, "{}", ty.describe());
         }
     }

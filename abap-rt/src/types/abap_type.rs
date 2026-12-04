@@ -10,6 +10,12 @@ use super::{Layout, TypeError};
 /// INT4-Feldern (LENG 10, INTLEN 4). Eine feste Eigenschaft des eingebauten Typs, keine Angabe aus der Quelle.
 pub const INT4_DIGITS: usize = 10;
 
+/// Physische Länge von INT1, INT2 und INT8 in Stellen (FR-031, O8): die DDIC-Länge (LENG), belegt auf h20 über DD04L.
+/// INT1 hat 3 Stellen, INT2 5 Stellen, INT8 19 Stellen.
+pub const INT1_DIGITS: usize = 3;
+pub const INT2_DIGITS: usize = 5;
+pub const INT8_DIGITS: usize = 19;
+
 /// Ein aufgelöster ABAP-Typ.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AbapType {
@@ -69,15 +75,18 @@ impl AbapType {
         }
     }
 
-    /// Länge in Zeichen, also die physische Länge (FR-031, Festlegung 5): Char, Num, Date, Time, INT4 (10 Stellen),
-    /// DEC (Ziffernzahl) und flache Strukturen aus diesen Komponenten. `None` für INT1, INT2 und INT8, die noch keine
-    /// feste Länge haben (O8), für Strings (variable Länge) und für Tabellen.
+    /// Länge in Zeichen, also die physische Länge (FR-031, Festlegung 5): Char, Num, Date, Time, INT1 (3 Stellen),
+    /// INT2 (5), INT4 (10), INT8 (19), DEC (Ziffernzahl) und flache Strukturen aus diesen Komponenten. `None` für
+    /// Strings (variable Länge) und für Tabellen.
     pub fn char_len(&self) -> Option<usize> {
         match self {
             AbapType::Char(n) | AbapType::Num(n) => Some(*n),
             AbapType::Date => Some(8),
             AbapType::Time => Some(6),
+            AbapType::Int1 => Some(INT1_DIGITS),
+            AbapType::Int2 => Some(INT2_DIGITS),
             AbapType::Int4 => Some(INT4_DIGITS),
+            AbapType::Int8 => Some(INT8_DIGITS),
             AbapType::Dec { digits, .. } => Some(*digits),
             AbapType::Raw(n) => Some(*n),
             AbapType::Struct(l) => Some(l.width()),
@@ -196,10 +205,11 @@ mod tests {
     }
 
     #[test]
-    fn int1_int2_int8_have_no_fixed_length_in_characters_yet() {
-        assert_eq!(AbapType::Int1.char_len(), None);
-        assert_eq!(AbapType::Int2.char_len(), None);
-        assert_eq!(AbapType::Int8.char_len(), None);
+    fn integer_lengths_are_the_measured_ddic_lengths() {
+        // Belegt auf h20 (DD04L): INT1 LENG 3, INT2 LENG 5, INT8 LENG 19.
+        assert_eq!(AbapType::Int1.char_len(), Some(3));
+        assert_eq!(AbapType::Int2.char_len(), Some(5));
+        assert_eq!(AbapType::Int8.char_len(), Some(19));
     }
 
     #[test]

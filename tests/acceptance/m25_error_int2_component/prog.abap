@@ -1,4 +1,0 @@
-REPORT ztest.
-DATA ls TYPE zs2.
-START-OF-SELECTION.
-  WRITE / 'x'.

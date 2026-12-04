@@ -27,8 +27,7 @@ pub struct Layout {
 
 impl Layout {
     /// Berechnet das Layout aus den Komponenten in Reihenfolge. Eine Komponente ohne Länge in Zeichen (Tabelle,
-    /// String) ergibt `TypeError::NotFlat` mit ihrem Namen. INT1, INT2 und INT8 ohne festgelegte Länge ergeben
-    /// `TypeError::Unsupported`.
+    /// String) ergibt `TypeError::NotFlat` mit ihrem Namen.
     pub fn from_fields(fields: Vec<(String, AbapType)>) -> Result<Layout, TypeError> {
         let mut out = Vec::with_capacity(fields.len());
         let mut offset = 0;
@@ -86,19 +85,9 @@ impl Layout {
     }
 }
 
-/// Fehler für eine Komponente ohne Länge in Zeichen. Tabellen und Strings sind nicht flach (`NotFlat`). Die
-/// Ganzzahlen INT1, INT2 und INT8 haben noch keine festgelegte Länge (FR-031, O8) und sind deshalb `Unsupported`.
-fn no_length(component: String, ty: &AbapType) -> TypeError {
-    match ty {
-        AbapType::Int1 | AbapType::Int2 | AbapType::Int8 => TypeError::Unsupported {
-            name: component,
-            reason: format!(
-                "{} has no fixed length in characters yet (FR-031, O8)",
-                ty.describe()
-            ),
-        },
-        _ => TypeError::NotFlat { component },
-    }
+/// Fehler für eine Komponente ohne Länge in Zeichen. Tabellen und Strings sind nicht flach (`NotFlat`).
+fn no_length(component: String, _ty: &AbapType) -> TypeError {
+    TypeError::NotFlat { component }
 }
 
 #[cfg(test)]
@@ -275,9 +264,18 @@ mod tests {
     }
 
     #[test]
-    fn int1_component_is_unsupported_until_its_length_is_defined() {
-        let err = Layout::from_fields(fields(&[("k", AbapType::Int1)])).unwrap_err();
-        assert!(matches!(err, TypeError::Unsupported { name, .. } if name == "k"));
+    fn integer_components_take_their_measured_length_in_the_layout() {
+        let layout = Layout::from_fields(fields(&[
+            ("a", AbapType::Int1),
+            ("b", AbapType::Int2),
+            ("c", AbapType::Int8),
+        ]))
+        .unwrap();
+        assert_eq!(layout.field("a").unwrap().width, 3);
+        assert_eq!(layout.field("b").unwrap().offset, 3);
+        assert_eq!(layout.field("b").unwrap().width, 5);
+        assert_eq!(layout.field("c").unwrap().offset, 8);
+        assert_eq!(layout.width(), 27);
     }
 
     #[test]

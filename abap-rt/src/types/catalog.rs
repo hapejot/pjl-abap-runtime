@@ -216,6 +216,9 @@ fn from_ddic(name: &str, ty: &DdicType) -> Result<AbapType, TypeError> {
         },
         DdicType::Str => AbapType::Str,
         DdicType::Raw(n) => AbapType::Raw(*n),
+        DdicType::Int1 => AbapType::Int1,
+        DdicType::Int2 => AbapType::Int2,
+        DdicType::Int8 => AbapType::Int8,
         DdicType::Unsupported(reason) => {
             return Err(TypeError::Unsupported {
                 name: name.into(),

@@ -124,8 +124,9 @@ Die Prüfung erfolgt über Unit-Tests in `abap-compiler/src/types/` (`#[cfg(test
   Die Übersetzung (`lower/mod.rs`, `preload_ddic`) nutzt es seit „Verdrahtung Übersetzung“. Das Satzlayout des
   Dateiadapters kommt seit „Verdrahtung Dateiadapter“ aus dem Katalog. Die Laufzeit (`abap-rt/src/sql/`) nutzt das Modul
   noch nicht. Die Doppelung mit `abap-rt` bleibt bis Stufe 3 bestehen (der Leser und der Katalog sind seit 2026-12-03 nur noch in `abap-rt`).
-- **O8 Stand der Feldlängen:** Die Bytes je Typ (A1) entfallen seit der Festlegung vom 2026-12-03. Offen bleiben die Längen von
-  INT1, INT2 und INT8 in Zeichen. Ein Abgleich mit der Doku des Datentyps steht aus.
+- **O8 Stand der Feldlängen:** Die Bytes je Typ (A1) entfallen seit der Festlegung vom 2026-12-03. Die Längen von
+  INT1, INT2 und INT8 in Zeichen sind die DDIC-LENG-Werte, gemessen auf `h20` über DD04L: 3, 5 und 19 Stellen. Erledigt
+  für das Layout. Das Programm kann die Typen noch nicht führen, RFC bleibt abgewiesen.
 
 ## Umsetzung nach der Messung (2026-12-03)
 

@@ -1,1 +1,0 @@
-type 'zs2-menge' is not supported: has DDIC type INT2, which is not supported yet

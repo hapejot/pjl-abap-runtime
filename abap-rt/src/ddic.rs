@@ -2,8 +2,8 @@
 //! und Tabellentypen (TTYP).
 //!
 //! Abgebildet werden `CHAR`, `NUMC`, `ACCP`, `CLNT`, `LANG`, `CUKY`, `UNIT`, `DATS`, `TIMS`, `INT4`, `STRG`,
-//! `DEC` (FR-007 Stufe 1) und `RAW` mit der Länge in Bytes (FR-014 Stufe 2). Jeder andere Typ (`INT1`, `INT2`,
-//! `INT8`, `CURR`, `QUAN`, `FLTP`, `RAWSTRING`, ...) wird als `DdicType::Unsupported` mit Grund gespeichert. Die Struktur bleibt erhalten;
+//! `DEC` (FR-007 Stufe 1), `RAW` mit der Länge in Bytes (FR-014 Stufe 2) und `INT1`, `INT2`, `INT8` mit der Länge
+//! in Stellen (FR-031, O8). Jeder andere Typ (`CURR`, `QUAN`, `FLTP`, `RAWSTRING`, ...) wird als `DdicType::Unsupported` mit Grund gespeichert. Die Struktur bleibt erhalten;
 //! der Übersetzer meldet den Fehler erst, wenn der Typ benutzt wird (mit Typ- und Feldname).
 //! `.INCLUDE` wird flach an der Stelle des Includes aufgelöst (FR-007 Stufe 2). Tabellentypen mit
 //! Zeilenart Struktur und Standardzugriff werden übernommen; andere Tabellentypen sind nicht unterstützt.
@@ -28,6 +28,12 @@ pub enum DdicType {
     Time,
     /// 4-Byte-Ganzzahl (INT4)
     Int,
+    /// 1-Byte-Ganzzahl (INT1), Länge in Stellen (LENG) 3. Belegt auf h20 (DD04L, `DATATYPE INT1`).
+    Int1,
+    /// 2-Byte-Ganzzahl (INT2), Länge in Stellen (LENG) 5. Belegt auf h20 (Datenelement LONG_LEN).
+    Int2,
+    /// 8-Byte-Ganzzahl (INT8), Länge in Stellen (LENG) 19. Belegt auf h20 (DD04L, `DATATYPE INT8`).
+    Int8,
     /// Variable Zeichenkette (STRG)
     Str,
     /// Bytefeld fester Länge (RAW): Länge in Bytes (LENG). Belegt auf h20: GUID_16 hat `DATATYPE RAW`, `LENG 000016`.
@@ -93,6 +99,9 @@ fn base_type(block: &str, datatype: &str) -> DdicType {
         "TIMS" => DdicType::Time,
         "STRG" => DdicType::Str,
         "INT4" => DdicType::Int,
+        "INT1" => DdicType::Int1,
+        "INT2" => DdicType::Int2,
+        "INT8" => DdicType::Int8,
         "RAW" => DdicType::Raw(leng),
         "DEC" => {
             // Länge in Ziffern (LENG); INTLEN ist die Bytezahl, sonst gilt LENG / 2 + 1.
@@ -536,20 +545,28 @@ mod tests {
     }
 
     #[test]
+    fn integer_types_map_to_their_ddic_lengths() {
+        // Längen in Stellen, belegt auf h20: INT1 3, INT2 5, INT8 19.
+        let d = from_files(&[
+            dtel("ZE_I1", "INT1", "000003"),
+            dtel("ZE_I2", "INT2", "000005"),
+            dtel("ZE_I8", "INT8", "000019"),
+        ]);
+        assert_eq!(
+            d.elements,
+            vec![
+                ("ze_i1".to_string(), DdicType::Int1),
+                ("ze_i2".to_string(), DdicType::Int2),
+                ("ze_i8".to_string(), DdicType::Int8),
+            ]
+        );
+    }
+
+    #[test]
     fn unsupported_basic_types_are_marked_not_mapped() {
-        // INT1 und INT2 (eigene Bytebreite und Bereich), INT8 (kein 8-Byte-Typ), FLTP (kein Gleitkomma),
-        // RAWSTRING (variable Länge, DDIC-Kürzel nicht auf h20 belegt), XSTRING (kein DDIC-Typ, nicht belegt),
-        // CURR und QUAN (Referenzfeld ist eigener Punkt).
-        for datatype in [
-            "INT1",
-            "INT2",
-            "INT8",
-            "FLTP",
-            "RAWSTRING",
-            "XSTRING",
-            "CURR",
-            "QUAN",
-        ] {
+        // FLTP (kein Gleitkomma), RAWSTRING (variable Länge, DDIC-Kürzel nicht auf h20 belegt), XSTRING (kein
+        // DDIC-Typ, nicht belegt), CURR und QUAN (Referenzfeld ist eigener Punkt).
+        for datatype in ["FLTP", "RAWSTRING", "XSTRING", "CURR", "QUAN"] {
             let d = from_files(&[dtel("ZE_X", datatype, "000010")]);
             assert_eq!(d.elements.len(), 1);
             assert!(
@@ -583,7 +600,7 @@ mod tests {
         let files = vec![
             (
                 "zdom.doma.xml".into(),
-                "<DD01V><DOMNAME>ZDOM</DOMNAME><DATATYPE>INT2</DATATYPE><LENG>000005</LENG></DD01V>".into(),
+                "<DD01V><DOMNAME>ZDOM</DOMNAME><DATATYPE>FLTP</DATATYPE><LENG>000016</LENG></DD01V>".into(),
             ),
             (
                 "zel.dtel.xml".into(),
@@ -591,7 +608,7 @@ mod tests {
             ),
         ];
         let d = from_files(&files);
-        assert!(matches!(&d.elements[0].1, DdicType::Unsupported(r) if r.contains("INT2")));
+        assert!(matches!(&d.elements[0].1, DdicType::Unsupported(r) if r.contains("FLTP")));
     }
 
     #[test]

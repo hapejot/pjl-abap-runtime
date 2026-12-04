@@ -86,7 +86,7 @@ bestimmt den Initialwert, siehe unten.
 | `INT4` | `i` | |
 | `STRG` | `string` | |
 | `DEC` | `p` mit Stellen (LENG) und Nachkommastellen (DECIMALS). Die Bytezahl folgt aus den Stellen (`packed_bytes`: Stellen / 2 + 1), nicht aus INTLEN (FR-031 Stufe 2b) | Bytes nur dort, wo Codegen, Dynpro oder Datei-Adapter einen Speicherbereich brauchen |
-| `INT1`, `INT2`, `INT8` (als DDIC-Komponente) | nicht abgebildet, Übersetzungsfehler | siehe unten. Im Programm als `TYPE int1`, `int2`, `int8` seit Abschnitt 5z |
+| `INT1`, `INT2`, `INT8` (als DDIC-Komponente) | Layout-Länge 3, 5, 19 Stellen (gemessen auf h20). Programm und RFC weiter abgewiesen | siehe unten. Im Programm als `TYPE int1`, `int2`, `int8` seit Abschnitt 5z |
 | `RAW n` (DDIC, Datenelement) | Bytefeld fester Länge, `n` Bytes (LENG). Seit Abschnitt 5z-2 (Stufe 2) als `TYPE` nutzbar, nicht als Parameter einer Remote-Schnittstelle | siehe 5z-2, Stufe 2 |
 | `CURR`, `QUAN`, `FLTP`, `RAWSTRING`, `XSTRING` (DDIC) | nicht abgebildet, Übersetzungsfehler | siehe unten. Im Programm sind `x` und `xstring` seit Abschnitt 5z-2 nutzbar |
 
@@ -1494,9 +1494,10 @@ vollständig sein, sinnvolle Erweiterungen sind gewollt.
   (`scratchpad/probe/zprobe_int_raw.abap`) ist ausstehend.
 - Ausnahmeklasse beim Überlauf: Der Laufzeitfehler ist ein Abbruch, keine ABAP-Ausnahme. Die Klasse
   `CX_SY_CONVERSION_OVERFLOW` wäre die Entsprechung im Standard. Das ist nicht umgesetzt und nicht belegt.
-- DDIC-Komponenten `INT1`, `INT2` und `INT8` (Strukturen, Tabellenzeilen, RFC) bleiben abgewiesen. Die Ursache ist, dass
-  das DDIC-Layout jeder Komponente eine Länge in Zeichen braucht, und die hat `INT1`, `INT2` und `INT8` nicht (FR-031, O8).
-  Diese Entscheidung steht aus.
+- DDIC-Komponenten `INT1`, `INT2` und `INT8` haben im Layout die Länge 3, 5 und 19 Stellen (DDIC-LENG, auf `h20` über
+  DD04L gemessen; FR-031, O8). Das Programm kann einen solchen Typ noch nicht führen, deshalb bleibt ein Feld dieses Typs
+  im Programm abgewiesen (`m25_error_int2_component`). Der Initialwert als Text ist wie bei `INT4` nicht definiert. RFC
+  übergibt diese Typen nicht (Abweisung in `rfc.rs`).
 - Die Ausgabe eines Zwischenwerts als Zeichenfeld (`n`, `c`) und die Umwandlung nach DEC nutzen die 64-Bit-Werte. Das
   ist nicht gegen SAP geprüft.
 

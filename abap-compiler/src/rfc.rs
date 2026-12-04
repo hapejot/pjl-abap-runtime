@@ -104,6 +104,12 @@ pub enum AbapKind {
     Date,
     /// `i` (INT4)
     Int,
+    /// INT1 (1 Byte, vorzeichenlos)
+    Int1,
+    /// INT2 (2 Byte)
+    Int2,
+    /// INT8 (8 Byte)
+    Int8,
     /// Struktur (Komponenten werden getrennt geprüft)
     Struct,
     /// Interne Tabelle (TABLES), Art 7 für die Laufzeit
@@ -121,6 +127,9 @@ impl AbapKind {
             AbapKind::Time => "t (TIMS)".to_string(),
             AbapKind::Date => "d (DATS)".to_string(),
             AbapKind::Int => "i (INT4)".to_string(),
+            AbapKind::Int1 => "INT1".to_string(),
+            AbapKind::Int2 => "INT2".to_string(),
+            AbapKind::Int8 => "INT8".to_string(),
             AbapKind::Struct => "structure".to_string(),
             AbapKind::Table => "table".to_string(),
             AbapKind::Other(name) => name.clone(),
@@ -258,10 +267,17 @@ pub fn check_struct_components(
     for (component, kind, _) in components {
         if !matches!(
             kind,
-            AbapKind::Char | AbapKind::Num | AbapKind::Date | AbapKind::Time
+            AbapKind::Char
+                | AbapKind::Num
+                | AbapKind::Date
+                | AbapKind::Time
+                | AbapKind::Int
+                | AbapKind::Int1
+                | AbapKind::Int2
+                | AbapKind::Int8
         ) {
             return Err(format!(
-                "Component '{component}' of structure parameter '{param}' has type {}; only character, number, date and time components are supported in a remote structure yet (FR-023)",
+                "Component '{component}' of structure parameter '{param}' has type {}; only character, number, date, time and integer components are supported in a remote structure yet (FR-023)",
                 kind.describe()
             ));
         }
@@ -361,6 +377,10 @@ pub fn check_table_argument(
             6 => (AbapKind::Num, "NUM (c or n)"),
             1 => (AbapKind::Date, "DATE (d)"),
             3 => (AbapKind::Time, "TIME (t)"),
+            8 => (AbapKind::Int, "INT4 (i)"),
+            9 => (AbapKind::Int2, "INT2"),
+            10 => (AbapKind::Int1, "INT1"),
+            31 => (AbapKind::Int8, "INT8"),
             other => {
                 return Err(format!(
                     "Component '{}' of TABLES parameter '{name}' has SAP type {}, which is not supported in a remote table row yet (FR-023)",
@@ -374,6 +394,9 @@ pub fn check_table_argument(
             AbapKind::Num => expected_kind == AbapKind::Num,
             AbapKind::Date => expected_kind == AbapKind::Date,
             AbapKind::Time => expected_kind == AbapKind::Time,
+            AbapKind::Int | AbapKind::Int1 | AbapKind::Int2 | AbapKind::Int8 => {
+                found.kind == expected_kind
+            }
             _ => false,
         };
         if !kind_matches {
@@ -383,8 +406,13 @@ pub fn check_table_argument(
                 found.kind.describe()
             ));
         }
+        // Ganzzahlen haben keine Länge in Zeichen (ucLength): die Breite folgt aus der Art, die Stellen aus dem Layout.
+        let is_integer = matches!(
+            found.kind,
+            AbapKind::Int | AbapKind::Int1 | AbapKind::Int2 | AbapKind::Int8
+        );
         let sap_chars = component_chars(component);
-        if found.len != sap_chars {
+        if !is_integer && found.len != sap_chars {
             return Err(format!(
                 "Component '{}' of TABLES parameter '{name}' has length {sap_chars} in SAP and {} in ABAP",
                 component.name, found.len
@@ -393,7 +421,7 @@ pub fn check_table_argument(
         fields.push(RowField {
             name: component.name.clone(),
             offset: found.offset,
-            len: sap_chars,
+            len: if is_integer { found.len } else { sap_chars },
             numeric: expected_kind == AbapKind::Num,
         });
     }
@@ -1148,11 +1176,30 @@ mod tests {
     }
 
     #[test]
-    fn structure_with_an_integer_component_names_the_component() {
-        // INT4 geht über Text nicht in den Wrapper, deshalb bleibt die Ablehnung
-        let comps = vec![("ZAHL".to_string(), AbapKind::Int, 0usize)];
-        let err = check_struct_components("S_IN", &comps).unwrap_err();
-        assert!(err.contains("'ZAHL'") && err.contains("'S_IN'"), "{err}");
+    fn structure_with_integer_components_is_accepted_and_others_are_named() {
+        let comps = vec![
+            ("A".to_string(), AbapKind::Int, 0usize),
+            ("B".to_string(), AbapKind::Int1, 0),
+            ("C".to_string(), AbapKind::Int2, 0),
+            ("D".to_string(), AbapKind::Int8, 0),
+        ];
+        assert!(check_struct_components("S_IN", &comps).is_ok());
+        let bad = vec![("P".to_string(), AbapKind::Other("p".into()), 0usize)];
+        let err = check_struct_components("S_IN", &bad).unwrap_err();
+        assert!(err.contains("'P'") && err.contains("'S_IN'"), "{err}");
+    }
+
+    #[test]
+    fn table_row_integer_component_matches_its_sap_type_and_keeps_its_digits() {
+        // BAPIUSEXTIDHEAD.EXTID_LEN: LONG_LEN, INT2 mit 5 Stellen (h20)
+        let p = table_param(vec![component("LONG_LEN", 9, 0)]);
+        let locals = [local("LONG_LEN", AbapKind::Int2, 5, 0)];
+        let fields = check_table_argument("H20_TEST", "BAPI_TEST", &p, &locals).unwrap();
+        assert_eq!(fields[0].len, 5);
+        assert!(!fields[0].numeric);
+        let char_local = [local("LONG_LEN", AbapKind::Char, 5, 0)];
+        let err = check_table_argument("H20_TEST", "BAPI_TEST", &p, &char_local).unwrap_err();
+        assert!(err.contains("does not match SAP type INT2"), "{err}");
     }
 
     /// Schnittstelle wie in einer `*.fugr.xml`: `IMPORTING TABNAME TYPE ZRFC_TABNAME`, `EXPORTING DFIES_WA TYPE DFIES`,
@@ -1363,7 +1410,7 @@ mod tests {
             .expect_err("INT1 is not supported");
         assert_eq!(
             err,
-            "Component 'ZZ' of row type 'ZROW' of TABLES parameter 'TAB' in function module 'DDIF_TEST' has DDIC type INT1, which is not supported yet"
+            "Component 'ZZ' of row type 'ZROW' of TABLES parameter 'TAB' in function module 'DDIF_TEST' has type INT1, which is not supported yet"
         );
     }
 
