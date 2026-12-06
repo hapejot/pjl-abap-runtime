@@ -747,6 +747,9 @@ pub struct Ir {
     /// Funktionsbausteine (FR-021) in Quellreihenfolge
     pub functions: Vec<FunctionDef>,
     pub structs: Vec<StructDef>,
+    /// Index der Struktur `SYST` in `structs`. Die globale Variable `SY` hat diesen Typ, die Systemfelder `sy-...`
+    /// sind ihre Komponenten.
+    pub sy_struct: usize,
     pub classes: Vec<ClassDef>,
     /// Interfaces des Programms in Definitionsreihenfolge
     pub interfaces: Vec<InterfaceDef>,

@@ -515,7 +515,7 @@ fn xml_parameter(p: &Parameter) -> XmlParam {
 /// zweite Liste der abbildbaren Typen.
 fn ohne_unbrauchbare_parameter(
     baustein: &mut Baustein,
-    katalog: &TypeCatalog<DirSource>,
+    katalog: &TypeCatalog,
     warnungen: &mut Vec<String>,
 ) {
     let alle = std::mem::take(&mut baustein.parameter);
@@ -569,7 +569,10 @@ pub fn sammeln(
         .iter()
         .map(|(name, inhalt)| (name.clone(), inhalt.clone()))
         .collect();
-    let katalog = TypeCatalog::new(DirSource::new(PathBuf::new(), ddic::from_files(&vorlage)));
+    let katalog = TypeCatalog::new(Box::new(DirSource::new(
+        PathBuf::new(),
+        ddic::from_files(&vorlage),
+    )));
     let mut gruppen: BTreeMap<String, Gruppe> = BTreeMap::new();
     for (key, gruppe_name, mut baustein) in bausteine {
         ohne_unbrauchbare_parameter(&mut baustein, &katalog, &mut warnungen);
@@ -841,7 +844,7 @@ mod tests {
         use crate::types::{AbapType, DirSource, TypeCatalog};
         let ergebnis = zkunde_ergebnis();
         let ddic = crate::ddic::from_files(&als_ddic(&ergebnis));
-        let katalog = TypeCatalog::new(DirSource::new(PathBuf::new(), ddic));
+        let katalog = TypeCatalog::new(Box::new(DirSource::new(PathBuf::new(), ddic)));
         let komponenten = katalog.components("zkunde").expect("zkunde im Katalog");
         assert_eq!(komponenten[0], ("kunnr".to_string(), AbapType::Num(10)));
         assert_eq!(komponenten[1], ("name".to_string(), AbapType::Char(30)));
@@ -1034,11 +1037,11 @@ mod tests {
 
     #[test]
     fn parameter_mit_raw_typ_wird_weggelassen_und_der_rest_bleibt_nutzbar() {
-        // UNICODELG ist RAW: der Leser bildet RAW nicht ab (FR-031). Der Parameter würde die ganze Schnittstelle
+        // UNICODELG ist FLTP: der Leser bildet FLTP nicht ab (FR-031). Der Parameter würde die ganze Schnittstelle
         // unbrauchbar machen, deshalb fehlt er in der Datei, mit Warnung und Meldung des Lesers.
         let mut a = funktions_welt();
         a.dtel
-            .insert("UNICODELG".to_string(), dtel("UNICODELG", "RAW", 1, 0));
+            .insert("UNICODELG".to_string(), dtel("UNICODELG", "FLTP", 16, 0));
         a.funktion
             .get_mut("DDIF_X")
             .unwrap()
@@ -1055,7 +1058,7 @@ mod tests {
             .iter()
             .find(|w| w.contains("UCLEN"))
             .expect("Warnung zu UCLEN");
-        assert!(warnung.contains("RAW"), "{warnung}");
+        assert!(warnung.contains("FLTP"), "{warnung}");
         let datei = ergebnis
             .dateien
             .iter()

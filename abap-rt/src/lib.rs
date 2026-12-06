@@ -8,6 +8,7 @@
 
 pub mod args;
 pub mod bytes;
+pub mod clock;
 pub mod convexit;
 pub mod date;
 pub mod ddic;

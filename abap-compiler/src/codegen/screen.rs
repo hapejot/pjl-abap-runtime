@@ -910,8 +910,9 @@ ENDGUISTATUS
         let ll = cg.module.print_to_string().to_string();
         assert!(ll.contains("define void @abap_module_pbo_status_0100()"));
         assert!(ll.contains("define void @abap_module_pai_user_command_0100()"));
-        assert!(ll.contains("@abap_g_sy-ucomm"));
-        assert!(ll.contains("@abap_g_sy-dynnr"));
+        // SY ist ein Global; UCOMM und DYNNR sind Felder davon
+        assert!(ll.contains("@abap_g_sy = global <{"));
+        assert!(ll.contains("ptr @abap_g_sy, i32 0, i32 "));
     }
 
     #[test]

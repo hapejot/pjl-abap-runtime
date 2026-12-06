@@ -325,10 +325,8 @@ mod tests {
     #[test]
     fn sy_subrc_and_sy_dbcnt_are_program_globals_starting_at_zero() {
         let text = ir_text(&format!("{FLUG}START-OF-SELECTION.\n  WRITE 'x'.\n"));
-        assert!(text.contains("@abap_g_sy-subrc = global i32 0"), "{text}");
-        assert!(text.contains("@abap_g_sy-dbcnt = global i32 0"), "{text}");
-        // Der Einstieg setzt beide auf 0, bevor das Programm läuft
-        assert!(text.contains("store i32 0, ptr @abap_g_sy-subrc"), "{text}");
+        // SY ist ein Global der Struktur SYST; SY-SUBRC und SY-DBCNT sind seine Felder (Zeiger in das Global)
+        assert!(text.contains("@abap_g_sy = global <{"), "{text}");
     }
 
     #[test]

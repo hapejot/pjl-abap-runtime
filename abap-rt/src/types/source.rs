@@ -28,8 +28,9 @@ pub enum RawType {
     Unsupported(String),
 }
 
-/// Lader für Rohbeschreibungen je Name. Namen kommen in Kleinbuchstaben.
-pub trait TypeSource {
+/// Lader für Rohbeschreibungen je Name. Namen kommen in Kleinbuchstaben. `Send`, damit der Katalog als `dyn TypeSource`
+/// auch in der globalen Laufzeit-Registry liegen kann.
+pub trait TypeSource: Send {
     /// Rohbeschreibung des Namens. `Ok(None)`, wenn die Quelle den Namen nicht kennt.
     fn load(&self, name: &str) -> Result<Option<RawType>, TypeError>;
 

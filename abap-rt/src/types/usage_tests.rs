@@ -30,7 +30,7 @@ impl TypeSource for MemorySource {
 /// - `ztt_beleg`: Standardtabelle mit dem Zeilentyp `zt_beleg`
 /// - `ze_nr`: Datenelement NUMC(10)
 /// - `ztt_schleife`: Tabellentyp, der sich selbst als Zeile nennt
-fn catalog() -> TypeCatalog<MemorySource> {
+fn catalog() -> TypeCatalog {
     let items = [
         (
             "zt_beleg",
@@ -74,7 +74,7 @@ fn catalog() -> TypeCatalog<MemorySource> {
     .into_iter()
     .map(|(n, r)| (n.to_string(), r))
     .collect();
-    TypeCatalog::new(MemorySource { items })
+    TypeCatalog::new(Box::new(MemorySource { items }))
 }
 
 #[test]

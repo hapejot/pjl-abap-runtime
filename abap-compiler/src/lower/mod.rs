@@ -12,11 +12,12 @@ mod sql;
 mod stmt;
 mod tokens;
 
+use abap_rt::types::catalog::builtin::BuiltinSource;
 pub use ir::*;
 use tokens::*;
 use tracing::error;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::dynpro::{FieldType, Phase};
 
@@ -140,8 +141,17 @@ struct Lowerer {
     /// Gesammelte Fehler; die Übersetzung läuft nach einem Fehler weiter.
     errors: Vec<CompileError>,
     structs: Vec<StructDef>,
-    /// Typname (klein) -> Typ; enthält Strukturen, Aliase und Klassen (als Ref)
+    /// Typname (klein) -> Typ der Typen des Programms: Strukturen, Aliase und Klassen (als Ref). DDIC-Typen stehen
+    /// nicht hier, sie kommen über `ddic_ty` aus dem Katalog.
     names: HashMap<String, Ty>,
+    /// Katalog über den DDIC-Ordner des Projekts (FR-031). Die DDIC-Typen fragt der Übersetzer hier ab.
+    ddic_catalog: TypeCatalog,
+    /// Schlüsselfelder je DDIC-Tabelle, für das Satzlayout (siehe `table_layout`).
+    ddic_keys: Vec<(String, Vec<String>)>,
+    /// Aufgelöste DDIC-Typen (klein), nur die abbildbaren; Zwischenspeicher für `ddic_ty`.
+    ddic_resolved: HashMap<String, Ty>,
+    /// DDIC-Namen (klein), die `ddic_ty` schon bearbeitet hat. Verhindert Mehrfachauflösung und Zyklen.
+    ddic_seen: HashSet<String>,
     classes: Vec<ClassDef>,
     /// Je Klassenindex: `true`, solange der Index nur für eine globale Klasse reserviert ist und ihre Definition
     /// noch fehlt (FR-008, Zyklen über `TYPE REF TO`). Der Platzhalter in `classes` darf dann nicht gelesen werden.
@@ -245,6 +255,11 @@ fn parse_l2_program(
     globals: &[AbapClass],
 ) -> Result<Ir, Vec<CompileError>> {
     let _symbols = SymbolCatalog::from_program(prog).map_err(|e| vec![e])?;
+    // Ein Katalog für die ganze Übersetzung (FR-031, Stufe 2). Er liest das `Ddic` einmal.
+    let ddic_catalog = TypeCatalog::new(Box::new(BuiltinSource::new(Box::new(DirSource::new(
+        PathBuf::new(),
+        ddic.clone(),
+    )))));
     let mut lw = Lowerer {
         field_types: HashMap::new(),
         struct_field_types: HashMap::new(),
@@ -255,6 +270,10 @@ fn parse_l2_program(
         errors: Vec::new(),
         structs: Vec::new(),
         names: HashMap::new(),
+        ddic_catalog,
+        ddic_keys: ddic.keys.clone(),
+        ddic_resolved: HashMap::new(),
+        ddic_seen: HashSet::new(),
         classes: Vec::new(),
         class_reserved: Vec::new(),
         sigs: Vec::new(),
@@ -291,6 +310,12 @@ fn parse_l2_program(
         ddic_type_names: BTreeSet::new(),
     };
     lw.preload_ddic(ddic);
+    // SY ist eine globale Variable vom Typ SYST (eingebauter Typ). Die Systemfelder `sy-...` sind ihre Komponenten.
+    let Some(Ty::Struct(sy_struct)) = lw.ddic_ty("syst") else {
+        unreachable!("SYST is a builtin type of the type catalog");
+    };
+    lw.data_types
+        .insert("sy".to_string(), Ty::Struct(sy_struct));
     // Eingebaute Ausnahmeklassen für `CREATE DATA` (FR-032), vor den globalen Klassen des Pakets
     let builtin = create_data::builtin_classes(prog, globals);
     let all_globals: Vec<AbapClass>;
@@ -630,9 +655,28 @@ fn parse_l2_program(
     if lw.component_access {
         lw.note_component_types();
     }
+    // Die Typwelt von `CREATE DATA` zählt alle DDIC-Typen; sonst wird nur geholt, was das Programm braucht.
+    if lw.create_data {
+        lw.resolve_all_ddic(ddic);
+    }
+    // Satzlayout für die Tabellen der SQL-Anweisungen aus dem Katalog (siehe `attach_layouts`)
+    let sql_tables: Vec<String> = lw
+        .sql_requests
+        .iter()
+        .filter_map(|request| abap_rt::sql::adapter::table_of(request))
+        .map(|table| table.to_lowercase())
+        .collect();
+    for table in &sql_tables {
+        lw.ddic_ty(table);
+    }
     let (dyn_candidates, program_types) = if lw.create_data {
         (
-            create_data::candidates(&lw.declared_types, &lw.names, &lw.structs),
+            create_data::candidates(
+                &lw.declared_types,
+                &lw.names,
+                &lw.ddic_resolved,
+                &lw.structs,
+            ),
             create_data::program_types(&lw.names, &lw.ddic_type_names),
         )
     } else {
@@ -642,6 +686,7 @@ fn parse_l2_program(
         dyn_candidates,
         program_types,
         inactive_events,
+        sy_struct,
         stmts,
         forms,
         functions: lw.functions,
@@ -718,9 +763,10 @@ fn unlowered_message(name: &str) -> String {
 
 /// Satzlayout einer DDIC-Tabelle für den Datei-Adapter (`doc/sql-spezifikation.md`, Abschnitt 7.4): die Felder in
 /// DDIC-Reihenfolge mit Breite in Zeichen, Typart und Schlüssel-Kennzeichen. Felder, Reihenfolge und Breiten kommen aus
-/// dem Katalog-Layout (`TypeCatalog::layout_of`, FR-031). Hier wird nur die Typart für den Adapter bestimmt. `None`,
-/// wenn ein Feld nicht vom Typ C, N, D oder T ist (also auch INT4 und DEC, obwohl der Katalog ihnen eine Breite gibt)
-/// oder eine Länge 0 hat. Die Typen `CLNT`, `LANG`, `CUKY` und `UNIT` sind im Katalog als Zeichenfeld `Char` abgebildet
+/// dem Katalog-Layout (`TypeCatalog::layout_of`, FR-031). Hier wird nur die Typart für den Adapter bestimmt.
+/// Die Typ-Länge 0 bei Char- und Num-Feldern wird hier als ungültig betrachtet und darf nicht vorkommen.
+/// Das sollte aber bereits vom Parser sichergestellt werden.
+/// Die Typen `CLNT`, `LANG`, `CUKY` und `UNIT` sind im Katalog als Zeichenfeld `Char` abgebildet
 /// und zählen hier als C. Die Versätze stehen nicht in `TableLayout`; die Laufzeit rechnet sie aus den Längen.
 fn table_layout(
     name: &str,
@@ -734,16 +780,32 @@ fn table_layout(
         .unwrap_or(&[]);
     let mut fields = Vec::with_capacity(layout.fields().len());
     for field in layout.fields() {
+        let mut width = field.width;
         let kind = match &field.ty {
             AbapType::Char(n) if *n > 0 => abap_sql_ir::CharType::Char,
             AbapType::Num(n) if *n > 0 => abap_sql_ir::CharType::Numc,
             AbapType::Date => abap_sql_ir::CharType::Dats,
             AbapType::Time => abap_sql_ir::CharType::Tims,
-            _ => return None,
+            AbapType::Char(n) => panic!("Char field with length {n} is invalid"),
+            AbapType::Num(n) => panic!("Num field with length {n} is invalid"),
+            AbapType::Int1 => abap_sql_ir::CharType::Numc,
+            AbapType::Int2 => abap_sql_ir::CharType::Numc,
+            AbapType::Int4 => abap_sql_ir::CharType::Numc,
+            AbapType::Int8 => abap_sql_ir::CharType::Numc,
+            AbapType::Dec { digits, scale } => {
+                let _ = digits;
+                let _ = scale;
+                width += 1;
+                abap_sql_ir::CharType::Numc
+            }
+            AbapType::Raw(_) => todo!(),
+            AbapType::Str => todo!(),
+            AbapType::Struct(_layout) => todo!(),
+            AbapType::Table(_abap_type) => todo!(),
         };
         fields.push(abap_sql_ir::LayoutField {
             name: field.name.clone(),
-            length: field.width as u32,
+            length: width as u32,
             kind,
             key: key_fields.contains(&field.name),
         });
@@ -766,8 +828,9 @@ fn attach_layouts(
             continue;
         };
         let key = table.to_lowercase();
-        if let Some((index, layout)) = layouts.get(&key) {
-            if matches!(names.get(&key), Some(Ty::Struct(i)) if i == index) {
+        // Ein Programmtyp mit dem Namen der Tabelle (lokales TYPES) verdeckt die DDIC-Struktur.
+        if let Some((_, layout)) = layouts.get(&key) {
+            if !names.contains_key(&key) {
                 request.layout = Some(layout.clone());
             }
         }
@@ -989,132 +1052,172 @@ impl Lowerer {
     /// Trägt DDIC-Datenelemente, -Strukturen und -Tabellentypen als bekannte Typen ein (FR-007).
     /// Nicht abbildbare Typen kommen in `ddic_unsupported` und werden beim Gebrauch gemeldet.
     fn preload_ddic(&mut self, ddic: &Ddic) {
-        // Ein Katalog für die ganze Übersetzung (FR-031, Stufe 2). Er liest das `Ddic` einmal; Schnittstellen und
-        // Typen lösen darüber auf. Die Maps unten werden aus den Ergebnissen gefüllt.
-        let catalog = TypeCatalog::new(DirSource::new(PathBuf::new(), ddic.clone()));
         // Schnittstellen der Remote-Bausteine aus dem DDIC-Ordner (FR-030, Stufe 1): ohne Verbindung zum System
         for function in &ddic.functions {
-            let result = crate::rfc::interface_from_catalog(function, &catalog);
+            let result = crate::rfc::interface_from_catalog(function, &self.ddic_catalog);
             self.ddic_remote
                 .insert(function.name.to_uppercase(), result);
-        }
-        // Datenelemente. Ein Name, den der Katalog als Struktur führt (Struktur geht vor), wird hier übergangen.
-        for (name, _) in &ddic.elements {
-            match catalog.kind_of(name) {
-                Ok(Some(NameKind::Element)) => {}
-                Ok(_) => continue,
-                Err(e) => {
-                    self.ddic_unsupported.insert(name.clone(), e.to_string());
-                    continue;
-                }
-            }
-            match catalog.element_type(name) {
-                Ok(abap) => match lowered_ty(&abap) {
-                    Some(ty) => {
-                        self.names.insert(name.clone(), ty);
-                        self.ddic_type_names.insert(name.clone());
-                        // Ohne Dynpro-Typ (RAW) gilt im Dynpro FieldType::Other, wie bei fehlender Zuordnung.
-                        if let Some(field) = dynpro_of(&abap) {
-                            self.ddic_dynpro_types.insert(name.clone(), field);
-                        }
-                    }
-                    None => {
-                        let msg = unlowered_message(name);
-                        self.ddic_unsupported.insert(name.clone(), msg);
-                    }
-                },
-                Err(e) => {
-                    self.ddic_unsupported.insert(name.clone(), e.to_string());
-                }
-            }
         }
         for (name, routine) in &ddic.conversions {
             self.ddic_conversions.insert(name.clone(), routine.clone());
         }
-        // Strukturen: die Komponenten aus dem Katalog, ohne Layout (STRG, INT1 ... bleiben möglich). Eine nicht
-        // abbildbare Komponente macht die ganze Struktur unbrauchbar; die Meldung nennt `typ-feld`.
-        for (name, _) in &ddic.structs {
-            let components = match catalog.components(name) {
-                Ok(components) => components,
-                Err(e) => {
-                    self.ddic_unsupported.insert(name.clone(), e.to_string());
-                    continue;
-                }
-            };
-            let mut out: Vec<(String, Ty)> = Vec::with_capacity(components.len());
-            let mut bad: Option<String> = None;
-            for (f, t) in &components {
-                match lowered_ty(t) {
-                    Some(ty) => out.push((f.clone(), ty)),
-                    None => {
-                        bad.get_or_insert_with(|| unlowered_message(&format!("{name}-{f}")));
+    }
+
+    /// Typ eines einfachen Namens: zuerst die Typen des Programms, dann der DDIC über den Katalog. Ein Programmtyp
+    /// geht vor, wie ein lokales TYPES über einen DDIC-Namen.
+    fn named_ty(&mut self, name: &str) -> Option<Ty> {
+        match self.names.get(name) {
+            Some(ty) => Some(*ty),
+            None => self.ddic_ty(name),
+        }
+    }
+
+    /// Typ eines DDIC-Namens über den Katalog (FR-031). Der Name wird klein geschrieben. Ein aufgelöster Typ wird
+    /// gemerkt. `None` für Namen, die der DDIC nicht kennt, und für nicht abbildbare Typen; deren Meldung steht dann
+    /// in `ddic_unsupported`.
+    fn ddic_ty(&mut self, name: &str) -> Option<Ty> {
+        let key = name.to_lowercase();
+        if let Some(ty) = self.ddic_resolved.get(&key) {
+            return Some(*ty);
+        }
+        // Jeder Name wird nur einmal bearbeitet. Das verhindert auch Endlosschleifen bei Tabellentypen mit sich selbst
+        // als Zeile.
+        if !self.ddic_seen.insert(key.clone()) {
+            return None;
+        }
+        let ty = self.build_ddic_ty(&key)?;
+        self.ddic_resolved.insert(key, ty);
+        Some(ty)
+    }
+
+    /// Baut den Typ eines DDIC-Namens aus der Art, die der Katalog meldet (Datenelement, Struktur, Tabellentyp).
+    fn build_ddic_ty(&mut self, key: &str) -> Option<Ty> {
+        match self.ddic_catalog.kind_of(key) {
+            Ok(None) => None,
+            Ok(Some(NameKind::Element)) => self.build_ddic_element(key),
+            Ok(Some(NameKind::Struct)) => self.build_ddic_struct(key),
+            Ok(Some(NameKind::TableType)) => self.build_ddic_table(key),
+            Err(e) => {
+                self.ddic_unsupported.insert(key.to_string(), e.to_string());
+                None
+            }
+        }
+    }
+
+    fn build_ddic_element(&mut self, key: &str) -> Option<Ty> {
+        match self.ddic_catalog.element_type(key) {
+            Ok(abap) => match lowered_ty(&abap) {
+                Some(ty) => {
+                    // Ohne Dynpro-Typ (RAW) gilt im Dynpro FieldType::Other, wie bei fehlender Zuordnung.
+                    if let Some(field) = dynpro_of(&abap) {
+                        self.ddic_dynpro_types.insert(key.to_string(), field);
                     }
+                    self.ddic_type_names.insert(key.to_string());
+                    Some(ty)
                 }
+                None => {
+                    self.ddic_unsupported
+                        .insert(key.to_string(), unlowered_message(key));
+                    None
+                }
+            },
+            Err(e) => {
+                self.ddic_unsupported.insert(key.to_string(), e.to_string());
+                None
             }
-            if let Some(msg) = bad {
-                self.ddic_unsupported.insert(name.clone(), msg);
-                continue;
+        }
+    }
+
+    /// Struktur aus dem DDIC: die Komponenten aus dem Katalog, mit Layout für den Datei-Adapter, wenn das Layout
+    /// möglich ist (STRG, INT1 ... haben keins, bleiben aber als Struktur definiert). Eine nicht abbildbare
+    /// Komponente macht die ganze Struktur unbrauchbar; die Meldung nennt `typ-feld`.
+    fn build_ddic_struct(&mut self, key: &str) -> Option<Ty> {
+        let components = match self.ddic_catalog.components(key) {
+            Ok(components) => components,
+            Err(e) => {
+                self.ddic_unsupported.insert(key.to_string(), e.to_string());
+                return None;
             }
-            // Das Layout kommt aus dem Katalog (Felder, Reihenfolge, Breite). Scheitert der Katalog (STRG, INT1 ...),
-            // gibt es kein Layout; die Struktur bleibt trotzdem definiert.
-            let layout = catalog
-                .layout_of(name)
-                .ok()
-                .and_then(|flat| table_layout(name, &flat, &ddic.keys));
-            if let Ok(index) = self.define_struct(name, out, 0) {
-                self.names.insert(name.clone(), Ty::Struct(index));
-                self.ddic_type_names.insert(name.clone());
-                if let Some(layout) = layout {
-                    self.ddic_layouts.insert(name.clone(), (index, layout));
+        };
+        let mut out: Vec<(String, Ty)> = Vec::with_capacity(components.len());
+        for (f, t) in &components {
+            match lowered_ty(t) {
+                Some(ty) => out.push((f.clone(), ty)),
+                None => {
+                    let msg = unlowered_message(&format!("{key}-{f}"));
+                    self.ddic_unsupported.insert(key.to_string(), msg);
+                    return None;
                 }
             }
         }
-        // Tabellentypen: der Zeilentyp aus dem Katalog, dann die Art der Zeile aus den Namen oben.
-        for (name, _) in &ddic.table_types {
-            match catalog.kind_of(name) {
-                Ok(Some(NameKind::TableType)) => {}
-                Ok(_) => continue,
-                Err(e) => {
-                    self.ddic_unsupported.insert(name.clone(), e.to_string());
-                    continue;
-                }
+        // Das Layout kommt aus dem Katalog (Felder, Reihenfolge, Breite). Scheitert der Katalog, gibt es kein Layout.
+        let layout = self
+            .ddic_catalog
+            .layout_of(key)
+            .ok()
+            .and_then(|flat| table_layout(key, &flat, &self.ddic_keys));
+        let index = self.define_struct(key, out, 0).ok()?;
+        self.ddic_type_names.insert(key.to_string());
+        if let Some(layout) = layout {
+            self.ddic_layouts.insert(key.to_string(), (index, layout));
+        }
+        Some(Ty::Struct(index))
+    }
+
+    /// Standardtabelle aus dem DDIC: der Zeilentyp muss ein DDIC-Datenelement oder eine Struktur sein, die als
+    /// Zeile abbildbar ist.
+    fn build_ddic_table(&mut self, key: &str) -> Option<Ty> {
+        let row = match self.ddic_catalog.table_row(key) {
+            Ok(row) => row,
+            Err(e) => {
+                self.ddic_unsupported.insert(key.to_string(), e.to_string());
+                return None;
             }
-            match catalog.table_row(name) {
-                Ok(row) => {
-                    let elem = match self.names.get(&row).copied() {
-                        Some(Ty::Struct(i)) => Some(Elem::Struct(i)),
-                        Some(Ty::Char(n, k)) => Some(Elem::Char(n, k)),
-                        Some(Ty::Int) => Some(Elem::Int),
-                        Some(Ty::Date) => Some(Elem::Date),
-                        Some(Ty::Str) => Some(Elem::Str),
-                        _ => None,
-                    };
-                    match elem {
-                        Some(elem) => {
-                            self.names.insert(name.clone(), Ty::Table(elem));
-                            self.ddic_type_names.insert(name.clone());
-                        }
-                        None => {
-                            let msg = format!(
-                                "Type '{}' has row type '{}', which is not supported as a table row",
-                                name.to_uppercase(),
-                                row.to_uppercase()
-                            );
-                            self.ddic_unsupported.insert(name.clone(), msg);
-                        }
-                    }
-                }
-                Err(e) => {
-                    self.ddic_unsupported.insert(name.clone(), e.to_string());
-                }
+        };
+        let elem = match self.ddic_ty(&row) {
+            Some(Ty::Struct(i)) => Some(Elem::Struct(i)),
+            Some(Ty::Char(n, k)) => Some(Elem::Char(n, k)),
+            Some(Ty::Int) => Some(Elem::Int),
+            Some(Ty::Date) => Some(Elem::Date),
+            Some(Ty::Str) => Some(Elem::Str),
+            _ => None,
+        };
+        match elem {
+            Some(elem) => {
+                self.ddic_type_names.insert(key.to_string());
+                Some(Ty::Table(elem))
             }
+            None => {
+                let msg = format!(
+                    "Type '{}' has row type '{}', which is not supported as a table row",
+                    key.to_uppercase(),
+                    row.to_uppercase()
+                );
+                self.ddic_unsupported.insert(key.to_string(), msg);
+                None
+            }
+        }
+    }
+
+    /// Löst alle DDIC-Typen des Projekts über den Katalog auf. Nur für `CREATE DATA` nötig, weil die Typwelt alle
+    /// Typnamen zählt.
+    fn resolve_all_ddic(&mut self, ddic: &Ddic) {
+        let names: Vec<String> = ddic
+            .elements
+            .iter()
+            .map(|(name, _)| name.clone())
+            .chain(ddic.structs.iter().map(|(name, _)| name.clone()))
+            .chain(ddic.table_types.iter().map(|(name, _)| name.clone()))
+            .collect();
+        for name in names {
+            self.ddic_ty(&name);
         }
     }
 
     /// Dynpro-Typ aus den Tokens nach `TYPE` (FR-007). Ein ABAP-Basistyp wie bisher. Ein einzelner Name, der ein
     /// DDIC-Datenelement ist, bekommt den Dynpro-Typ seines Basistyps. Hat das Element eine Konvertierungsroutine,
     /// ist der Typ `Other`: das Dynpro wendet Routinen nicht an (FR-005, Eingabe und Dynpro offen).
-    fn dynpro_field_type(&self, toks: &[Token]) -> FieldType {
+    fn dynpro_field_type(&mut self, toks: &[Token]) -> FieldType {
         match screen::field_type_of(toks) {
             FieldType::Other => match toks {
                 [token] => {
@@ -1122,6 +1225,7 @@ impl Lowerer {
                     if self.ddic_conversions.contains_key(&name) {
                         return FieldType::Other;
                     }
+                    self.ddic_ty(&name);
                     self.ddic_dynpro_types
                         .get(&name)
                         .copied()
@@ -1861,27 +1965,43 @@ mod tests {
     }
 
     #[test]
-    fn accepts_builtins_system_fields_and_sap_system_types() {
+    fn accepts_builtins_declared_system_fields_and_sap_system_types() {
         let ir = parse_source(
             "DATA a TYPE string.\n\
              DATA b TYPE xstring.\n\
              DATA c TYPE abap_bool.\n\
-             DATA d TYPE sy-datum.\n\
              DATA e TYPE sy-ucomm.\n\
              DATA f TYPE REF TO cx_root.\n\
              DATA g TYPE cl_abap_char_utilities=>newline.",
         )
         .unwrap();
 
-        // Nur Systemfeld, Systemklasse und SAP-Systemtyp bleiben extern; Builtins sind bekannt
+        // Systemklasse und SAP-Systemtyp bleiben extern; Builtins und deklarierte Systemfelder sind bekannt
         assert_eq!(
             ir.dependencies,
             vec![
-                "sy-datum".to_string(),
                 "cx_root".to_string(),
                 "cl_abap_char_utilities=>newline".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn system_field_that_syst_does_not_declare_is_an_error() {
+        let errors =
+            parse_source("DATA d TYPE sy-zzfeld.\n").expect_err("sy-zzfeld is not in SYST");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message == "Field 'sy-zzfeld' is not declared"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn sy_datum_and_sy_uzeit_are_declared_in_syst() {
+        let src = "REPORT zt.\nDATA d TYPE sy-datum.\nDATA t TYPE sy-uzeit.\nSTART-OF-SELECTION.\n  d = sy-datum.\n  t = sy-uzeit.\n";
+        assert!(parse_source(src).is_ok());
     }
 
     #[test]
@@ -2462,6 +2582,40 @@ INCLUDE zinc.
     }
 
     #[test]
+    fn ddic_structure_is_taken_from_the_catalog_when_the_program_uses_it() {
+        let ddic = ddic_with(
+            Vec::new(),
+            vec![("zs", vec![("a", crate::ddic::DdicType::Char(2))])],
+        );
+        let src = "REPORT zt.\nDATA ls TYPE zs.\nSTART-OF-SELECTION.\n  WRITE ls-a.\n";
+        super::parse_source_with(src, &ddic).expect("DDIC structure resolves");
+    }
+
+    #[test]
+    fn syst_is_a_builtin_type_without_dictionary_entry() {
+        let ddic = ddic_with(Vec::new(), Vec::new());
+        let src = "REPORT zt.\nDATA ls TYPE syst.\nSTART-OF-SELECTION.\n  WRITE ls-argc.\n";
+        super::parse_source_with(src, &ddic).expect("SYST resolves from the builtin source");
+    }
+
+    #[test]
+    fn table_type_with_itself_as_row_is_an_error_and_does_not_loop() {
+        let mut ddic = ddic_with(Vec::new(), Vec::new());
+        ddic.table_types = vec![(
+            "ztt".to_string(),
+            crate::ddic::TableType::Standard { row: "ztt".into() },
+        )];
+        let src = "REPORT zt.\nDATA lt TYPE ztt.\nSTART-OF-SELECTION.\n  WRITE 'x'.\n";
+        let errors = super::parse_source_with(src, &ddic).expect_err("row type is not usable");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("has row type 'ZTT'")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
     fn unsupported_element_message_is_the_catalog_text_with_the_lowercase_name() {
         let ddic = ddic_with(
             vec![(
@@ -2625,8 +2779,8 @@ INCLUDE zinc.
     }
 
     #[test]
-    fn file_layout_is_refused_for_int_dec_and_empty_character_fields() {
-        let with_int = flat(vec![("a", AbapType::Char(1)), ("menge", AbapType::Int4)]);
+    fn file_layout_for_int_dec() {
+        let with_int = flat(vec![("menge", AbapType::Int4)]);
         let with_dec = flat(vec![(
             "preis",
             AbapType::Dec {
@@ -2634,11 +2788,15 @@ INCLUDE zinc.
                 scale: 2,
             },
         )]);
-        let empty_char = flat(vec![("a", AbapType::Char(0))]);
-        let empty_num = flat(vec![("a", AbapType::Num(0))]);
-        for layout in [with_int, with_dec, empty_char, empty_num] {
-            assert!(super::table_layout("zt", &layout, &[]).is_none());
-        }
+        assert_eq!(
+            super::table_layout("zt", &with_int, &[]).unwrap().fields[0].length,
+            10
+        );
+        // Breite soll Anzahl der Ziffern inklusive Vorzeichen sein.
+        assert_eq!(
+            super::table_layout("zt", &with_dec, &[]).unwrap().fields[0].length,
+            10
+        );
     }
 
     #[test]

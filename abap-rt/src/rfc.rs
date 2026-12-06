@@ -39,6 +39,10 @@ pub const KIND_INT1: i64 = 11;
 pub const KIND_INT2: i64 = 12;
 /// Art: INT8 (8 Byte). Im Speicher binär, bei der Übergabe als Dezimaltext.
 pub const KIND_INT8: i64 = 13;
+/// Art: RAW / BYTE (Länge in Bytes, `len`). Im Speicher binär, bei der Übergabe als Hex-Text (zwei Zeichen je Byte).
+pub const KIND_BYTE: i64 = 14;
+/// Art: gepackte Zahl (`p`, BCD). Länge in Bytes (`len`), Nachkommastellen (`scale`). Bei der Übergabe als Dezimaltext.
+pub const KIND_PACKED: i64 = 15;
 
 /// Größe in Bytes einer Ganzzahl je Art (`KIND_INT`, `KIND_INT1`, `KIND_INT2`, `KIND_INT8`), sonst 0.
 pub fn int_size_of_kind(kind: i64) -> usize {
@@ -64,10 +68,12 @@ pub struct RemoteField {
     pub name: *const u16,
     pub name_len: u64,
     pub kind: i64,
-    /// Länge in Zeichen (UTF-16-Einheiten)
+    /// Länge in Zeichen (UTF-16-Einheiten); bei gepackten Zahlen die Länge in Bytes
     pub len: i64,
     /// Versatz in Bytes vom Anfang der Struktur
     pub offset: i64,
+    /// Nachkommastellen bei gepackten Zahlen (`KIND_PACKED`), sonst 0
+    pub scale: i64,
 }
 
 /// Aktualparameter eines entfernten Aufrufs (`repr(C)`, alle Felder 8 Byte). `data` zeigt auf den ABAP-Speicher.
@@ -98,6 +104,38 @@ pub struct FieldSpec {
     /// Größe einer Ganzzahl im ABAP-Speicher in Bytes (1, 2, 4, 8). 0 für Zeichenarten. Eine Ganzzahl liegt binär im
     /// Speicher und geht bei der Übergabe als Dezimaltext an den Wrapper.
     pub int_bytes: usize,
+    /// Länge eines Bytefelds (RAW) in Bytes. 0 sonst. Die Bytes liegen binär im Speicher und gehen als Hex-Text über.
+    pub raw_bytes: usize,
+    /// Gepackte Zahl: Länge in Bytes und Nachkommastellen. `None` sonst.
+    pub packed: Option<(usize, usize)>,
+}
+
+/// Hex-Text (Großbuchstaben, zwei Zeichen je Byte) eines Bytefelds.
+pub fn hex_text(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// Bytes eines Bytefelds mit `len` Bytes aus Hex-Text. Der Text wird rechts mit `X'00'` auf `len` Bytes aufgefüllt
+/// (wie eine Zuweisung im Programm). Ein Text mit ungerader Stellenzahl, Nicht-Hexziffern oder mehr als `2 * len`
+/// Stellen ist ein Fehler.
+pub fn raw_bytes_from_hex(len: usize, text: &str) -> Result<Vec<u8>, String> {
+    let digits = text.trim();
+    if !digits.len().is_multiple_of(2) || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("value '{text}' is not hexadecimal"));
+    }
+    if digits.len() > 2 * len {
+        return Err(format!("value '{text}' does not fit into {len} bytes"));
+    }
+    let mut bytes: Vec<u8> = digits
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| {
+            let s = std::str::from_utf8(pair).unwrap_or("0");
+            u8::from_str_radix(s, 16).unwrap_or(0)
+        })
+        .collect();
+    bytes.resize(len, 0);
+    Ok(bytes)
 }
 
 /// Ganzzahl aus Text mit Vorzeichen vorn oder hinten (`-5`, `5-`), Leerraum am Rand. `None` bei leerem oder nicht
@@ -164,16 +202,49 @@ pub fn int_bytes(size: usize, text: &str) -> Result<Vec<u8>, String> {
     })
 }
 
-/// Text eines Feldes der Zeile: Ganzzahlen werden aus ihren Bytes als Dezimaltext gelesen, Zeichenarten als Zeichen.
+/// Text eines Feldes der Zeile: Ganzzahlen und gepackte Zahlen als Dezimaltext, Bytefelder als Hex, Zeichenarten als
+/// Zeichen. Eine ungültige gepackte Zahl ist ein Fehler.
 ///
 /// # Safety
-/// `row` zeigt für das Feld auf mindestens `f.int_bytes` bzw. `2 * f.len` gültige Bytes am Versatz `f.offset`.
-pub unsafe fn field_text(row: *const u8, f: &FieldSpec) -> String {
+/// `row` zeigt für das Feld auf mindestens `f.int_bytes`, `f.raw_bytes`, `f.packed` bzw. `2 * f.len` gültige Bytes am
+/// Versatz `f.offset`.
+pub unsafe fn field_text(row: *const u8, f: &FieldSpec) -> Result<String, String> {
     if f.int_bytes > 0 {
-        int_text(std::slice::from_raw_parts(row.add(f.offset), f.int_bytes))
+        Ok(int_text(std::slice::from_raw_parts(
+            row.add(f.offset),
+            f.int_bytes,
+        )))
+    } else if f.raw_bytes > 0 {
+        Ok(hex_text(std::slice::from_raw_parts(
+            row.add(f.offset),
+            f.raw_bytes,
+        )))
+    } else if let Some((bytes, scale)) = f.packed {
+        let slice = std::slice::from_raw_parts(row.add(f.offset), bytes);
+        let value = crate::decimal::Dec::unpack(slice, scale)
+            .map_err(|e| format!("component '{}': {e:?}", f.name))?;
+        // RFC-Text: Vorzeichen vorne, wie bei BCD ("-12345.67").
+        let text = value.format();
+        Ok(match text.strip_suffix('-') {
+            Some(magnitude) => format!("-{magnitude}"),
+            None => text,
+        })
     } else {
-        read_chars(row.add(f.offset), f.len)
+        Ok(read_chars(row.add(f.offset), f.len))
     }
+}
+
+/// Bytes einer gepackten Zahl mit `bytes` Bytes und `scale` Nachkommastellen aus Dezimaltext.
+pub fn packed_bytes_from_text(bytes: usize, scale: usize, text: &str) -> Result<Vec<u8>, String> {
+    // Ein leerer BCD-Wert aus SAP (kein Eintrag) ist null.
+    let value = if text.trim().is_empty() {
+        crate::decimal::Dec::zero(scale)
+    } else {
+        crate::decimal::Dec::parse(text, scale)?
+    };
+    value
+        .pack(bytes)
+        .map_err(|e| format!("value '{text}' does not fit into {bytes} bytes ({e:?})"))
 }
 
 /// Zeichen eines CHAR-Feldes als UTF-16-Bytes (little endian): auf `n` Zeichen gekürzt, rechts mit Leerzeichen
@@ -207,14 +278,14 @@ pub fn num_bytes(len: usize, text: &str) -> Result<Vec<u8>, String> {
 pub unsafe fn decode_row(
     row: *const u8,
     fields: &[FieldSpec],
-) -> serde_json::Map<String, serde_json::Value> {
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
     fields
         .iter()
         .map(|f| {
-            (
+            Ok((
                 f.name.clone(),
-                serde_json::Value::String(field_text(row, f)),
-            )
+                serde_json::Value::String(field_text(row, f)?),
+            ))
         })
         .collect()
 }
@@ -236,6 +307,12 @@ pub fn encode_row(
         };
         let bytes = if f.int_bytes > 0 {
             int_bytes(f.int_bytes, &text).map_err(|e| format!("component '{}': {e}", f.name))?
+        } else if f.raw_bytes > 0 {
+            raw_bytes_from_hex(f.raw_bytes, &text)
+                .map_err(|e| format!("component '{}': {e}", f.name))?
+        } else if let Some((bytes, scale)) = f.packed {
+            packed_bytes_from_text(bytes, scale, &text)
+                .map_err(|e| format!("component '{}': {e}", f.name))?
         } else if f.numeric {
             num_bytes(f.len, &text).map_err(|e| format!("component '{}': {e}", f.name))?
         } else {
@@ -517,6 +594,8 @@ mod tests {
             len,
             numeric: false,
             int_bytes: 0,
+            raw_bytes: 0,
+            packed: None,
         }
     }
 
@@ -527,6 +606,8 @@ mod tests {
             len,
             numeric: true,
             int_bytes: 0,
+            raw_bytes: 0,
+            packed: None,
         }
     }
 
@@ -537,7 +618,93 @@ mod tests {
             len: 0,
             numeric: false,
             int_bytes: size,
+            raw_bytes: 0,
+            packed: None,
         }
+    }
+
+    fn raw_field(name: &str, offset: usize, len: usize) -> FieldSpec {
+        FieldSpec {
+            name: name.to_string(),
+            offset,
+            len: 0,
+            numeric: false,
+            int_bytes: 0,
+            raw_bytes: len,
+            packed: None,
+        }
+    }
+
+    fn packed_field(name: &str, offset: usize, bytes: usize, scale: usize) -> FieldSpec {
+        FieldSpec {
+            name: name.to_string(),
+            offset,
+            len: 0,
+            numeric: false,
+            int_bytes: 0,
+            raw_bytes: 0,
+            packed: Some((bytes, scale)),
+        }
+    }
+
+    #[test]
+    fn packed_text_round_trips_with_sign_and_scale() {
+        // 5 Bytes (9 Stellen), Skala 2
+        let fields = vec![packed_field("P", 0, 5, 2)];
+        for text in ["-1234567.89", "0.50", "1234567.90", "-0.01"] {
+            let mut values = serde_json::Map::new();
+            values.insert("P".into(), serde_json::Value::String(text.into()));
+            let row = encode_row(5, &fields, &values).unwrap();
+            let back = unsafe { decode_row(row.as_ptr(), &fields).unwrap() };
+            assert_eq!(back.get("P").unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn packed_text_empty_from_sap_is_zero() {
+        // SAP liefert für eine BCD-Komponente ohne Wert einen leeren Text (UCLASS-COUNTRY_SURCHARGE)
+        let zero = packed_bytes_from_text(3, 2, "0").unwrap();
+        assert_eq!(packed_bytes_from_text(3, 2, "").unwrap(), zero);
+        assert_eq!(packed_bytes_from_text(3, 2, "  ").unwrap(), zero);
+    }
+
+    #[test]
+    fn packed_text_truncates_decimals_beyond_the_scale_and_rejects_overflow() {
+        assert_eq!(
+            packed_bytes_from_text(3, 2, "1.239").unwrap(),
+            packed_bytes_from_text(3, 2, "1.23").unwrap()
+        );
+        assert!(packed_bytes_from_text(2, 0, "12345")
+            .unwrap_err()
+            .contains("does not fit"));
+        assert!(packed_bytes_from_text(3, 2, "abc")
+            .unwrap_err()
+            .contains("not a decimal"));
+    }
+
+    #[test]
+    fn raw_bytes_round_trip_as_hex_and_pad_with_zero_bytes() {
+        let fields = vec![raw_field("V", 0, 4)];
+        let mut values = serde_json::Map::new();
+        values.insert("V".into(), serde_json::Value::String("ab01".into()));
+        let row = encode_row(4, &fields, &values).unwrap();
+        assert_eq!(row, vec![0xab, 0x01, 0, 0]);
+        let back = unsafe { decode_row(row.as_ptr(), &fields).unwrap() };
+        assert_eq!(back.get("V").unwrap(), "AB010000");
+    }
+
+    #[test]
+    fn raw_bytes_reject_odd_length_non_hex_and_too_long_text() {
+        assert!(raw_bytes_from_hex(2, "ABC")
+            .unwrap_err()
+            .contains("not hexadecimal"));
+        assert!(raw_bytes_from_hex(2, "XY")
+            .unwrap_err()
+            .contains("not hexadecimal"));
+        assert_eq!(raw_bytes_from_hex(1, "01").unwrap(), vec![1]);
+        assert!(raw_bytes_from_hex(1, "010203")
+            .unwrap_err()
+            .contains("does not fit"));
     }
 
     #[test]
@@ -578,7 +745,7 @@ mod tests {
         );
         let row = encode_row(12, &fields, &values).unwrap();
         assert_eq!(&row[2..4], &(-300i16).to_le_bytes());
-        let back = unsafe { decode_row(row.as_ptr(), &fields) };
+        let back = unsafe { decode_row(row.as_ptr(), &fields).unwrap() };
         assert_eq!(back.get("B").unwrap(), "-300");
         assert_eq!(back.get("C").unwrap(), "9223372036854775807");
     }
@@ -676,7 +843,7 @@ mod tests {
         // Beim Lesen aus dem Speicher geht der Text unverändert an den Wrapper.
         let row = ascii16("0001");
         let fields = [num_field("POSITION", 0, 4)];
-        let obj = unsafe { decode_row(row.as_ptr(), &fields) };
+        let obj = unsafe { decode_row(row.as_ptr(), &fields).unwrap() };
         assert_eq!(obj.get("POSITION"), Some(&serde_json::json!("0001")));
     }
 
@@ -687,7 +854,7 @@ mod tests {
         let mut values = serde_json::Map::new();
         values.insert("LENG".into(), serde_json::json!("000030"));
         let row = encode_row(12, &fields, &values).unwrap();
-        let back = unsafe { decode_row(row.as_ptr(), &fields) };
+        let back = unsafe { decode_row(row.as_ptr(), &fields).unwrap() };
         assert_eq!(back.get("LENG"), Some(&serde_json::json!("000030")));
     }
 
@@ -715,7 +882,7 @@ mod tests {
     fn decode_row_reads_each_field_back_with_its_full_width() {
         let row = [b'a', 0, b'b', 0, b'Z', 0];
         let fields = [field("FUNCNAME", 0, 2), field("GROUPNAME", 4, 1)];
-        let obj = unsafe { decode_row(row.as_ptr(), &fields) };
+        let obj = unsafe { decode_row(row.as_ptr(), &fields).unwrap() };
         assert_eq!(obj.get("FUNCNAME"), Some(&serde_json::json!("ab")));
         assert_eq!(obj.get("GROUPNAME"), Some(&serde_json::json!("Z")));
     }
@@ -727,7 +894,7 @@ mod tests {
         values.insert("FUNCNAME".into(), serde_json::json!("RFC_PING"));
         values.insert("GROUPNAME".into(), serde_json::json!("SR"));
         let row = encode_row(10, &fields, &values).unwrap();
-        let back = unsafe { decode_row(row.as_ptr(), &fields) };
+        let back = unsafe { decode_row(row.as_ptr(), &fields).unwrap() };
         assert_eq!(back.get("FUNCNAME"), Some(&serde_json::json!("RFC")));
         assert_eq!(back.get("GROUPNAME"), Some(&serde_json::json!("SR")));
     }

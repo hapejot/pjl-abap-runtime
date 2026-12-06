@@ -34,6 +34,10 @@ impl<'ctx> Codegen<'ctx> {
         };
         let layout = self.layouts[i].clone();
         let Some(k) = layout.fields.iter().position(|(n, _)| n == field) else {
+            // SY ist SYST: ein Systemfeld, das SYST nicht hat, existiert nicht (wie im Übersetzer)
+            if base == "sy" {
+                return err(line, format!("Field 'sy-{field}' is not declared"));
+            }
             return err(line, format!("Component '{field}' unknown in '{base}'"));
         };
         let fty = layout.fields[k].1;

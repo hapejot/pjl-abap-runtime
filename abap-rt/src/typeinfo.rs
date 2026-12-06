@@ -225,7 +225,7 @@ impl TypeSource for EmbeddedSource {
 /// gespeichert. Eine Änderung der Dateien wirkt erst in einem neuen Lauf.
 pub struct FolderSource {
     dir: PathBuf,
-    catalog: OnceCell<Result<TypeCatalog<DirSource>, String>>,
+    catalog: OnceCell<Result<TypeCatalog, String>>,
 }
 
 impl FolderSource {
@@ -238,13 +238,16 @@ impl FolderSource {
     }
 
     /// Liest den Ordner wie `ddic::load_dir`, prüft aber jede Datei vorab (siehe `check_file`). Fehler nennen den Pfad.
-    fn load(dir: &Path) -> Result<TypeCatalog<DirSource>, String> {
+    fn load(dir: &Path) -> Result<TypeCatalog, String> {
         let files = ddic::dir_files(dir)?;
         for (path, text) in &files {
             check_file(path, text)?;
         }
         let loaded = ddic::from_files(&files);
-        Ok(TypeCatalog::new(DirSource::new(dir.to_path_buf(), loaded)))
+        Ok(TypeCatalog::new(Box::new(DirSource::new(
+            dir.to_path_buf(),
+            loaded,
+        ))))
     }
 }
 

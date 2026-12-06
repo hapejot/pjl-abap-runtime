@@ -16,6 +16,7 @@ serde_json = "1"
 toml = "0.8"
 # RFC-Aufruf (FR-023). Nur mit Feature `rfc`; ohne Feature baut die Laufzeit ohne SAP NW RFC SDK.
 librfc-rust = { path = "../../sapnwrfcsdk-rust", optional = true }
+tracing = "0.1.44"
 
 [features]
 rfc = ["dep:librfc-rust"]

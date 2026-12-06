@@ -25,7 +25,7 @@ pub fn type_table(ddic: &Ddic) -> Option<String> {
         .chain(ddic.elements.iter().map(|(name, _)| name.to_lowercase()))
         .chain(ddic.table_types.iter().map(|(name, _)| name.to_lowercase()))
         .collect();
-    let catalog = TypeCatalog::new(DirSource::new(PathBuf::new(), ddic.clone()));
+    let catalog = TypeCatalog::new(Box::new(DirSource::new(PathBuf::new(), ddic.clone())));
     let mut types = BTreeMap::new();
     for name in names {
         // Ein Typ, den der Katalog nicht auflöst, fehlt in der Tabelle. Die Meldung dazu kommt bei der Verwendung.

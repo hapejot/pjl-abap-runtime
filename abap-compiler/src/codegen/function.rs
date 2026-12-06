@@ -601,11 +601,20 @@ impl<'ctx> Codegen<'ctx> {
             Ty::IntN(crate::lower::IntWidth::I1) => (AbapKind::Int1, 0),
             Ty::IntN(crate::lower::IntWidth::I2) => (AbapKind::Int2, 0),
             Ty::IntN(crate::lower::IntWidth::I8) => (AbapKind::Int8, 0),
+            Ty::Bytes(n) => (AbapKind::Byte, n),
             Ty::Struct(_) => (AbapKind::Struct, 0),
             Ty::Str => (AbapKind::Other("string".to_string()), 0),
-            Ty::Packed { .. } => (AbapKind::Other("p".to_string()), 0),
+            Ty::Packed { digits, scale } => (AbapKind::Packed(scale), packed_bytes(digits)),
             Ty::Table(_) => (AbapKind::Other("table".to_string()), 0),
             _ => (AbapKind::Other("this type".to_string()), 0),
+        }
+    }
+
+    /// Skala der Art für die Laufzeit: Nachkommastellen bei gepackten Feldern, sonst 0.
+    fn remote_kind_scale(kind: &crate::rfc::AbapKind) -> usize {
+        match kind {
+            crate::rfc::AbapKind::Packed(scale) => *scale,
+            _ => 0,
         }
     }
 
@@ -623,6 +632,8 @@ impl<'ctx> Codegen<'ctx> {
             AbapKind::Int1 => 11,
             AbapKind::Int2 => 12,
             AbapKind::Int8 => 13,
+            AbapKind::Byte => 14,
+            AbapKind::Packed(_) => 15,
             AbapKind::Other(_) => 0,
         }
     }
@@ -633,6 +644,7 @@ impl<'ctx> Codegen<'ctx> {
         let field = self.ctx.struct_type(
             &[
                 self.ptrt.into(),
+                self.i64t.into(),
                 self.i64t.into(),
                 self.i64t.into(),
                 self.i64t.into(),
@@ -752,7 +764,9 @@ impl<'ctx> Codegen<'ctx> {
                                 k @ (crate::rfc::AbapKind::Int
                                 | crate::rfc::AbapKind::Int1
                                 | crate::rfc::AbapKind::Int2
-                                | crate::rfc::AbapKind::Int8),
+                                | crate::rfc::AbapKind::Int8
+                                | crate::rfc::AbapKind::Byte
+                                | crate::rfc::AbapKind::Packed(_)),
                             ) => k,
                             _ if f.numeric => crate::rfc::AbapKind::Num,
                             _ => crate::rfc::AbapKind::Char,
@@ -835,6 +849,7 @@ impl<'ctx> Codegen<'ctx> {
                                 .into(),
                             self.len(*flen).into(),
                             self.len(*offset).into(),
+                            self.len(Self::remote_kind_scale(fkind)).into(),
                         ],
                     )?;
                 }

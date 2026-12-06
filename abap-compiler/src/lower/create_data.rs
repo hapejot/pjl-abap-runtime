@@ -167,6 +167,7 @@ fn push_with_components(ty: Ty, structs: &[StructDef], out: &mut Vec<Ty>) {
 pub(super) fn candidates(
     declared: &[Ty],
     names: &HashMap<String, Ty>,
+    ddic: &HashMap<String, Ty>,
     structs: &[StructDef],
 ) -> Vec<Ty> {
     let mut out = Vec::new();
@@ -176,8 +177,9 @@ pub(super) fn candidates(
     for ty in declared {
         push_with_components(*ty, structs, &mut out);
     }
-    let mut named: Vec<(&String, &Ty)> = names.iter().collect();
-    named.sort_by(|a, b| a.0.cmp(b.0));
+    // Programmtypen verdecken DDIC-Typen gleichen Namens
+    let mut named: std::collections::BTreeMap<&String, &Ty> = ddic.iter().collect();
+    named.extend(names.iter());
     for (_, ty) in named {
         // Klassen und Interfaces stehen als Referenz im Namensverzeichnis; sie zählen nur, wenn deklariert
         if !matches!(ty, Ty::Ref(_) | Ty::Iface(_)) {
@@ -303,6 +305,7 @@ impl Lowerer {
                     }
                     [single] if single.kind == Kind::Word && size.is_empty() => {
                         let type_name = word(single);
+                        self.ddic_ty(&type_name);
                         if let Some(message) = self.ddic_unsupported.get(&type_name) {
                             return err(line, message.clone());
                         }

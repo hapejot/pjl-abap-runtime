@@ -1,5 +1,7 @@
 //! Typen, Strukturen, Klassen und Formalparameter.
 
+use tracing::trace;
+
 use super::*;
 
 impl Lowerer {
@@ -1029,9 +1031,10 @@ impl Lowerer {
     }
 
     /// Ist der einfache Typname im Programm bekannt (Quelle, Includes, DDIC, Schnittstelle)?
-    fn is_known_type(&self, name: &str) -> bool {
-        self.names.contains_key(name)
-            || self.names.contains_key(&self.qualified_type(name))
+    fn is_known_type(&mut self, name: &str) -> bool {
+        let qualified = self.qualified_type(name);
+        self.named_ty(name).is_some()
+            || self.names.contains_key(&qualified)
             || self.iface_index.contains_key(name)
             || self.interfaces.contains_key(name)
     }
@@ -1069,6 +1072,7 @@ impl Lowerer {
 
     /// Typ aus Tokens: Tabelle, Elementtyp oder Typname.
     pub(super) fn ty_of(&mut self, toks: &[Token], line: usize) -> Result<Ty, CompileError> {
+        trace!("Determining type from tokens: {:?}", toks);
         let end = toks
             .iter()
             .position(|token| {
@@ -1110,12 +1114,11 @@ impl Lowerer {
         if toks.len() >= 3 && toks[0].is_word("LINE") && toks[1].is_word("OF") {
             let source = word(&toks[2]);
             let qualified = self.qualified_type(&source);
-            return match self
-                .names
-                .get(&qualified)
-                .or_else(|| self.names.get(&source))
-                .copied()
-            {
+            let found = match self.names.get(&qualified).copied() {
+                Some(ty) => Some(ty),
+                None => self.named_ty(&source),
+            };
+            return match found {
                 Some(Ty::Table(element)) => Ok(element.ty()),
                 Some(other) => err(
                     line,
@@ -1123,6 +1126,9 @@ impl Lowerer {
                 ),
                 None if is_builtin_type_name(&source) || is_unsupported_abap_type(&source) => {
                     Ok(self.external_type(&format!("line-of=>{qualified}")))
+                }
+                None if source.starts_with("sy-") => {
+                    err(line, format!("Field '{}' is not declared", toks[2].text))
                 }
                 None => match self.ddic_unsupported.get(&source).cloned() {
                     Some(msg) => err(line, msg),
@@ -1151,25 +1157,22 @@ impl Lowerer {
                 return Ok(Ty::Iface(index));
             }
             let qualified = self.qualified_type(&referenced);
-            return Ok(
-                match self
-                    .names
-                    .get(&referenced)
-                    .or_else(|| self.names.get(&qualified))
-                    .copied()
-                {
-                    Some(Ty::Ref(i)) => Ty::Ref(i),
-                    Some(_) => self.external_type(&referenced),
-                    None if self.interfaces.contains_key(&referenced) => {
-                        self.external_type(&referenced)
-                    }
-                    None if referenced == "data" || referenced == "object" => {
-                        self.external_type(&referenced)
-                    }
-                    None if is_system_type_owner(&referenced) => self.external_type(&referenced),
-                    None => return err(line, format!("Class '{referenced}' not defined")),
-                },
-            );
+            let found = match self.named_ty(&referenced) {
+                Some(ty) => Some(ty),
+                None => self.names.get(&qualified).copied(),
+            };
+            return Ok(match found {
+                Some(Ty::Ref(i)) => Ty::Ref(i),
+                Some(_) => self.external_type(&referenced),
+                None if self.interfaces.contains_key(&referenced) => {
+                    self.external_type(&referenced)
+                }
+                None if referenced == "data" || referenced == "object" => {
+                    self.external_type(&referenced)
+                }
+                None if is_system_type_owner(&referenced) => self.external_type(&referenced),
+                None => return err(line, format!("Class '{referenced}' not defined")),
+            });
         }
         if let Some(elem) = table_elem_tokens(toks) {
             let end = elem
@@ -1194,16 +1197,18 @@ impl Lowerer {
         }
         if let [token] = toks {
             let name = word(token);
+            trace!("Determining type for single token: {}", name);
             // Systemfelder haben festen Typ, auch als `TYPE sy-ucomm` (sonst passt der Formalparameter nicht)
-            if let Some(ty) = system_field_type(&name) {
+            if let Some(ty) = self.system_field_type(&name) {
                 return Ok(ty);
             }
+            check_system_field(&name, line, &token.text)?;
             let qualified = self.qualified_type(&name);
+            trace!("Qualified type name: {}", qualified);
+            
             if let Some(ty) = self
-                .names
-                .get(&name)
-                .or_else(|| self.names.get(&qualified))
-                .copied()
+                .named_ty(&name)
+                .or_else(|| self.names.get(&qualified).copied())
             {
                 return Ok(ty);
             }
@@ -1268,12 +1273,15 @@ impl Lowerer {
             }
             if toks.len() == 3 {
                 let source = word(&toks[2]);
-                return match self
-                    .data_types
-                    .get(&source)
-                    .or_else(|| self.names.get(&self.qualified_type(&source)))
-                    .copied()
-                {
+                let qualified = self.qualified_type(&source);
+                let found = match self.data_types.get(&source).copied() {
+                    Some(ty) => Some(ty),
+                    None => match self.names.get(&qualified).copied() {
+                        Some(ty) => Some(ty),
+                        None => self.named_ty(&source),
+                    },
+                };
+                return match found {
                     Some(Ty::Table(element)) => Ok(element.ty()),
                     Some(_) => Ok(self.external_type(&format!("line-of=>{source}"))),
                     None => Ok(self.external_type(&format!("line-of=>{source}"))),
@@ -1293,9 +1301,10 @@ impl Lowerer {
         if let [name] = toks {
             let qualified = self.qualified_type(&word(name));
             // Systemfelder mit festem Typ
-            if let Some(ty) = system_field_type(&word(name)) {
+            if let Some(ty) = self.system_field_type(&word(name)) {
                 return Ok(ty);
             }
+            check_system_field(&word(name), line, &name.text)?;
             // Attribut der eigenen Klasse (auch geerbt)
             if let Some(ty) = self.class_attribute_type(&word(name)) {
                 return Ok(ty);
@@ -1316,7 +1325,7 @@ impl Lowerer {
             if let Some(ty) = self.data_types.get(&word(name)).copied() {
                 return Ok(ty);
             }
-            if let Some(ty) = self.names.get(&word(name)).copied() {
+            if let Some(ty) = self.named_ty(&word(name)) {
                 return Ok(ty);
             }
             if let Some(ty) = self.names.get(&qualified).copied() {
@@ -1344,12 +1353,13 @@ impl Lowerer {
         if toks.len() == 3 && toks[0].is_word("LINE") && toks[1].is_word("OF") {
             let source = word(&toks[2]);
             let qualified = self.qualified_type(&source);
-            let source_type = self
-                .data_types
-                .get(&source)
-                .or_else(|| self.names.get(&source))
-                .or_else(|| self.names.get(&qualified))
-                .copied();
+            let source_type = match self.data_types.get(&source).copied() {
+                Some(ty) => Some(ty),
+                None => match self.named_ty(&source) {
+                    Some(ty) => Some(ty),
+                    None => self.names.get(&qualified).copied(),
+                },
+            };
             return match source_type {
                 Some(Ty::Table(element)) => Ok(element.ty()),
                 Some(Ty::External(_)) => Ok(self.external_type(&format!("line-of=>{qualified}"))),
@@ -1368,6 +1378,7 @@ impl Lowerer {
 
     /// Elementtyp: `i`, `string`, `c`, `c LENGTH n` oder ein bekannter Typname.
     pub(super) fn elem_of(&mut self, toks: &[Token], line: usize) -> Result<Elem, CompileError> {
+        trace!("Determining element type from tokens: {:?}", toks);
         if let Some([owner, arrow, type_name]) = toks.get(..3) {
             if arrow.is_punct("=>") || arrow.is_punct("~") {
                 let qualified = format!("{}=>{}", word(owner), word(type_name));
@@ -1446,15 +1457,15 @@ impl Lowerer {
                 Ok(Elem::Bytes(len))
             }
             [t, rest @ ..] if t.is_word("p") && !rest.is_empty() => packed_elem(rest, line),
-            [t] => match self.names.get(&word(t)) {
+            [t] => match self.named_ty(&word(t)) {
                 Some(Ty::Int) => Ok(Elem::Int),
-                Some(Ty::IntN(w)) => Ok(Elem::IntN(*w)),
-                Some(Ty::Bytes(n)) => Ok(Elem::Bytes(*n)),
+                Some(Ty::IntN(w)) => Ok(Elem::IntN(w)),
+                Some(Ty::Bytes(n)) => Ok(Elem::Bytes(n)),
                 Some(Ty::XStr) => Ok(Elem::XStr),
                 Some(Ty::Str) => Ok(Elem::Str),
-                Some(Ty::Char(n, k)) => Ok(Elem::Char(*n, *k)),
+                Some(Ty::Char(n, k)) => Ok(Elem::Char(n, k)),
                 Some(Ty::Date) => Ok(Elem::Date),
-                Some(Ty::Struct(i)) => Ok(Elem::Struct(*i)),
+                Some(Ty::Struct(i)) => Ok(Elem::Struct(i)),
                 Some(Ty::Table(_)) => err(
                     line,
                     format!("Table '{}' cannot be an element of a table", t.text),
@@ -1463,7 +1474,7 @@ impl Lowerer {
                     line,
                     "Object references as table elements not supported yet",
                 ),
-                Some(Ty::External(i)) => Ok(Elem::External(*i)),
+                Some(Ty::External(i)) => Ok(Elem::External(i)),
                 Some(Ty::Dynamic) => err(
                     line,
                     "Dynamically typed field symbol cannot be an element of a table",
@@ -1476,6 +1487,7 @@ impl Lowerer {
                         return err(line, msg.clone());
                     }
                     let name = self.qualified_type(&word(t));
+                    trace!("Qualified type name: {}", name);
                     match self.names.get(&name).copied() {
                         Some(Ty::Int) => Ok(Elem::Int),
                         Some(Ty::IntN(w)) => Ok(Elem::IntN(w)),
@@ -1503,6 +1515,9 @@ impl Lowerer {
                         ),
                         None if word(t).len() == 1 => {
                             err(line, format!("Type '{}' is not supported yet", t.text))
+                        }
+                        None if word(t).starts_with("sy-") => {
+                            err(line, format!("Field '{}' is not declared", t.text))
                         }
                         None if is_unsupported_abap_type(&word(t)) => {
                             Ok(Elem::External(self.external_type_index(&name)))
@@ -1745,20 +1760,19 @@ fn packed_elem(toks: &[Token], line: usize) -> Result<Elem, CompileError> {
 
 /// Fester Typ der Systemfelder (SAP-Standard), wenn ein Typname `sy-...` ist. Deklaration (`DATA`),
 /// Formalparameter (`IMPORTING`) und `LIKE` verwenden dieselbe Tabelle, damit die Typen übereinstimmen.
-fn system_field_type(name: &str) -> Option<Ty> {
-    match name {
-        "sy-subrc" | "sy-tabix" | "sy-index" | "sy-dbcnt" | "sy-cucol" | "sy-curow"
-        | "sy-fdpos" | "sy-tfill" | "sy-loopc" | "sy-stepl" | "sy-argc" => Some(Ty::Int),
-        "sy-arg0" | "sy-arg1" | "sy-arg2" | "sy-arg3" | "sy-arg4" | "sy-arg5" | "sy-arg6"
-        | "sy-arg7" | "sy-arg8" | "sy-arg9" => {
-            Some(Ty::Char(abap_rt::args::SY_ARG_LENGTH, CharKind::C))
-        }
-        "sy-repid" => Some(Ty::Char(40, CharKind::C)),
-        "sy-uname" => Some(Ty::Char(12, CharKind::C)),
-        "sy-ucomm" => Some(Ty::Char(crate::dynpro::UCOMM_LENGTH, CharKind::C)),
-        "sy-dynnr" => Some(Ty::Char(4, CharKind::C)),
-        "sy-langu" | "sy-msgty" => Some(Ty::Char(1, CharKind::C)),
-        _ => None,
+impl Lowerer {
+    /// Typ eines Systemfelds `sy-...`: eine Komponente der Struktur SYST, die `sy` als Typ hat (siehe
+    /// `parse_l2_program`). `None` für Namen, die SYST nicht hat.
+    pub(super) fn system_field_type(&mut self, name: &str) -> Option<Ty> {
+        let field = name.strip_prefix("sy-")?;
+        let Some(Ty::Struct(sy)) = self.ddic_ty("syst") else {
+            return None;
+        };
+        self.structs[sy]
+            .fields
+            .iter()
+            .find(|(f, _)| f == field)
+            .map(|(_, ty)| *ty)
     }
 }
 
@@ -1791,8 +1805,9 @@ fn is_builtin_type_name(name: &str) -> bool {
     )
 }
 
-/// ABAP-Elementartypen, die abapc noch nicht als eigene Typen führt, und Systemfelder `sy-...`. Sie bleiben
-/// externe Typen wie bisher und sind kein Übersetzungsfehler. Die Liste ist Annahme, siehe FR-010.
+/// ABAP-Elementartypen, die abapc noch nicht als eigene Typen führt. Sie bleiben externe Typen wie bisher und sind kein
+/// Übersetzungsfehler. Die Liste ist Annahme, siehe FR-010. Systemfelder `sy-...` gehören nicht dazu: sie müssen in
+/// SYST deklariert sein (siehe `system_field_type`).
 const ABAP_TYPES_WITHOUT_SUPPORT: &[&str] = &[
     "b",
     "s",
@@ -1808,7 +1823,16 @@ const ABAP_TYPES_WITHOUT_SUPPORT: &[&str] = &[
 ];
 
 fn is_unsupported_abap_type(name: &str) -> bool {
-    name.starts_with("sy-") || ABAP_TYPES_WITHOUT_SUPPORT.contains(&name)
+    ABAP_TYPES_WITHOUT_SUPPORT.contains(&name)
+}
+
+/// Ein Systemfeld `sy-...`, das SYST nicht deklariert, ist ein Übersetzungsfehler: das Feld existiert nicht.
+/// `shown` ist der Name, wie er im Quelltext steht.
+fn check_system_field(name: &str, line: usize, shown: &str) -> Result<(), CompileError> {
+    if name.starts_with("sy-") {
+        return err(line, format!("Field '{shown}' is not declared"));
+    }
+    Ok(())
 }
 
 /// Systemklassen und -interfaces des SAP-Standards (`cl_`, `if_`, `cx_`, `trwbo_`). abapc liest sie nicht,

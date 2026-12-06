@@ -74,9 +74,7 @@ fn check_request(
             if request.layout.is_none() {
                 return Err(CompileError {
                     line,
-                    message: format!(
-                        "file adapter: table {table} has no DDIC layout (only DDIC tables whose fields are of type C, N, D or T have one)"
-                    ),
+                    message: format!("file adapter: table {table} cannot be used without a layout"),
                 });
             }
             Ok(())
@@ -392,13 +390,12 @@ mod tests {
         let errors = check_requests(&file_config(), &program.sql_requests, &sqlite());
         assert_eq!(
             messages(&errors),
-            vec!["Line 6: file adapter: table ZFILE has no DDIC layout (only DDIC tables whose fields are of type C, N, D or T have one)"]
+            vec!["Line 6: file adapter: table ZFILE cannot be used without a layout"]
         );
     }
 
     #[test]
-    fn file_table_with_int_field_has_no_layout_and_is_reported() {
-        // INT4 ist bekannt (kein Lowering-Fehler), aber Datei-Adapter unterstützen nur C, N, D, T in Stufe 1.
+    fn file_table_with_int_field() {
         use crate::ddic::DdicType;
         let mut ddic = file_ddic();
         ddic.structs[0].1.push(("seatsmax".into(), DdicType::Int));
@@ -407,15 +404,13 @@ mod tests {
         let program =
             crate::lower::parse_source_with(src, &ddic).unwrap_or_else(|e| panic!("{e:?}"));
         let errors = check_requests(&file_config(), &program.sql_requests, &sqlite());
-        assert_eq!(
-            messages(&errors),
-            vec!["Line 3: file adapter: table ZFILE has no DDIC layout (only DDIC tables whose fields are of type C, N, D or T have one)"]
-        );
+
+        // Erwartet: Erfolgreiche übersetzung der SQL Statements
+        assert!(messages(&errors).is_empty());
     }
 
     #[test]
-    fn file_table_with_packed_field_has_no_layout_and_is_reported() {
-        // DEC hat im Katalog eine Breite in Stellen, der Datei-Adapter nimmt ihn aber nicht (nur C, N, D, T).
+    fn file_table_with_packed_field() {
         use crate::ddic::DdicType;
         let mut ddic = file_ddic();
         ddic.structs[0].1.push((
@@ -431,9 +426,6 @@ mod tests {
         let program =
             crate::lower::parse_source_with(src, &ddic).unwrap_or_else(|e| panic!("{e:?}"));
         let errors = check_requests(&file_config(), &program.sql_requests, &sqlite());
-        assert_eq!(
-            messages(&errors),
-            vec!["Line 3: file adapter: table ZFILE has no DDIC layout (only DDIC tables whose fields are of type C, N, D or T have one)"]
-        );
+        assert!(messages(&errors).is_empty());
     }
 }

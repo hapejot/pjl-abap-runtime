@@ -333,11 +333,7 @@ unverändert.
 - **Einheit:** Für die Datei gilt Zeichen (FR-022, Festlegung 1). Die Frage O2 ist für die Datei damit durch die Festlegung
   entschieden. Für RFC bleibt sie offen.
 - **Meldungen:** Keine geändert. Keine neue Meldung. `doc/sprache.md` bleibt unverändert.
-- **Tests:** `lower/mod.rs` (`file_layout_takes_c_n_d_and_t_fields_from_the_catalog_layout`,
-  `file_layout_lengths_add_up_to_the_catalog_offsets`, `file_layout_is_refused_for_int_dec_and_empty_character_fields`,
-  `file_table_with_c_n_d_and_t_gets_its_layout_through_the_translation`,
-  `file_table_with_string_component_gets_no_layout_through_the_translation`) und `sqlcheck.rs`
-  (`file_table_with_packed_field_has_no_layout_and_is_reported`).
+
 
 **Offen:** Die Laufzeit (`abap-rt/src/sql/`) nutzt das Modul noch nicht (O7). Versätze für RFC in Bytes oder Zeichen (O2).
 INT1, INT2, INT8 bleiben abgewiesen (O8). Domänen (O3) und Namensgleichheit (O4).

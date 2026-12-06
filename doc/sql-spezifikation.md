@@ -11,14 +11,14 @@ Die Doku bleibt vorerst deutsch. Alle Meldungen von Compiler und Laufzeit sind e
 
 ## 0. Ausgangslage im Code
 
-| Stelle | Heute | Folge für diese Spezifikation |
-|---|---|---|
-| `abap-compiler/src/lower/stmt.rs` (`"SELECT" \| "UPDATE" \| "MODIFY"`) | `Stmt::ExternalOperation { name }` | Wird durch `Stmt::Sql(SqlRequest)` ersetzt (Abschnitt 5). |
-| `abap-compiler/src/lower/block.rs` (`"SELECT"` als Block) | `select_loop` als externe Operation, Körper wird lowered | Wird zu einem Cursor mit `open`/`fetch`/`close` (Abschnitt 6.2). |
-| `abap-compiler/src/inspect/abap/parser.rs` | `ENDSELECT`-Blöcke werden bereits erkannt | Parser-Ansatz wiederverwenden. |
-| `abap-compiler/src/inspect/model.rs` | `SELECT`-Syntax ist für die abapGit-Inspektion modelliert (inkl. `@`-Hostvariablen, `JOIN`, `INTO TABLE @DATA(...)`) | Nur Vorlage für Tests. Die Inspektion bleibt getrennt vom Compiler. |
-| `abap-compiler/src/lower/decl.rs` | `sy-subrc`, `sy-dbcnt` sind als Systemfelder bekannt | Werden von der Laufzeit beschrieben. |
-| `abap-compiler/src/ddic.rs` | DDIC-Typen (TABL, DTEL, DOMA) werden gelesen | Quelle für Spaltentypen. Die Datenbank liefert keine Typen. |
+| Stelle                                                                 | Heute                                                                                                                | Folge für diese Spezifikation                                       |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `abap-compiler/src/lower/stmt.rs` (`"SELECT" \| "UPDATE" \| "MODIFY"`) | `Stmt::ExternalOperation { name }`                                                                                   | Wird durch `Stmt::Sql(SqlRequest)` ersetzt (Abschnitt 5).           |
+| `abap-compiler/src/lower/block.rs` (`"SELECT"` als Block)              | `select_loop` als externe Operation, Körper wird lowered                                                             | Wird zu einem Cursor mit `open`/`fetch`/`close` (Abschnitt 6.2).    |
+| `abap-compiler/src/inspect/abap/parser.rs`                             | `ENDSELECT`-Blöcke werden bereits erkannt                                                                            | Parser-Ansatz wiederverwenden.                                      |
+| `abap-compiler/src/inspect/model.rs`                                   | `SELECT`-Syntax ist für die abapGit-Inspektion modelliert (inkl. `@`-Hostvariablen, `JOIN`, `INTO TABLE @DATA(...)`) | Nur Vorlage für Tests. Die Inspektion bleibt getrennt vom Compiler. |
+| `abap-compiler/src/lower/decl.rs`                                      | `sy-subrc`, `sy-dbcnt` sind als Systemfelder bekannt                                                                 | Werden von der Laufzeit beschrieben.                                |
+| `abap-compiler/src/ddic.rs`                                            | DDIC-Typen (TABL, DTEL, DOMA) werden gelesen                                                                         | Quelle für Spaltentypen. Die Datenbank liefert keine Typen.         |
 
 ## 1. Ziel und Abgrenzung
 
@@ -38,15 +38,15 @@ die Konfiguration.
 
 ## 2. Begriffe
 
-| Begriff | Bedeutung |
-|---|---|
-| Open SQL | ABAP-Datenbankzugriff über `SELECT`, `INSERT`, `UPDATE`, `MODIFY`, `DELETE` |
-| Adapter | Laufzeitmodul, das eine SQL-IR-Anfrage gegen ein Ziel ausführt (SQLite, PostgreSQL, OData) |
-| SQL-IR | Zwischenstruktur des Compilers für jede Datenbankanfrage. Unabhängig von Dialekt und Protokoll. |
-| Hostvariable | ABAP-Variable in einer Anfrage (`@lv_x`, `:lv_x`). Wird als Parameter gebunden, nie als Text eingesetzt. |
-| Verbindung | Benannte Adapterinstanz, im Programm über den Namen gewählt (Abschnitt 9) |
-| Fähigkeit (Capability) | Was ein Adapter ausführen kann, z. B. `join`, `aggregate`, `set_update` |
-| LUW | Logische Arbeitseinheit: Änderungen bis `COMMIT WORK` oder `ROLLBACK WORK` |
+| Begriff                | Bedeutung                                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| Open SQL               | ABAP-Datenbankzugriff über `SELECT`, `INSERT`, `UPDATE`, `MODIFY`, `DELETE`                              |
+| Adapter                | Laufzeitmodul, das eine SQL-IR-Anfrage gegen ein Ziel ausführt (SQLite, PostgreSQL, OData)               |
+| SQL-IR                 | Zwischenstruktur des Compilers für jede Datenbankanfrage. Unabhängig von Dialekt und Protokoll.          |
+| Hostvariable           | ABAP-Variable in einer Anfrage (`@lv_x`, `:lv_x`). Wird als Parameter gebunden, nie als Text eingesetzt. |
+| Verbindung             | Benannte Adapterinstanz, im Programm über den Namen gewählt (Abschnitt 9)                                |
+| Fähigkeit (Capability) | Was ein Adapter ausführen kann, z. B. `join`, `aggregate`, `set_update`                                  |
+| LUW                    | Logische Arbeitseinheit: Änderungen bis `COMMIT WORK` oder `ROLLBACK WORK`                               |
 
 ## 3. Architektur
 
@@ -77,12 +77,12 @@ neue Adapter die ABAP-Regeln nicht neu umsetzen.
 
 ### 4.1 Stufen
 
-| Stufe | Inhalt | Ziel |
-|---|---|---|
-| S1 | `SELECT` aus einer Tabelle: Spalten, `WHERE` mit `=`, `<>`, `<`, `<=`, `>`, `>=`, `BETWEEN`, `IN (…)`, `LIKE`, `AND`, `OR`, `NOT`, `ORDER BY`, `UP TO n ROWS`, `SINGLE`, `INTO` (Feld, `CORRESPONDING FIELDS OF`, `TABLE`), `APPENDING TABLE`, `SELECT … ENDSELECT` | erste Lieferung |
-| S2 | `INSERT` (Zeile, `FROM TABLE`), `UPDATE` und `DELETE` mit `WHERE`, `MODIFY`, `SY-DBCNT`, `COMMIT WORK`, `ROLLBACK WORK` | Schreibzugriff |
-| S3 | `INNER JOIN`, `LEFT OUTER JOIN`, Aliase (`AS`, `~`), `DISTINCT`, `OFFSET`, Aggregate (`COUNT`, `SUM`, `MIN`, `MAX`, `AVG`), `GROUP BY`, `HAVING` | Joins und Auswertung |
-| S4 | Unterabfragen (`IN (SELECT …)`), `EXISTS`, `CONNECTION`-Zusatz | optional |
+| Stufe | Inhalt                                                                                                                                                                                                                                                              | Ziel                 |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| S1    | `SELECT` aus einer Tabelle: Spalten, `WHERE` mit `=`, `<>`, `<`, `<=`, `>`, `>=`, `BETWEEN`, `IN (…)`, `LIKE`, `AND`, `OR`, `NOT`, `ORDER BY`, `UP TO n ROWS`, `SINGLE`, `INTO` (Feld, `CORRESPONDING FIELDS OF`, `TABLE`), `APPENDING TABLE`, `SELECT … ENDSELECT` | erste Lieferung      |
+| S2    | `INSERT` (Zeile, `FROM TABLE`), `UPDATE` und `DELETE` mit `WHERE`, `MODIFY`, `SY-DBCNT`, `COMMIT WORK`, `ROLLBACK WORK`                                                                                                                                             | Schreibzugriff       |
+| S3    | `INNER JOIN`, `LEFT OUTER JOIN`, Aliase (`AS`, `~`), `DISTINCT`, `OFFSET`, Aggregate (`COUNT`, `SUM`, `MIN`, `MAX`, `AVG`), `GROUP BY`, `HAVING`                                                                                                                    | Joins und Auswertung |
+| S4    | Unterabfragen (`IN (SELECT …)`), `EXISTS`, `CONNECTION`-Zusatz                                                                                                                                                                                                      | optional             |
 
 Die Stufe ist eine Obergrenze. Ein Adapter darf weniger können (Abschnitt 8).
 

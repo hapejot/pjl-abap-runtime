@@ -195,6 +195,43 @@ impl Dec {
         }
     }
 
+    /// Zahl aus Dezimaltext mit der Skala `scale`: Vorzeichen vorn oder hinten (`-12.5`, `12.5-`), Leerraum am Rand.
+    /// Nachkommastellen über die Skala hinaus werden abgeschnitten, wie bei einer Zuweisung im Programm. Text ohne
+    /// Ziffern oder mit anderen Zeichen ist ein Fehler.
+    pub fn parse(text: &str, scale: usize) -> Result<Dec, String> {
+        let t = text.trim();
+        let (neg, body) = if let Some(rest) = t.strip_suffix('-') {
+            (true, rest)
+        } else if let Some(rest) = t.strip_prefix('-') {
+            (true, rest)
+        } else {
+            (false, t.strip_prefix('+').unwrap_or(t))
+        };
+        let (int_part, frac_part) = body.split_once('.').unwrap_or((body, ""));
+        let all_digits = int_part
+            .bytes()
+            .chain(frac_part.bytes())
+            .all(|b| b.is_ascii_digit());
+        if !all_digits || (int_part.is_empty() && frac_part.is_empty()) {
+            return Err(format!("value '{text}' is not a decimal number"));
+        }
+        let frac: String = frac_part.chars().take(scale).collect();
+        let frac = format!("{frac:0<width$}", width = scale);
+        let all = format!("{int_part}{frac}");
+        let trimmed = all.trim_start_matches('0');
+        let digits: Vec<u8> = if trimmed.is_empty() {
+            vec![0]
+        } else {
+            trimmed.bytes().map(|b| b - b'0').collect()
+        };
+        let is_zero = digits == [0];
+        Ok(Dec {
+            neg: neg && !is_zero,
+            digits,
+            scale,
+        })
+    }
+
     /// Text wie bei `WRITE`: Dezimalpunkt bei Nachkommastellen, Vorzeichen nachgestellt.
     pub fn format(&self) -> String {
         let mut digits: String = self.digits.iter().map(|d| (b'0' + d) as char).collect();

@@ -1,3 +1,0 @@
-Belegt (Probe gegen die Destination aus ABAPC_RFC_DESTINATION, Lauf mit ABAPC_RFC_TRACE): RFC_FUNCTION_SEARCH mit RFC_PING liefert eine Zeile, FUNCNAME RFC_PING, GROUPNAME SRFC. Die vorab angehaengte Zeile OLD wird durch das Ergebnis ersetzt (Zeilenzahl 1, SY-SUBRC 0). Gemessene Ausgabe: "found".
-Annahme: Die Suche nach einem vollen Namen liefert hoechstens eine Zeile. Bei anderen Systemen mit mehreren Treffern schlaegt der Fall nicht fehl, weil nur die Zeilenzahl 1 geprueft wird; dann ist der Fall anzupassen.
-Die Zeilenzahl vor dem Aufruf (OLD) prueft den Eingabeweg (set_parameters mit Zeilen), die Zeilenzahl nach dem Aufruf den Ausgabeweg (Ersetzen der Zeilen).

@@ -28,7 +28,7 @@
 use crate::ddic::Ddic;
 use crate::fugr_xml::{ParamKind, XmlFunction, XmlParam};
 use crate::lower::FuncKw;
-use crate::types::{AbapType, DirSource, NameKind, TypeCatalog, TypeError, TypeSource};
+use crate::types::{AbapType, DirSource, NameKind, TypeCatalog, TypeError};
 use std::path::PathBuf;
 
 #[cfg(feature = "rfc")]
@@ -110,6 +110,10 @@ pub enum AbapKind {
     Int2,
     /// INT8 (8 Byte)
     Int8,
+    /// RAW / BYTE (Bytefeld, Länge in Bytes)
+    Byte,
+    /// gepacktes DEC / BCD (`p`), mit der Anzahl der Nachkommastellen (Skala). Die Länge in Bytes folgt aus der Stellenzahl.
+    Packed(usize),
     /// Struktur (Komponenten werden getrennt geprüft)
     Struct,
     /// Interne Tabelle (TABLES), Art 7 für die Laufzeit
@@ -130,6 +134,8 @@ impl AbapKind {
             AbapKind::Int1 => "INT1".to_string(),
             AbapKind::Int2 => "INT2".to_string(),
             AbapKind::Int8 => "INT8".to_string(),
+            AbapKind::Byte => "x (RAW)".to_string(),
+            AbapKind::Packed(_) => "p (DEC)".to_string(),
             AbapKind::Struct => "structure".to_string(),
             AbapKind::Table => "table".to_string(),
             AbapKind::Other(name) => name.clone(),
@@ -275,6 +281,8 @@ pub fn check_struct_components(
                 | AbapKind::Int1
                 | AbapKind::Int2
                 | AbapKind::Int8
+                | AbapKind::Byte
+                | AbapKind::Packed(_)
         ) {
             return Err(format!(
                 "Component '{component}' of structure parameter '{param}' has type {}; only character, number, date, time and integer components are supported in a remote structure yet (FR-023)",
@@ -381,6 +389,8 @@ pub fn check_table_argument(
             9 => (AbapKind::Int2, "INT2"),
             10 => (AbapKind::Int1, "INT1"),
             31 => (AbapKind::Int8, "INT8"),
+            4 => (AbapKind::Byte, "BYTE (x)"),
+            2 => (AbapKind::Packed(0), "BCD (p)"),
             other => {
                 return Err(format!(
                     "Component '{}' of TABLES parameter '{name}' has SAP type {}, which is not supported in a remote table row yet (FR-023)",
@@ -394,9 +404,11 @@ pub fn check_table_argument(
             AbapKind::Num => expected_kind == AbapKind::Num,
             AbapKind::Date => expected_kind == AbapKind::Date,
             AbapKind::Time => expected_kind == AbapKind::Time,
-            AbapKind::Int | AbapKind::Int1 | AbapKind::Int2 | AbapKind::Int8 => {
+            AbapKind::Int | AbapKind::Int1 | AbapKind::Int2 | AbapKind::Int8 | AbapKind::Byte => {
                 found.kind == expected_kind
             }
+            // Die Skala der lokalen Komponente gilt; SAP-Nachkommastellen liefert der Wrapper nicht.
+            AbapKind::Packed(_) => matches!(expected_kind, AbapKind::Packed(_)),
             _ => false,
         };
         if !kind_matches {
@@ -406,10 +418,15 @@ pub fn check_table_argument(
                 found.kind.describe()
             ));
         }
-        // Ganzzahlen haben keine Länge in Zeichen (ucLength): die Breite folgt aus der Art, die Stellen aus dem Layout.
+        // Ganzzahlen und Bytefelder: die Breite folgt aus der Art (Bytes oder Stellen), nicht aus ucLength.
         let is_integer = matches!(
             found.kind,
-            AbapKind::Int | AbapKind::Int1 | AbapKind::Int2 | AbapKind::Int8
+            AbapKind::Int
+                | AbapKind::Int1
+                | AbapKind::Int2
+                | AbapKind::Int8
+                | AbapKind::Byte
+                | AbapKind::Packed(_)
         );
         let sap_chars = component_chars(component);
         if !is_integer && found.len != sap_chars {
@@ -483,15 +500,15 @@ pub fn interface_from_ddic(
     function: &XmlFunction,
     ddic: &Ddic,
 ) -> Result<Vec<RemoteParam>, String> {
-    let catalog = TypeCatalog::new(DirSource::new(PathBuf::new(), ddic.clone()));
+    let catalog = TypeCatalog::new(Box::new(DirSource::new(PathBuf::new(), ddic.clone())));
     interface_from_catalog(function, &catalog)
 }
 
 /// Schnittstelle eines Bausteins aus einem vorhandenen Katalog (FR-031, Stufe 2). Wie `interface_from_ddic`, nur ohne
 /// eigene Kopie des `Ddic`.
-pub fn interface_from_catalog<S: TypeSource>(
+pub fn interface_from_catalog(
     function: &XmlFunction,
-    catalog: &TypeCatalog<S>,
+    catalog: &TypeCatalog,
 ) -> Result<Vec<RemoteParam>, String> {
     let fname = function.name.to_uppercase();
     function
@@ -501,10 +518,10 @@ pub fn interface_from_catalog<S: TypeSource>(
         .collect()
 }
 
-fn param_from_ddic<S: TypeSource>(
+fn param_from_ddic(
     function: &str,
     p: &XmlParam,
-    catalog: &TypeCatalog<S>,
+    catalog: &TypeCatalog,
 ) -> Result<RemoteParam, String> {
     let name = p.name.to_uppercase();
     let dir = match p.kind {
@@ -540,11 +557,11 @@ fn param_from_ddic<S: TypeSource>(
 }
 
 /// Zeilentyp eines Tabellentyps aus dem Ordner (`TTYP`, Zeilenart Struktur). Fehlt die Datei, ist das ein Fehler.
-fn table_type_row<S: TypeSource>(
+fn table_type_row(
     function: &str,
     owner: &str,
     typ: &str,
-    catalog: &TypeCatalog<S>,
+    catalog: &TypeCatalog,
 ) -> Result<String, String> {
     let key = typ.to_lowercase();
     catalog.table_row(&key).map_err(|e| match e {
@@ -564,11 +581,11 @@ fn table_type_row<S: TypeSource>(
 }
 
 /// Komponenten einer Struktur aus dem Ordner als Zeilentyp. Fehlt die Struktur, ist das ein Fehler mit dem Namen.
-fn struct_components<S: TypeSource>(
+fn struct_components(
     function: &str,
     owner: &str,
     row: &str,
-    catalog: &TypeCatalog<S>,
+    catalog: &TypeCatalog,
 ) -> Result<Vec<RemoteComponent>, String> {
     let key = row.to_lowercase();
     let fields = catalog.components(&key).map_err(|e| match e {
@@ -612,11 +629,11 @@ fn struct_components<S: TypeSource>(
 /// RFC-Typ und Länge (`ucLength`) eines skalaren Parameters aus dem Ordner. Datenelement, Struktur (RFC-Typ
 /// STRUCTURE) oder Tabellentyp (Fehler). Ein Name, der Datenelement und Struktur zugleich ist, ergibt die Struktur, weil
 /// der Katalog sie zuerst sucht (FR-031, O4).
-fn scalar_type<S: TypeSource>(
+fn scalar_type(
     function: &str,
     param: &str,
     typ: &str,
-    catalog: &TypeCatalog<S>,
+    catalog: &TypeCatalog,
 ) -> Result<(i32, i32), String> {
     let key = typ.to_lowercase();
     let owner = format!("parameter '{param}'");
@@ -659,6 +676,10 @@ fn wire_type(ty: &AbapType) -> Result<(i32, i32), String> {
         AbapType::Date => (1, 16),
         AbapType::Time => (3, 12),
         AbapType::Int4 => (8, 0),
+        AbapType::Int2 => (9, 0),
+        AbapType::Int1 => (10, 0),
+        AbapType::Int8 => (31, 0),
+        AbapType::Raw(n) => (4, *n as i32),
         AbapType::Dec { .. } => (2, 0),
         AbapType::Str => (29, 0),
         other => {
@@ -916,15 +937,12 @@ mod tests {
     }
 
     #[test]
-    fn tables_row_with_a_decimal_sap_component_is_not_supported_yet() {
-        // DEC (BCD) ist in Zeilen noch nicht umgesetzt; NUM ist es seit R23.
+    fn tables_row_decimal_component_needs_a_local_packed_field() {
+        // DEC (BCD) in Zeilen: nur gegen lokales `p` (Art Packed), ein anderer lokaler Typ ist ein Fehler.
         let p = table_param(vec![component("PREIS", 2, 16)]);
-        let locals = [local("PREIS", AbapKind::Other("p".into()), 8, 0)];
+        let locals = [local("PREIS", AbapKind::Other("string".into()), 8, 0)];
         let err = check_table_argument("H20_TEST", "Z_FM", &p, &locals).unwrap_err();
-        assert!(
-            err.contains("'PREIS'") && err.contains("BCD (DEC)") && err.contains("FR-023"),
-            "{err}"
-        );
+        assert!(err.contains("'PREIS'") && err.contains("BCD (p)"), "{err}");
     }
 
     #[test]
@@ -1202,6 +1220,21 @@ mod tests {
         assert!(err.contains("does not match SAP type INT2"), "{err}");
     }
 
+    #[test]
+    fn packed_components_are_accepted_in_structures_and_rows() {
+        // BAPI_USER_GET_DETAIL, UCLASS-COUNTRY_SURCHARGE: DEC/BCD (rfc_type 2) als Komponente
+        let comps = vec![("COUNTRY_SURCHARGE".to_string(), AbapKind::Packed(2), 0usize)];
+        assert!(check_struct_components("UCLASS", &comps).is_ok());
+        let p = table_param(vec![component("SURCHARGE", 2, 0)]);
+        let locals = [local("SURCHARGE", AbapKind::Packed(2), 5, 0)];
+        let fields = check_table_argument("H20_TEST", "BAPI_TEST", &p, &locals).unwrap();
+        assert_eq!(fields[0].len, 5, "packed width is the local byte count");
+        assert!(!fields[0].numeric);
+        let char_local = [local("SURCHARGE", AbapKind::Char, 5, 0)];
+        let err = check_table_argument("H20_TEST", "BAPI_TEST", &p, &char_local).unwrap_err();
+        assert!(err.contains("does not match SAP type BCD"), "{err}");
+    }
+
     /// Schnittstelle wie in einer `*.fugr.xml`: `IMPORTING TABNAME TYPE ZRFC_TABNAME`, `EXPORTING DFIES_WA TYPE DFIES`,
     /// `TABLES DFIES_TAB` mit `DBSTRUCT DFIES`.
     const FM_FUNCTIONS: &str = r#"<FUNCTIONS><item><FUNCNAME>DDIF_TEST</FUNCNAME><IMPORT><RSIMP><PARAMETER>TABNAME</PARAMETER><TYP>ZRFC_TABNAME</TYP></RSIMP></IMPORT><EXPORT><RSEXP><PARAMETER>DFIES_WA</PARAMETER><TYP>DFIES</TYP></RSEXP></EXPORT><TABLES><RSTBL><PARAMETER>DFIES_TAB</PARAMETER><DBSTRUCT>DFIES</DBSTRUCT></RSTBL></TABLES></item></FUNCTIONS>"#;
@@ -1341,17 +1374,16 @@ mod tests {
         let src = r#"<FUNCTIONS><item><FUNCNAME>DDIF_TEST</FUNCNAME><IMPORT><RSIMP><PARAMETER>UCLEN</PARAMETER><TYP>ZRFC_RAW</TYP></RSIMP></IMPORT></item></FUNCTIONS>"#;
         let raw = (
             "zrfc_raw.dtel.xml".to_string(),
-            "<DD04V><ROLLNAME>ZRFC_RAW</ROLLNAME><DATATYPE>RAW</DATATYPE><LENG>000001</LENG></DD04V>".to_string(),
+            "<DD04V><ROLLNAME>ZRFC_RAW</ROLLNAME><DATATYPE>FLTP</DATATYPE><LENG>000016</LENG></DD04V>".to_string(),
         );
         let err = interface_from_ddic(&first_function(src), &crate::ddic::from_files(&[raw]))
-            .expect_err("RAW is not supported");
+            .expect_err("FLTP is not supported");
         assert!(
             err.contains("'ZRFC_RAW'") && err.contains("'UCLEN'"),
             "{err}"
         );
-        // RAW ist als Element abbildbar (FR-014 Stufe 2), aber nicht als Parameter einer Remote-Schnittstelle.
         assert!(
-            err.contains("has type RAW(1), which is not supported yet"),
+            err.contains("has DDIC type FLTP, which is not supported yet"),
             "{err}"
         );
     }
@@ -1405,12 +1437,12 @@ mod tests {
 
     #[test]
     fn unsupported_row_component_is_reported_with_row_function_and_reason_as_before() {
-        let ddic = crate::ddic::from_files(&[tabl("zrow", &[("ZZ", "INT1", "000003")])]);
+        let ddic = crate::ddic::from_files(&[tabl("zrow", &[("ZZ", "FLTP", "000016")])]);
         let err = interface_from_ddic(&first_function(FM_TABLES_ZROW), &ddic)
-            .expect_err("INT1 is not supported");
+            .expect_err("FLTP is not supported");
         assert_eq!(
             err,
-            "Component 'ZZ' of row type 'ZROW' of TABLES parameter 'TAB' in function module 'DDIF_TEST' has type INT1, which is not supported yet"
+            "Component 'ZZ' of row type 'ZROW' of TABLES parameter 'TAB' in function module 'DDIF_TEST' has DDIC type FLTP, which is not supported yet"
         );
     }
 

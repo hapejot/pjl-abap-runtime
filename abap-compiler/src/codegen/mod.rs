@@ -314,6 +314,8 @@ struct Rt<'ctx> {
     sy_argc: FunctionValue<'ctx>,
     /// Ein Argument in ein Feld (`SY-ARGn`), `abap_rt_sy_arg(index, ziel, len)`
     sy_arg: FunctionValue<'ctx>,
+    /// Systemdatum und Systemuhrzeit (`SY-DATUM`, `SY-UZEIT`), `abap_rt_sy_now(datum, len, uzeit, len)`
+    sy_now: FunctionValue<'ctx>,
     screen_begin: FunctionValue<'ctx>,
     screen_text: FunctionValue<'ctx>,
     screen_field: FunctionValue<'ctx>,
@@ -820,6 +822,10 @@ impl<'ctx> Codegen<'ctx> {
                 "abap_rt_sy_arg",
                 void.fn_type(&[i32t.into(), ptrt.into(), i64t.into()], false),
             ),
+            sy_now: f(
+                "abap_rt_sy_now",
+                void.fn_type(&[ptrt.into(), i64t.into(), ptrt.into(), i64t.into()], false),
+            ),
             screen_begin: f(
                 "abap_rt_screen_begin",
                 void.fn_type(
@@ -1157,8 +1163,20 @@ impl<'ctx> Codegen<'ctx> {
     /// Typtabelle des Projekts (FR-030, Stufe 3a): konstante Bytes im Datensegment, beim Start an die Laufzeit übergeben.
     /// Ohne Typtabelle entsteht nichts. Die Laufzeit meldet eine ungültige Tabelle selbst auf stderr; der Rückgabewert
     /// wird hier nicht ausgewertet, weil keine ABAP-Anweisung die Tabelle nutzt.
-    /// Prolog: `SY-ARGC` und `SY-ARG0` bis `SY-ARG9` aus den Kommandozeilenargumenten (`doc/sprache.md`, 5y).
+    /// Prolog: `SY-DATUM` und `SY-UZEIT` aus der Systemuhr (`doc/sprache.md`, 2a), `SY-ARGC` und `SY-ARG0` bis
+    /// `SY-ARG9` aus den Kommandozeilenargumenten (`doc/sprache.md`, 5y).
     fn emit_sy_args(&self) -> CResult<()> {
+        let datum = self.sy_slot("sy-datum")?;
+        let uzeit = self.sy_slot("sy-uzeit")?;
+        self.call_void(
+            self.rt.sy_now,
+            &[
+                datum.into(),
+                self.len(abap_rt::clock::DATE_LEN).into(),
+                uzeit.into(),
+                self.len(abap_rt::clock::TIME_LEN).into(),
+            ],
+        )?;
         let argc = self.call_int(self.rt.sy_argc, &[])?;
         let slot = self.sy_slot("sy-argc")?;
         llvm(self.builder.build_store(slot, argc))?;
@@ -1365,37 +1383,32 @@ impl<'ctx> Codegen<'ctx> {
         self.routine_exit = false;
 
         self.alloca.position_at_end(entry);
-        // SY-Felder für Dynpros: Programmvariablen, die der Prolog der Laufzeit meldet (Spec 8.2)
-        // SY-SUBRC und SY-DBCNT setzt die Laufzeit nach SQL-Anweisungen (Startwert 0)
-        // Kommandozeilenargumente: SY-ARGC und SY-ARG0 bis SY-ARG9 (`abap_rt::args`, `doc/sprache.md` 5y)
-        let arg = Ty::Char(abap_rt::args::SY_ARG_LENGTH, CharKind::C);
-        for (name, ty) in [
-            ("sy-ucomm", Ty::Char(UCOMM_LENGTH, CharKind::C)),
-            ("sy-dynnr", Ty::Char(4, CharKind::C)),
-            ("sy-subrc", Ty::Int),
-            ("sy-dbcnt", Ty::Int),
-            // Tabellenkontrolle (FR-017): Zeilen sichtbar und Schleifenindex
-            ("sy-loopc", Ty::Int),
-            ("sy-stepl", Ty::Int),
-            ("sy-argc", Ty::Int),
-            ("sy-arg0", arg),
-            ("sy-arg1", arg),
-            ("sy-arg2", arg),
-            ("sy-arg3", arg),
-            ("sy-arg4", arg),
-            ("sy-arg5", arg),
-            ("sy-arg6", arg),
-            ("sy-arg7", arg),
-            ("sy-arg8", arg),
-            ("sy-arg9", arg),
-        ] {
-            let slot = self.global_slot(name, ty);
-            self.pending_init.push((slot, ty));
+        // SY ist eine globale Variable vom Typ SYST (eingebauter Typ, FR-031). Die Systemfelder `sy-...` sind ihre
+        // Komponenten: Zeiger auf die Felder des Globals. Dynpros lesen die Felder über den Namen (Spec 8.2), die
+        // Laufzeit setzt SY-SUBRC und SY-DBCNT nach SQL-Anweisungen, SY-ARGC und SY-ARG0 bis SY-ARG9 zeigen die
+        // Kommandozeilenargumente (`abap_rt::args`, `doc/sprache.md` 5y). Tabellenkontrolle: SY-LOOPC, SY-STEPL.
+        let sy_ty = Ty::Struct(ir.sy_struct);
+        let sy = self.global_slot("sy", sy_ty);
+        self.pending_init.push((sy, sy_ty));
+        self.globals.insert(
+            "sy".to_string(),
+            Var {
+                slot: sy,
+                ty: sy_ty,
+                fs: false,
+                tag: None,
+            },
+        );
+        let sy_layout = self.layouts[ir.sy_struct].clone();
+        for (k, (field, ty)) in sy_layout.fields.iter().enumerate() {
+            let index = [self.i32t.const_zero(), self.i32t.const_int(k as u64, false)];
+            // SAFETY: `sy` ist ein Global des Typs `sy_layout.st`, und die Indizes liegen in seinen Feldern.
+            let slot = unsafe { sy.const_in_bounds_gep(sy_layout.st, &index) };
             self.globals.insert(
-                name.to_string(),
+                format!("sy-{field}"),
                 Var {
                     slot,
-                    ty,
+                    ty: *ty,
                     fs: false,
                     tag: None,
                 },

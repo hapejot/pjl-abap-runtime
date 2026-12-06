@@ -5,7 +5,7 @@
 //!   abapc inspect <export.zip> [--check|--objects|--deps|--external|--model|--tui|...]
 
 use abap_compiler::{
-    analyze,
+    acceptance, analyze,
     ast::CompileError,
     codegen::Codegen,
     ddicfetch, dynpro, inspect, library,
@@ -37,6 +37,7 @@ struct Cli {
     /// Optional: write the IR file
     #[clap(long = "emit-ir")]
     emit_ir: Option<PathBuf>,
+
     /// Optional: runtime library
     #[clap(long = "runtime")]
     runtime: Option<PathBuf>,
@@ -67,9 +68,16 @@ struct Cli {
     #[clap(long = "source", value_name = "ZIP-OR-DIR")]
     source: Vec<PathBuf>,
 }
-
+#[derive(Debug, Parser)]
+struct TestArgs {
+    /// Pattern to match test cases
+    #[clap(default_value = "*")]
+    pattern: String,
+}
 #[derive(Debug, Subcommand)]
 enum Sub {
+    /// Run the acceptance tests
+    Test(TestArgs),
     /// Inspect an abapGit export: objects, dependencies, external requirements, TUI
     Inspect(inspect::cli::Options),
     /// Analyze translation errors: unknown names, presumed kind, compiler gaps
@@ -362,6 +370,15 @@ fn lower_input(
 
 fn main() {
     let cli = Cli::parse();
+    let env_filter = if matches!(cli.command, Some(Sub::Test(_))) {
+        EnvFilter::new("info")
+    } else {
+        EnvFilter::from_default_env()
+    };
+    tracing_subscriber::registry()
+        .with(fmt::layer())
+        .with(env_filter)
+        .init();
     if let Some(path) = &cli.dump_sql {
         // Nur bis zur IR übersetzen und die SQL-Anfragen als JSON ausgeben (kein Codegen, kein Linken)
         let is_zip = path
@@ -380,6 +397,11 @@ fn main() {
         return;
     }
     match cli.command {
+        Some(Sub::Test(args)) => {
+            let abapc = std::env::current_exe().unwrap_or_else(|e| fail(e));
+            acceptance::acceptance(glob::Pattern::new(&args.pattern).unwrap(), &abapc);
+            return;
+        }
         Some(Sub::Inspect(opts)) => {
             inspect::cli::run(opts);
             return;
@@ -426,10 +448,6 @@ fn main() {
         src: cli.src,
         sources: cli.source,
     };
-    tracing_subscriber::registry()
-        .with(fmt::layer())
-        .with(EnvFilter::from_default_env())
-        .init();
     info!("ABAPC starting");
     info!(
         "Translating {} into {}",

@@ -1,0 +1,2 @@
+date ok
+time ok

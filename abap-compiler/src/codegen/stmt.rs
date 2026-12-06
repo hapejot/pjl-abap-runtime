@@ -536,6 +536,8 @@ impl<'ctx> Codegen<'ctx> {
                 ))?;
                 let row = self.call_ptr(self.rt.table_row, &[handle.into(), zero_based.into()])?;
                 llvm(self.builder.build_store(target_symbol.slot, row))?;
+                // SY-TABIX: die gelesene Zeile (`READ TABLE ... INDEX`, `doc/sprache.md`, 2a)
+                self.set_sy_tabix(index)?;
                 Ok(())
             }
             Stmt::Clear { target, line } => {
@@ -725,7 +727,10 @@ impl<'ctx> Codegen<'ctx> {
                         tmp.into(),
                         self.len(self.elem_size(e) as usize).into(),
                     ],
-                )
+                )?;
+                // SY-TABIX: Zeilenindex der zuletzt angehängten Zeile (1-basiert) = Zeilenzahl nach dem Anhängen
+                let count = self.call_int(self.rt.table_count, &[h.into()])?;
+                self.set_sy_tabix(count)
             }
             Stmt::Loop {
                 table,
@@ -1365,6 +1370,9 @@ impl<'ctx> Codegen<'ctx> {
         let limit = llvm(self.alloca.build_alloca(self.i64t, "loop_limit"))?;
         let n0 = self.call_int(self.rt.table_count, &[h.into()])?;
         llvm(self.builder.build_store(limit, n0))?;
+        // SY-TABIX vor der Schleife: nach ENDLOOP steht wieder dieser Wert (`doc/sprache.md`, 2a)
+        let sy_tabix = self.sy_slot("sy-tabix")?;
+        let tabix_before = llvm(self.builder.build_load(self.i32t, sy_tabix, "tabix_before"))?;
 
         let head = self.new_block("loop_head")?;
         let bodyb = self.new_block("loop_body")?;
@@ -1383,6 +1391,13 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(bodyb);
         let cur_b = llvm(self.builder.build_load(self.i64t, idx, "lb"))?.into_int_value();
+        // SY-TABIX: Zeilenindex der aktuellen Zeile, 1-basiert
+        let row_number = llvm(self.builder.build_int_add(
+            cur_b,
+            self.i64t.const_int(1, false),
+            "tabix_row",
+        ))?;
+        self.set_sy_tabix(row_number)?;
         let row = self.call_ptr(self.rt.table_row, &[h.into(), cur_b.into()])?;
         enter(self, row, latch)?;
         self.loops.push(LoopCtx {
@@ -1407,6 +1422,18 @@ impl<'ctx> Codegen<'ctx> {
         llvm(self.builder.build_unconditional_branch(head))?;
 
         self.builder.position_at_end(exit);
+        llvm(self.builder.build_store(sy_tabix, tabix_before))?;
+        Ok(())
+    }
+
+    /// Setzt `SY-TABIX` auf den 1-basierten Zeilenindex `index` (`doc/sprache.md`, 2a).
+    pub(super) fn set_sy_tabix(&self, index: IntValue<'ctx>) -> CResult<()> {
+        let slot = self.sy_slot("sy-tabix")?;
+        let narrow = llvm(
+            self.builder
+                .build_int_truncate(index, self.i32t, "tabix_narrow"),
+        )?;
+        llvm(self.builder.build_store(slot, narrow))?;
         Ok(())
     }
 

@@ -16,4 +16,5 @@ pub mod rfc;
 pub mod sqlcheck;
 pub mod symbols;
 pub use abap_rt::types;
+pub mod acceptance;
 pub mod typetable;

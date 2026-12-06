@@ -466,16 +466,6 @@ impl<'ctx> Codegen<'ctx> {
                 if let Some(value) = self.fs_values.get(name) {
                     return Ok(*value);
                 }
-                // sy-ucomm, sy-dynnr, sy-subrc und sy-dbcnt sind Globals; die übrigen SY-Felder haben feste Werte
-                if let Some(component) = name
-                    .strip_prefix("sy-")
-                    .filter(|_| !self.globals.contains_key(name))
-                {
-                    if matches!(component, "index" | "tabix" | "fdpos" | "dynnr") {
-                        return Ok(Val::Int(self.i64t.const_zero()));
-                    }
-                    return Ok(Val::Chars(self.lit(""), 0));
-                }
                 let qualified = self
                     .self_ctx
                     .map(|(_, class)| format!("{}=>{}", self.classes[class].name, name));

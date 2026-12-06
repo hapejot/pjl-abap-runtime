@@ -114,9 +114,69 @@ bestimmt den Initialwert, siehe unten.
 
 Unbekannte Typnamen sind ein Übersetzungsfehler mit Zeile (FR-010): `DATA x TYPE zfoo.` meldet `Unknown type 'zfoo'`,
 `DATA x TYPE zcl_nix=>ty_foo.` meldet `Type 'zcl_nix=>ty_foo' is not defined`. Bekannt sind Quelle, Includes und
-DDIC aus `--ddic`. Ausgenommen bleiben Builtins, Systemfelder `sy-...` und SAP-Systemtypen (`cl_`, `if_`, `cx_`,
-`trwbo_`), die abapc nicht liest. Belegt: Akzeptanzfälle `m22_error_unknown_type`, `m22_error_unknown_qualified_type`,
+DDIC aus `--ddic`. Ausgenommen bleiben Builtins und SAP-Systemtypen (`cl_`, `if_`, `cx_`,
+`trwbo_`), die abapc nicht liest. Systemfelder `sy-...` müssen in `SYST` deklariert sein (Abschnitt 2a). Belegt: Akzeptanzfälle `m22_error_unknown_type`, `m22_error_unknown_qualified_type`,
 `m22_error_unknown_ref_to`.
+
+## 2a. Systemfelder (`SY`)
+
+`SY` ist eine globale Variable vom Typ `SYST` (eingebauter Typ, siehe Abschnitt 2). Die Systemfelder `SY-…` sind ihre
+Komponenten. `SY-SUBRC` und `sy-subrc` bezeichnen dasselbe Feld. `SY` kann als Ganzes gelesen und zugewiesen werden
+(`lx_sy = sy.`, Fall `055_sy_is_structure`). Im Speicher ist `SY` ein Global der Struktur, jedes Systemfeld ist ein
+Feld darin (Codegen, `abap_g_sy`).
+
+Die folgende Tabelle listet alle Felder von `SYST`. Die Typen übernimmt der Übersetzer aus `SYST`; sie sind nicht gegen
+ein SAP-System geprüft. Die Spalte „Gesetzt durch“ nennt, wer den Wert während des Laufs schreibt. „Nicht gesetzt“ heißt:
+Das Feld hat den Initialwert und das Programm ändert es nicht. „Beleg“ nennt den Abschnitt, der das Feld ausdrücklich
+behandelt.
+
+| Feld              | Typ     | Gesetzt durch                                                                              | Beleg                                         |
+| ----------------- | ------- | ------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| `SUBRC`           | `i`     | Anweisungen mit Rückgabewert: SQL, Funktionsbausteine, `CREATE DATA`, Datenreferenzen, RFC | Abschnitte 5a, 5m, 5q, 5v, 5x                 |
+| `TABIX`           | `i`     | `LOOP AT` (Zeilenindex im Schleifenkörper, nach `ENDLOOP` wieder der Wert davor), `READ TABLE … INDEX` (die gelesene Zeile), `APPEND` (Zeilenzahl nach dem Anhängen). Hash-Tabellen und Schlüssel-Zugriffe fehlen (Lücke) | Abschnitt 2a, Fall `064_sy_tabix`            |
+| `INDEX`           | `i`     | Nicht gesetzt                                                                              | Lücke gegenüber dem Standard                  |
+| `DBCNT`           | `i`     | SQL: Zahl der gelesenen oder betroffenen Zeilen                                            | Abschnitt 5a                                  |
+| `CUCOL`           | `i`     | Nicht gesetzt                                                                              | Lücke gegenüber dem Standard                  |
+| `CUROW`           | `i`     | Nicht gesetzt                                                                              | Lücke gegenüber dem Standard                  |
+| `FDPOS`           | `i`     | Nicht gesetzt                                                                              | Lücke gegenüber dem Standard                  |
+| `TFILL`           | `i`     | Nicht gesetzt                                                                              | Lücke gegenüber dem Standard                  |
+| `LOOPC`           | `i`     | Tabellenkontrolle im Dynpro (Schleifenindex)                                               | Abschnitt 5l                                  |
+| `STEPL`           | `i`     | Tabellenkontrolle im Dynpro (erste Zeile des Ausschnitts)                                  | Abschnitt 5l                                  |
+| `ARGC`            | `i`     | Prolog des Programms: Zahl der Kommandozeilenargumente                                     | Abschnitt 5y                                  |
+| `ARG0` bis `ARG9` | `c` 255 | Prolog des Programms: Kommandozeilenargumente                                              | Abschnitt 5y                                  |
+| `REPID`           | `c` 40  | Nicht gesetzt (Programmname)                                                               | Lücke gegenüber dem Standard                  |
+| `UNAME`           | `c` 12  | Nicht gesetzt (Benutzername)                                                               | Lücke gegenüber dem Standard                  |
+| `UCOMM`           | `c` 70  | Dynpro: Funktionscode der Eingabe                                                          | `doc/dynpro-spezifikation.md` (Funktionscode) |
+| `DYNNR`           | `c` 4   | Dynpro: Nummer des laufenden Bildes                                                        | `doc/dynpro-spezifikation.md`                 |
+| `LANGU`           | `c` 1   | Nicht gesetzt (Anmeldesprache)                                                             | Lücke gegenüber dem Standard                  |
+| `MSGTY`           | `c` 1   | Nicht gesetzt (Meldungsart)                                                                | Lücke gegenüber dem Standard                  |
+| `DATUM`           | `d`     | Prolog des Programms: Systemdatum (UTC, siehe Festlegung)                                  | Fall `063_sy_datum_uzeit`                     |
+| `UZEIT`           | `t`     | Prolog des Programms: Systemuhrzeit (UTC, siehe Festlegung)                                | Fall `063_sy_datum_uzeit`                     |
+
+Jeder Zugriff auf `SY-<FELD>` setzt voraus, dass `<FELD>` in `SYST` deklariert ist. Ein Feld, das `SYST` nicht hat, zum
+Beispiel `SY-ZZFELD`, ist ein Übersetzungsfehler: `Field 'sy-zzfeld' is not declared`. Das gilt für Ausdrücke, Ziele,
+Typangaben (`TYPE sy-zzfeld`, `LIKE sy-zzfeld`, `LINE OF`) und Elementtypen von Tabellen. Es gibt keinen stillen
+Ersatzwert. Belegt: Akzeptanzfälle `062_error_sy_undeclared_field`, `055_sy_is_structure`.
+
+**Festlegung des Projekts**: `SY-DATUM` und `SY-UZEIT` werden beim Start des Programms aus derselben Systemuhr gesetzt,
+in UTC. Die Zeitzone des Application Servers ist noch nicht festgelegt.
+
+**SY-TABIX im Detail** (Belege: ABAP-Schlüsselwortdokumentation, Release 7.52, Seiten „LOOP AT itab“, „READ TABLE“,
+„APPEND“ und „Systemfelder“):
+- `LOOP AT itab`: Im Schleifenkörper steht in `SY-TABIX` der 1-basierte Zeilenindex der aktuellen Zeile. Nach `ENDLOOP`
+  steht wieder der Wert von vor der Schleife. Läuft die Schleife nicht (leere Tabelle), bleibt der Wert unverändert.
+  Ein Verlassen mit `EXIT` behandelt abapc wie `ENDLOOP`. Die Doku nennt diesen Fall nicht ausdrücklich (Vermutung).
+- `READ TABLE … INDEX n`: `SY-TABIX` ist `n`, die gelesene Zeile.
+- `APPEND`: `SY-TABIX` ist die Zeile der zuletzt angehängten Zeile.
+- Nicht umgesetzt: Hash-Tabellen (Doku: `SY-TABIX` ist dort 0). abapc unterscheidet die Tabellenarten derzeit nicht. Zugriff
+  über Schlüssel bei `READ TABLE`. Bei `INSERT`, `DELETE` und `MODIFY` setzt abapc `SY-TABIX` nicht; die Doku belegt dafür
+  nur den Fehlerfall („not set“).
+
+Fehlt ein Feld, das der Standard hat, ist das eine Lücke der Struktur `SYST`. Sie wird durch Ergänzen von `SYST` geschlossen,
+nicht durch Ausnahmen im Übersetzer.
+
+**Festlegung des Projekts**: Die Felder `ARGC` und `ARG0` bis `ARG9` gehören nicht zum SAP-Standard. Ihr Name und ihre
+Länge sind eine Vorgabe des Projekts (Abschnitt 5y).
 
 ## 3. Zeichen, Längen und Vergleich
 

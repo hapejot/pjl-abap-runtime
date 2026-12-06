@@ -161,7 +161,7 @@ impl Lowerer {
                 "SELECT with SINGLE or INTO TABLE cannot have ENDSELECT",
             );
         }
-        let Some(Ty::Struct(sidx)) = self.names.get(&c.table).copied() else {
+        let Some(Ty::Struct(sidx)) = self.named_ty(&c.table) else {
             for x in self.names.keys() {
                 info!("available {}", x);
             }
@@ -683,9 +683,9 @@ impl Lowerer {
     }
 
     /// DDIC-Tabelle (Struktur) aus einem Namen. Ohne DDIC-Information ist es ein Übersetzungsfehler.
-    fn db_table(&self, t: &Token, line: usize) -> Result<(String, usize), CompileError> {
+    fn db_table(&mut self, t: &Token, line: usize) -> Result<(String, usize), CompileError> {
         let name = word(t);
-        match self.names.get(&name).copied() {
+        match self.named_ty(&name) {
             Some(Ty::Struct(sidx)) => Ok((name.to_uppercase(), sidx)),
             _ => err(
                 line,
@@ -799,7 +799,11 @@ impl Lowerer {
 
     /// `INSERT INTO tab VALUES wa`, `INSERT tab FROM wa`, `INSERT tab FROM TABLE itab [ACCEPTING DUPLICATE KEYS]`.
     /// `None` bei der internen Form.
-    fn plan_insert(&self, toks: &[Token], line: usize) -> Result<Option<WritePlan>, CompileError> {
+    fn plan_insert(
+        &mut self,
+        toks: &[Token],
+        line: usize,
+    ) -> Result<Option<WritePlan>, CompileError> {
         match (toks.get(1), toks.get(2)) {
             (Some(into), Some(name)) if into.is_word("INTO") => {
                 if name.is_word("TABLE") || name.kind != Kind::Word || self.is_local(name) {
@@ -867,7 +871,7 @@ impl Lowerer {
     }
 
     /// `UPDATE tab SET spalte = wert, ... [WHERE ...]` oder `UPDATE tab FROM wa` (nach Schlüssel).
-    fn plan_update(&self, toks: &[Token], line: usize) -> Result<WritePlan, CompileError> {
+    fn plan_update(&mut self, toks: &[Token], line: usize) -> Result<WritePlan, CompileError> {
         let Some(name) = toks.get(1).filter(|t| t.kind == Kind::Word) else {
             return err(line, "UPDATE without table name");
         };
@@ -987,7 +991,11 @@ impl Lowerer {
 
     /// `DELETE FROM tab [WHERE ...]`, `DELETE tab FROM wa`, `DELETE tab FROM TABLE itab`. Lokale Namen sind die
     /// interne Form (`None`).
-    fn plan_delete(&self, toks: &[Token], line: usize) -> Result<Option<WritePlan>, CompileError> {
+    fn plan_delete(
+        &mut self,
+        toks: &[Token],
+        line: usize,
+    ) -> Result<Option<WritePlan>, CompileError> {
         match (toks.get(1), toks.get(2)) {
             (Some(from), Some(name)) if from.is_word("FROM") => {
                 if name.is_word("TABLE") {
@@ -1043,7 +1051,11 @@ impl Lowerer {
     }
 
     /// `MODIFY tab FROM wa` und `MODIFY tab FROM TABLE itab`. Lokale Namen sind die interne Form (`None`).
-    fn plan_modify(&self, toks: &[Token], line: usize) -> Result<Option<WritePlan>, CompileError> {
+    fn plan_modify(
+        &mut self,
+        toks: &[Token],
+        line: usize,
+    ) -> Result<Option<WritePlan>, CompileError> {
         match (toks.get(1), toks.get(2)) {
             (Some(name), Some(from)) if name.kind == Kind::Word && from.is_word("FROM") => {
                 if self.is_local(name) {
@@ -2791,12 +2803,20 @@ mod tests {
     }
 
     #[test]
-    fn ddic_table_with_a_non_char_field_gets_no_layout() {
+    fn ddic_table_layout_with_a_non_char_field() {
         let ddic = file_ddic(Some(("seatsmax", crate::ddic::DdicType::Int)));
         let ir = lower_with_ddic(
             "SELECT SINGLE * FROM zfile INTO ls_zfile WHERE carrid = 'LH'.",
             &ddic,
         );
-        assert_eq!(ir.sql_requests[0].layout, None);
+        if let Some(layout) = ir.sql_requests[0].layout.as_ref() {
+            assert_eq!(layout.fields.len(), 5);
+            let seatsmax_field = &layout.fields[4];
+            assert_eq!(seatsmax_field.name, "seatsmax");
+            assert_eq!(seatsmax_field.kind, CharType::Numc);
+            assert_eq!(seatsmax_field.length, 10);
+        } else {
+            panic!("expected some layout");
+        }
     }
 }
