@@ -183,8 +183,8 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Prolog (Spec 8.2): zuerst die SY-Felder, dann Dynpros und GUI-Status in der Reihenfolge der Datei.
     pub(super) fn emit_screen_prolog(&mut self, file: &DynproFile, ir: &Ir) -> CResult<()> {
-        let ucomm = self.global_ptr("sy-ucomm", 0)?;
-        let dynnr = self.global_ptr("sy-dynnr", 0)?;
+        let ucomm = self.sy_slot("sy-ucomm")?;
+        let dynnr = self.sy_slot("sy-dynnr")?;
         self.call_void(
             self.rt.screen_sy,
             &[
@@ -498,8 +498,8 @@ impl<'ctx> Codegen<'ctx> {
         let cur = llvm(self.builder.build_struct_gep(st, ctl, 1, "tc_cur"))?;
         let lines = llvm(self.builder.build_struct_gep(st, ctl, 2, "tc_lines"))?;
         let tab = self.global_ptr(&table.table.to_lowercase(), tc.line)?;
-        let loopc = self.global_ptr("sy-loopc", tc.line)?;
-        let stepl = self.global_ptr("sy-stepl", tc.line)?;
+        let loopc = self.sy_slot("sy-loopc")?;
+        let stepl = self.sy_slot("sy-stepl")?;
         self.call_void(
             self.rt.screen_tc,
             &[

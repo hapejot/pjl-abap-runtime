@@ -243,11 +243,25 @@ impl<'ctx> Codegen<'ctx> {
         Ok(p)
     }
 
+    /// Zeiger auf das Systemfeld `sy-<feld>`: ein konstanter Zeiger auf die Komponente des Globals `sy` (Typ `SYST`).
+    /// Der Übersetzer prüft die Namen vorher gegen `SYST`; ein fehlendes Feld ist daher ein interner Fehler.
     pub(super) fn sy_slot(&self, name: &str) -> CResult<PointerValue<'ctx>> {
-        match self.globals.get(name) {
-            Some(v) => Ok(v.slot),
-            None => err(0, format!("internal error: system field {name} is missing")),
-        }
+        let Some(field) = name.strip_prefix("sy-") else {
+            return err(0, format!("internal error: system field {name} is missing"));
+        };
+        let Some(sy) = self.globals.get("sy") else {
+            return err(0, format!("internal error: system field {name} is missing"));
+        };
+        let Ty::Struct(index) = sy.ty else {
+            return err(0, format!("internal error: system field {name} is missing"));
+        };
+        let layout = self.layouts[index].clone();
+        let Some(k) = layout.fields.iter().position(|(n, _)| n == field) else {
+            return err(0, format!("internal error: system field {name} is missing"));
+        };
+        let indices = [self.i32t.const_zero(), self.i32t.const_int(k as u64, false)];
+        // SAFETY: `sy.slot` ist das Global `sy` des Typs `layout.st`, und `k` liegt in seinen Feldern.
+        Ok(unsafe { sy.slot.const_in_bounds_gep(layout.st, &indices) })
     }
 
     pub(super) fn set_sy_subrc(&self, rc: IntValue<'ctx>) -> CResult<()> {

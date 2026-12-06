@@ -1384,9 +1384,10 @@ impl<'ctx> Codegen<'ctx> {
 
         self.alloca.position_at_end(entry);
         // SY ist eine globale Variable vom Typ SYST (eingebauter Typ, FR-031). Die Systemfelder `sy-...` sind ihre
-        // Komponenten: Zeiger auf die Felder des Globals. Dynpros lesen die Felder über den Namen (Spec 8.2), die
-        // Laufzeit setzt SY-SUBRC und SY-DBCNT nach SQL-Anweisungen, SY-ARGC und SY-ARG0 bis SY-ARG9 zeigen die
-        // Kommandozeilenargumente (`abap_rt::args`, `doc/sprache.md` 5y). Tabellenkontrolle: SY-LOOPC, SY-STEPL.
+        // Komponenten; sie werden über `sy_slot` adressiert, nicht als eigene Globals registriert. Dynpros lesen die
+        // Felder über den Namen (Spec 8.2), die Laufzeit setzt SY-SUBRC und SY-DBCNT nach SQL-Anweisungen, SY-ARGC
+        // und SY-ARG0 bis SY-ARG9 zeigen die Kommandozeilenargumente (`abap_rt::args`, `doc/sprache.md` 5y).
+        // Tabellenkontrolle: SY-LOOPC, SY-STEPL.
         let sy_ty = Ty::Struct(ir.sy_struct);
         let sy = self.global_slot("sy", sy_ty);
         self.pending_init.push((sy, sy_ty));
@@ -1399,21 +1400,6 @@ impl<'ctx> Codegen<'ctx> {
                 tag: None,
             },
         );
-        let sy_layout = self.layouts[ir.sy_struct].clone();
-        for (k, (field, ty)) in sy_layout.fields.iter().enumerate() {
-            let index = [self.i32t.const_zero(), self.i32t.const_int(k as u64, false)];
-            // SAFETY: `sy` ist ein Global des Typs `sy_layout.st`, und die Indizes liegen in seinen Feldern.
-            let slot = unsafe { sy.const_in_bounds_gep(sy_layout.st, &index) };
-            self.globals.insert(
-                format!("sy-{field}"),
-                Var {
-                    slot,
-                    ty: *ty,
-                    fs: false,
-                    tag: None,
-                },
-            );
-        }
         for class in &ir.classes {
             for (name, ty) in &class.static_fields {
                 let qualified = format!("{}=>{}", class.name, name);

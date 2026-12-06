@@ -140,7 +140,7 @@ fn prepare_file_data(dir: &Path, name: &str, work: &Path) -> Result<PathBuf, Str
 }
 
 /// Übersetzt und startet einen Fall. `abapc` ist die Übersetzer-Programmdatei, die den Fall übersetzt.
-fn run_case(dir: &Path, work: &Path, abapc: &Path) -> Result<(), String> {
+fn run_case(dir: &Path, work: &Path, abapc: &Path, runtime: &Path) -> Result<(), String> {
     let name = dir.file_name().unwrap().to_string_lossy().to_string();
     let exe = work.join(format!("{name}.exe"));
     let ll = work.join(format!("{name}.ll"));
@@ -168,7 +168,9 @@ fn run_case(dir: &Path, work: &Path, abapc: &Path) -> Result<(), String> {
         .arg("-o")
         .arg(&exe)
         .arg("--emit-ir")
-        .arg(&ll);
+        .arg(&ll)
+        .arg("--runtime")
+        .arg(runtime);
     // DDIC-Fall: `ddic/` enthält abapGit-XML (DOMA, DTEL, TABL) als synthetische Testdaten
     if dir.join("ddic").is_dir() {
         compile_command.arg("--ddic").arg(dir.join("ddic"));
@@ -284,8 +286,9 @@ fn zu_pruefen_hinweis(dir: &Path) -> Option<String> {
 
 /// Führt die Fälle aus, deren Verzeichnisname zum Muster passt. `abapc` ist das Übersetzer-Programm, das jeden Fall
 /// übersetzt: `abapc test` übergibt seine eigene Programmdatei, der Test `tests/acceptance.rs` die von Cargo gebaute
-/// Binary (`CARGO_BIN_EXE_abapc`). Die Programmdatei des Testprozesses selbst ist dafür nicht geeignet.
-pub fn acceptance(pattern: glob::Pattern, abapc: &Path) {
+/// Binary (`CARGO_BIN_EXE_abapc`). Die Programmdatei des Testprozesses selbst ist dafür nicht geeignet. `runtime` ist
+/// die Laufzeit-Staticlib, die zu den Features des Übersetzers passt (`--runtime`).
+pub fn acceptance(pattern: glob::Pattern, abapc: &Path, runtime: &Path) {
     let work = std::env::temp_dir().join("abapc-acceptance");
     fs::create_dir_all(&work).unwrap();
     info!("Acceptance tests starting");
@@ -319,7 +322,7 @@ pub fn acceptance(pattern: glob::Pattern, abapc: &Path) {
                 dir.file_name().unwrap().to_string_lossy()
             );
         }
-        if let Err(msg) = run_case(dir, &work, abapc) {
+        if let Err(msg) = run_case(dir, &work, abapc, runtime) {
             warn!(
                 "{idx:3}/{:3} {:60} {msg}",
                 dirs.len(),

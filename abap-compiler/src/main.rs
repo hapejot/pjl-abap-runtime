@@ -359,8 +359,8 @@ fn lower_input(
             let prog = inspect::abap::parse_l1(&text);
             project::referenced_definitions(objects, &prog).unwrap_or_else(|e| fail(e))
         };
-        info!("globals: {:#?}", globals);
-        info!("ddic: {:#?}", ddic);
+        // info!("globals: {:#?}", globals);
+        // info!("ddic: {:#?}", ddic);
         match parse_source_with_groups(&text, &ddic, &globals, groups) {
             Ok(ir) => ir,
             Err(errors) => fail_all(errors),
@@ -399,7 +399,11 @@ fn main() {
     match cli.command {
         Some(Sub::Test(args)) => {
             let abapc = std::env::current_exe().unwrap_or_else(|e| fail(e));
-            acceptance::acceptance(glob::Pattern::new(&args.pattern).unwrap(), &abapc);
+            acceptance::acceptance(
+                glob::Pattern::new(&args.pattern).unwrap(),
+                &abapc,
+                &default_runtime(),
+            );
             return;
         }
         Some(Sub::Inspect(opts)) => {

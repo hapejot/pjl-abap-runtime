@@ -1205,7 +1205,7 @@ impl Lowerer {
             check_system_field(&name, line, &token.text)?;
             let qualified = self.qualified_type(&name);
             trace!("Qualified type name: {}", qualified);
-            
+
             if let Some(ty) = self
                 .named_ty(&name)
                 .or_else(|| self.names.get(&qualified).copied())
