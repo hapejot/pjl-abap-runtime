@@ -186,6 +186,11 @@ Länge sind eine Vorgabe des Projekts (Abschnitt 5y).
   `m3_char_compare_padding`). Für `string` gilt das nicht.
 - Teilfelder `name+off(len)` sind 0-basiert, wie in ABAP (`m3_offset_read`, `m3_offset_write`).
   Ein Offset außerhalb des Feldes ist ein Übersetzungsfehler (`m3_error_offset_out_of_range`).
+- Teilfelder ohne Offset: `name(len)`, `struct-komp(len)` und `<fs>-komp(len)` (belegt:
+  `003_component_slice`). Ohne `+off` beginnt das Teilfeld bei 0.
+- Unterscheidung Teilfeld/Methodenaufruf im Parser über Leerzeichen: `c(10)` ist ein Teilfeld
+  (keine Leerzeichen nach `(`), `c( 10 )` und `meth( )` sind Aufrufe. Eingebaute Funktionen
+  (`boolc`, `strlen`, `xstrlen`, `lines`) bleiben Aufrufe.
 - `CONCATENATE` mit `COMPRESSED` entfernt nachgestellte Leerzeichen der Operanden. Ohne
   `RESPECTING BLANKS` sind die Leerzeichen erhalten (`m3_concatenate_keeps_blanks`).
 

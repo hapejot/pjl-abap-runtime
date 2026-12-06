@@ -275,6 +275,13 @@ struct Parser<'a> {
     line: usize,
 }
 
+/// Eingebaute Funktionen, deren Klammer ohne Leerzeichen trotzdem ein Aufruf ist.
+fn is_builtin_function(name: &str) -> bool {
+    ["boolc", "strlen", "xstrlen", "lines"]
+        .iter()
+        .any(|builtin| name.eq_ignore_ascii_case(builtin))
+}
+
 fn simple_slice_expr(token: &Token, line: usize) -> Result<Expr, CompileError> {
     if token.is_punct("*") {
         return Ok(Expr::Int(-1));
@@ -297,6 +304,21 @@ impl Parser<'_> {
 
     fn peek_at(&self, offset: usize) -> Option<&Token> {
         self.toks.get(self.pos + offset)
+    }
+
+    /// Ist `name(len)` ein Teilfeld? Die Klammer steht direkt hinter `name`, und der Inhalt
+    /// direkt hinter `(`. Ein Methodenaufruf schreibt `meth( len )` mit Leerzeichen nach `(`,
+    /// `meth( )` ohne Argumente ebenso.
+    fn is_slice_paren(&self, name: &Token) -> bool {
+        let (Some(open), Some(first)) = (self.peek(), self.peek_at(1)) else {
+            return false;
+        };
+        open.is_punct("(")
+            && open.line == name.line
+            && open.col == name.col + name.text.chars().count()
+            && first.line == open.line
+            && first.col == open.col + 1
+            && !first.is_punct(")")
     }
 
     fn finish(&self, toks: &[Token]) -> Result<(), CompileError> {
@@ -860,6 +882,41 @@ impl Parser<'_> {
             {
                 self.pos += 2;
                 Ok(Expr::Var(t.text.to_lowercase()))
+            }
+            // Teilfeld: `name(len)` und `struct-komp(len)`, die Klammer direkt am Namen. Ein
+            // Methodenaufruf schreibt `meth( len )` mit Leerzeichen. Eingebaute Funktionen bleiben Aufrufe.
+            Kind::Word
+                if !is_builtin_function(&t.text)
+                    && matches!(self.peek(), Some(token) if token.is_punct("("))
+                    && self.is_slice_paren(&t) =>
+            {
+                self.pos += 1;
+                let len_token = self
+                    .peek()
+                    .ok_or_else(|| CompileError {
+                        line: self.line,
+                        message: "Substring length expected".into(),
+                    })?
+                    .clone();
+                self.pos += 1;
+                if !matches!(self.peek(), Some(token) if token.is_punct(")")) {
+                    return err(self.line, "Substring: ')' expected");
+                }
+                self.pos += 1;
+                let name = t.text.to_lowercase();
+                match simple_slice_expr(&len_token, self.line)? {
+                    Expr::Int(len) if len > 0 => Ok(Expr::Slice {
+                        name,
+                        off: 0,
+                        len: len as usize,
+                    }),
+                    Expr::Int(_) => err(self.line, "Substring length must be greater than 0"),
+                    len => Ok(Expr::DynamicSlice {
+                        name,
+                        off: Box::new(Expr::Int(0)),
+                        len: Box::new(len),
+                    }),
+                }
             }
             Kind::Word if matches!(self.peek(), Some(token) if token.is_punct("(")) => {
                 self.pos += 1;

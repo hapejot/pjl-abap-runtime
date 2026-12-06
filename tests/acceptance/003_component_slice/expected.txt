@@ -1,0 +1,6 @@
+ABCDE
+DEFG
+2026
+12
+DE
+ab
