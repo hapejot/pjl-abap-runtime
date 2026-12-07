@@ -468,12 +468,15 @@ fn main() {
     );
 
     if let Some(path) = &args.db_config {
+        trace!("check database");
         check_database(&ir, path);
     }
+    trace!("attach dynpro");
     attach_dynpro(&mut ir, &args.input, args.dynp.as_deref(), is_zip);
 
     let ctx = Context::create();
     let mut cg = Codegen::new(&ctx);
+    trace!("emit programm");
     if let Err(errors) = cg.emit_program(&ir) {
         fail_all(errors);
     }
@@ -484,6 +487,7 @@ fn main() {
     }
 
     let obj = args.output.with_extension("o");
+    trace!("emit object");
     if let Err(e) = emit_object(&cg.module, &obj) {
         fail(format!("Object file: {e}"));
     }

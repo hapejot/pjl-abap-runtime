@@ -15,7 +15,7 @@ mod tokens;
 use abap_rt::types::catalog::builtin::BuiltinSource;
 pub use ir::*;
 use tokens::*;
-use tracing::error;
+use tracing::{error, trace};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -309,11 +309,13 @@ fn parse_l2_program(
         component_access: false,
         ddic_type_names: BTreeSet::new(),
     };
+    trace!("preload ddic");
     lw.preload_ddic(ddic);
     // SY ist eine globale Variable vom Typ SYST (eingebauter Typ). Die Systemfelder `sy-...` sind ihre Komponenten.
     let Some(Ty::Struct(sy_struct)) = lw.ddic_ty("syst") else {
         unreachable!("SYST is a builtin type of the type catalog");
     };
+    trace!("make sy known");
     lw.data_types
         .insert("sy".to_string(), Ty::Struct(sy_struct));
     // Eingebaute Ausnahmeklassen für `CREATE DATA` (FR-032), vor den globalen Klassen des Pakets
@@ -372,6 +374,7 @@ fn parse_l2_program(
             lw.mark_missing_global_methods(idx, def.head.line);
         }
     }
+    tracing::trace!("globals defined");
     // Funktionsbausteine (FR-021, FR-024): Namen vorab, Köpfe nach dem Programmteil, Rümpfe nach den FORMs.
     // Bausteine ohne Gruppe stehen in `prog.items`, die der Funktionsgruppen in `prog.function_groups`.
     let ungrouped_functions: Vec<&TopItem> = prog
@@ -669,6 +672,7 @@ fn parse_l2_program(
     for table in &sql_tables {
         lw.ddic_ty(table);
     }
+    trace!("calculate dyn candidates");
     let (dyn_candidates, program_types) = if lw.create_data {
         (
             create_data::candidates(
@@ -682,6 +686,7 @@ fn parse_l2_program(
     } else {
         (Vec::new(), Vec::new())
     };
+    trace!("parse l2 done");
     Ok(Ir {
         dyn_candidates,
         program_types,
@@ -1076,6 +1081,7 @@ impl Lowerer {
     /// gemerkt. `None` für Namen, die der DDIC nicht kennt, und für nicht abbildbare Typen; deren Meldung steht dann
     /// in `ddic_unsupported`.
     fn ddic_ty(&mut self, name: &str) -> Option<Ty> {
+        trace!("ddic ty: {name}");
         let key = name.to_lowercase();
         if let Some(ty) = self.ddic_resolved.get(&key) {
             return Some(*ty);

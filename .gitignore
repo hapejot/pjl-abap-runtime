@@ -1,5 +1,6 @@
 *.zip
 *.dll
+*.ll
 *.7z
 .vs
 abapgit-inspect/target
@@ -18,3 +19,5 @@ libraries/
 *.ir
 poc-crm/crm
 poc-finance/finance
+cbam/cbam
+log

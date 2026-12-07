@@ -33,11 +33,14 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_block(&mut self, stmts: &[Stmt]) -> CResult<()> {
         // Ein fehlerhaftes Statement wird gesammelt; die übrigen Statements werden weiter erzeugt.
         for s in stmts {
+            trace!("emit statement {s:?}");
             let result = self.emit_stmt(s);
             self.collect(result);
+            trace!("check pending");
             let check = self.check_pending_after_stmt();
             self.collect(check);
         }
+        trace!("done with statements");
         Ok(())
     }
 
@@ -230,6 +233,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn emit_stmt_plain(&mut self, s: &Stmt) -> CResult<()> {
+        trace!("emit statement plain");
         match s {
             // Allokation erfolgt in `hoist`.
             Stmt::Data { .. } | Stmt::FieldSymbol { .. } => Ok(()),
@@ -859,6 +863,7 @@ impl<'ctx> Codegen<'ctx> {
         value: &Expr,
         line: usize,
     ) -> CResult<()> {
+        trace!(?target, ?value, "assign statement");
         if let Some(name) = self.table_target_name(target) {
             // Tabellenzuweisung: Zeilen der Quelle ersetzen den Inhalt des Ziels
             let dst = self.table(&name, line)?.0;

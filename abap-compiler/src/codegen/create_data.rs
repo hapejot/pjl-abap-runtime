@@ -451,6 +451,7 @@ impl<'ctx> Codegen<'ctx> {
         value: &Expr,
         line: usize,
     ) -> CResult<()> {
+        trace!("emit data ref assign");
         let Some(object) = self.data_ref_value(value)? else {
             return err(
                 line,

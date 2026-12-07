@@ -294,10 +294,14 @@ pub mod builtin {
     impl TypeSource for BuiltinSource {
         fn load(&self, name: &str) -> Result<Option<RawType>, TypeError> {
             trace!("Loading type for name: {}", name);
-            match builtin(name) {
+            let r = match builtin(name) {
                 Some(raw) => Ok(Some(raw)),
                 None => self.inner.load(name),
-            }
+            };
+            trace!("<- {:?}", r);
+            let bt = std::backtrace::Backtrace::force_capture();
+            trace!("{bt}");
+            r
         }
 
         fn origin(&self, name: &str) -> String {

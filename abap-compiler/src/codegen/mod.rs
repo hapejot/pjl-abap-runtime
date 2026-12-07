@@ -38,6 +38,7 @@ use inkwell::values::{
     PointerValue,
 };
 use inkwell::{AddressSpace, IntPredicate};
+use tracing::trace;
 
 use crate::ast::{err, BinOp, CmpOp, CompileError, Cond, Expr, NamedArg};
 use crate::lower::{
@@ -1209,6 +1210,7 @@ impl<'ctx> Codegen<'ctx> {
 
     pub fn emit_program(&mut self, ir: &Ir) -> Result<(), Vec<CompileError>> {
         let result = self.emit_program_body(ir);
+        trace!("collect result");
         self.collect(result);
         if self.errors.is_empty() {
             Ok(())
@@ -1435,17 +1437,25 @@ impl<'ctx> Codegen<'ctx> {
             self.hoist(&m.body)?;
         }
         self.flush_inits()?;
+        trace!("inits flushed");
         self.builder.position_at_end(body);
         // Typtabellen vor allen anderen Prolog-Schritten, damit die Laufzeit sie beim Start kennt (FR-030, Stufe 3a).
         // Programmtypen zuerst: dynamische Namen finden lokale Typen vor dem DDIC (FR-032, Stufe 2)
+        trace!("emit program types");
         self.emit_program_types(&ir.program_types)?;
+        trace!("emit type table");
         self.emit_type_table(ir)?;
+        trace!("emit pending values");
         self.emit_pending_values()?;
+        trace!("emity sy args");
         self.emit_sy_args()?;
+        trace!("emit screens");
         if let Some(file) = &ir.screens {
             self.emit_screen_prolog(file, ir)?;
         }
+        trace!("block");
         self.emit_block(&ir.stmts)?;
+        trace!("open?");
         self.br_if_open(exit)?;
 
         self.builder.position_at_end(exit);
@@ -1457,14 +1467,17 @@ impl<'ctx> Codegen<'ctx> {
         llvm(self.builder.build_return(Some(&self.i32t.const_zero())))?;
         llvm(self.alloca.build_unconditional_branch(body))?;
 
+        trace!("forms");
         for f in &ir.forms {
             let result = self.emit_form(f);
             self.collect(result);
         }
+        trace!("functions 1st");
         for f in &ir.functions {
             let result = self.emit_function(f);
             self.collect(result);
         }
+        trace!("modules");
         for m in ir
             .modules
             .iter()
@@ -1476,6 +1489,7 @@ impl<'ctx> Codegen<'ctx> {
             self.collect(result);
         }
         // Lokale Klassen: alle Methoden. Globale Klassen (FR-008 Stufe 2): nur die angeforderten, siehe `request_method`
+        trace!("classes first round");
         for (ci, c) in ir.classes.iter().enumerate() {
             if c.global {
                 continue;
@@ -1485,6 +1499,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.collect(result);
             }
         }
+        trace!("global queue");
         while let Some((ci, name)) = self.global_queue.pop() {
             let Some(m) = ir.classes[ci].methods.iter().find(|m| m.name == name) else {
                 continue;
@@ -1495,6 +1510,7 @@ impl<'ctx> Codegen<'ctx> {
         // Nicht angeforderte Methoden globaler Klassen: nur die Funktion für die Methodentabelle (`build_vtables`).
         // Jeder Aufruf über eine Interface-Referenz fordert alle Implementierungen seines Slots an (`emit_iface_call`),
         // daher ist dieser Rumpf nie erreichbar.
+        trace!("classes");
         for (ci, class) in self.classes.clone().iter().enumerate() {
             if !class.global {
                 continue;
@@ -1508,6 +1524,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         // Wrapper und Tabelle der Bausteine (FR-025), nach allen Rümpfen: sie brauchen die fertigen Typdeskriptoren
+        trace!("functions");
         for f in &ir.functions {
             let result = self.emit_function_wrapper(f);
             self.collect(result);
