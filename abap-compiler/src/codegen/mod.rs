@@ -258,6 +258,7 @@ struct Rt<'ctx> {
     data_create: FunctionValue<'ctx>,
     data_create_str: FunctionValue<'ctx>,
     dyn_kind: FunctionValue<'ctx>,
+    dyn_tag: FunctionValue<'ctx>,
     dyn_matches: FunctionValue<'ctx>,
     dyn_component: FunctionValue<'ctx>,
     dyn_write: FunctionValue<'ctx>,
@@ -605,6 +606,10 @@ impl<'ctx> Codegen<'ctx> {
                 ptrt.fn_type(&[ptrt.into()], false),
             ),
             dyn_kind: f("abap_rt_dyn_kind", i32t.fn_type(&[ptrt.into()], false)),
+            dyn_tag: f(
+                "abap_rt_dyn_tag",
+                ptrt.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
             dyn_matches: f(
                 "abap_rt_dyn_matches",
                 i32t.fn_type(&[ptrt.into(), ptrt.into(), i64t.into()], false),
@@ -1430,7 +1435,6 @@ impl<'ctx> Codegen<'ctx> {
             self.hoist(&m.body)?;
         }
         self.flush_inits()?;
-
         self.builder.position_at_end(body);
         // Typtabellen vor allen anderen Prolog-Schritten, damit die Laufzeit sie beim Start kennt (FR-030, Stufe 3a).
         // Programmtypen zuerst: dynamische Namen finden lokale Typen vor dem DDIC (FR-032, Stufe 2)

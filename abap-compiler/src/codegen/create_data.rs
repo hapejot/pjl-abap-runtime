@@ -149,8 +149,24 @@ impl<'ctx> Codegen<'ctx> {
         Some((global.as_pointer_value(), len))
     }
 
+    /// Tag für ein Feldsymbol ohne festen Typ: die Laufzeitbeschreibung des Typs (wie bei `CREATE DATA`), damit die
+    /// generischen Pfade ihn lesen können. Ohne Beschreibung der Typ-Tag des Codegens.
+    pub(super) fn runtime_descriptor(&self, ty: Ty, line: usize) -> CResult<PointerValue<'ctx>> {
+        let Some((json, len)) = self.shape_const(ty) else {
+            return self.type_descriptor(ty, line);
+        };
+        self.call_ptr(
+            self.rt.dyn_tag,
+            &[json.into(), self.len(len as usize).into()],
+        )
+    }
+
     /// Bedingung „Laufzeit-Tag hat den Aufbau von `ty`“. `None`, wenn der Typ keine Beschreibung hat.
-    fn tag_matches(&self, tag: PointerValue<'ctx>, ty: Ty) -> CResult<Option<IntValue<'ctx>>> {
+    pub(super) fn tag_matches(
+        &self,
+        tag: PointerValue<'ctx>,
+        ty: Ty,
+    ) -> CResult<Option<IntValue<'ctx>>> {
         let Some((json, len)) = self.shape_const(ty) else {
             return Ok(None);
         };
@@ -527,9 +543,6 @@ impl<'ctx> Codegen<'ctx> {
     /// `ASSIGN COMPONENT` mit einer Struktur in einem Feldsymbol ohne festen Typ. Ein Laufzeit-Tag geht über die
     /// Laufzeit, ein Tag des Codegens über die Zweige der Typwelt wie bisher.
     pub(super) fn emit_assign_component_open(&mut self, structure: &str, s: &Stmt) -> CResult<()> {
-        if self.dyn_candidates.is_empty() {
-            return self.emit_specialized(structure, s);
-        }
         let (component, target, line) = match s {
             Stmt::AssignComponent {
                 component,
@@ -622,29 +635,12 @@ impl<'ctx> Codegen<'ctx> {
         self.set_sy_subrc(self.i32t.const_zero())?;
         llvm(self.builder.build_unconditional_branch(end))?;
 
-        // Tag des Codegens: nur Strukturen der Typwelt kommen in Frage, sonst Laufzeitfehler wie bei ASSIGN
+        // Tag des Codegens (ohne Laufzeitbeschreibung): kein Struktur-Tag, das die Laufzeit lesen kann
         self.builder.position_at_end(static_block);
-        let mut branches = Branches::default();
-        let structures: Vec<Ty> = self
-            .dynamic_types
-            .iter()
-            .copied()
-            .filter(|t| matches!(t, Ty::Struct(_)))
-            .collect();
-        for ty in structures {
-            let want = self.type_descriptor(ty, line)?;
-            let t = llvm(self.builder.build_ptr_to_int(tag, self.i64t, "spec_t"))?;
-            let w = llvm(self.builder.build_ptr_to_int(want, self.i64t, "spec_w"))?;
-            let eq = llvm(
-                self.builder
-                    .build_int_compare(IntPredicate::EQ, t, w, "spec_eq"),
-            )?;
-            self.emit_typed_branch(structure, ty, s, eq, tag, end, &mut branches, None)?;
-        }
         self.call_void(self.rt.type_mismatch, &[])?;
         llvm(self.builder.build_unreachable())?;
         self.builder.position_at_end(end);
-        branches.result()
+        Ok(())
     }
 
     /// `ASSIGN COMPONENT` mit Name oder Position aus einem Ausdruck auf eine Struktur mit festem Typ. Die Komponente
@@ -727,7 +723,7 @@ impl<'ctx> Codegen<'ctx> {
             let compatible = target_symbol.ty == Ty::Dynamic || target_symbol.ty == field_ty;
             if compatible {
                 if let (Ty::Dynamic, Some(tag_slot)) = (target_symbol.ty, target_symbol.tag) {
-                    match self.type_descriptor(field_ty, line) {
+                    match self.runtime_descriptor(field_ty, line) {
                         Ok(descriptor) => {
                             llvm(self.builder.build_store(tag_slot, descriptor))?;
                         }
@@ -820,50 +816,6 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(Some(error))
             }
         }
-    }
-
-    /// Ein Zweig einer Anweisung mit Feldsymbol ohne festen Typ: Bei `condition` läuft die Anweisung mit dem Typ `ty`.
-    /// Die Anweisung entsteht in eigenen Blöcken. Ist sie für diesen Typ nicht übersetzbar, wird der Zweig
-    /// zurückgenommen; zur Laufzeit geht es dann in `fallback` weiter, ohne `fallback` endet er mit einem Fehler
-    /// (`abap_rt_dyn_unsupported`). Danach steht der Builder im Block für den nächsten Zweig.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn emit_typed_branch(
-        &mut self,
-        name: &str,
-        ty: Ty,
-        s: &Stmt,
-        condition: IntValue<'ctx>,
-        tag: PointerValue<'ctx>,
-        end: BasicBlock<'ctx>,
-        branches: &mut Branches,
-        fallback: Option<BasicBlock<'ctx>>,
-    ) -> CResult<()> {
-        let hit = self.new_block("fs_spec_hit")?;
-        let next = self.new_block("fs_spec_next")?;
-        llvm(self.builder.build_conditional_branch(condition, hit, next))?;
-        let failed = self.attempt(hit, end, &mut |cg| {
-            cg.fs_override.insert(name.to_string(), ty);
-            let result = cg.emit_stmt_dispatch(s);
-            cg.fs_override.remove(name);
-            result
-        })?;
-        match failed {
-            None => branches.succeeded = true,
-            Some(error) => {
-                match fallback {
-                    Some(block) => {
-                        llvm(self.builder.build_unconditional_branch(block))?;
-                    }
-                    None => {
-                        self.call_void(self.rt.dyn_unsupported, &[tag.into()])?;
-                        llvm(self.builder.build_unreachable())?;
-                    }
-                }
-                branches.first_error.get_or_insert(error);
-            }
-        }
-        self.builder.position_at_end(next);
-        Ok(())
     }
 
     /// Wert eines Laufzeit-Datenobjekts für `eval`, gelesen nach `mode`.
@@ -1225,21 +1177,6 @@ impl<'ctx> Codegen<'ctx> {
     ) -> CResult<()> {
         // Ist die Anweisung für einen Typ gleichen Aufbaus nicht übersetzbar, gelten die Regeln der Laufzeit
         let generic = self.new_block("dyn_generic")?;
-        // LOOP und READ auf eine Tabelle gehen immer über die Laufzeit: Die Zeile bekommt so ein Laufzeit-Tag, das die
-        // Anweisungen im Rumpf kennen (ein Tag des Codegens nur, wenn sein Typ zur Typwelt der Feldsymbole gehört)
-        let row_access =
-            matches!(s, Stmt::Loop { table, .. } | Stmt::ReadTable { table, .. } if table == name);
-        let candidates = if row_access {
-            Vec::new()
-        } else {
-            self.dyn_candidates.clone()
-        };
-        for ty in candidates {
-            let Some(same) = self.tag_matches(tag, ty)? else {
-                continue;
-            };
-            self.emit_typed_branch(name, ty, s, same, tag, end, branches, Some(generic))?;
-        }
         llvm(self.builder.build_unconditional_branch(generic))?;
         self.builder.position_at_end(generic);
         let symbol = self.var(name, 0)?.clone();

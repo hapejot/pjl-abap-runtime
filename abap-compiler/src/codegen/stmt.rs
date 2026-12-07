@@ -223,23 +223,8 @@ impl<'ctx> Codegen<'ctx> {
         // Ein Zweig, der für seinen Typ nicht übersetzbar ist, endet zur Laufzeit mit einem Fehler (FR-032). Scheitert
         // die Anweisung für jeden Typ, bleibt es beim Übersetzungsfehler.
         let mut branches = Branches::default();
-        for ty in self.dynamic_types.clone() {
-            let want = self.type_descriptor(ty, 0)?;
-            let t = llvm(self.builder.build_ptr_to_int(tag, self.i64t, "spec_t"))?;
-            let w = llvm(self.builder.build_ptr_to_int(want, self.i64t, "spec_w"))?;
-            let eq = llvm(
-                self.builder
-                    .build_int_compare(IntPredicate::EQ, t, w, "spec_eq"),
-            )?;
-            self.emit_typed_branch(name, ty, s, eq, tag, end, &mut branches, None)?;
-        }
-        if self.dyn_candidates.is_empty() {
-            self.call_void(self.rt.type_mismatch, &[])?;
-            llvm(self.builder.build_unreachable())?;
-        } else {
-            // Laufzeit-Tags aus CREATE DATA (FR-032)
-            self.emit_runtime_fallback(name, s, tag, end, &mut branches)?;
-        }
+        // Die Tags sind Laufzeitbeschreibungen (wie bei CREATE DATA): der generische Pfad entscheidet zur Laufzeit
+        self.emit_runtime_fallback(name, s, tag, end, &mut branches)?;
         self.builder.position_at_end(end);
         branches.result()
     }
@@ -335,18 +320,32 @@ impl<'ctx> Codegen<'ctx> {
                 let (p, ty) = self.data(source, *line)?;
                 if ty == Ty::Dynamic {
                     // Quelle ist ein dynamisches Feldsymbol: Zeiger und Tag werden übernommen
-                    if target.ty != Ty::Dynamic {
-                        return err(
-                            *line,
-                            format!("ASSIGN: dynamic source '{source}' for typed field symbol '{fs}' needs a runtime check (not supported yet)"),
-                        );
-                    }
                     let src = self.var(source, *line)?.clone();
                     let Some(src_tag) = src.tag else {
                         return err(*line, format!("Source '{source}' has no type tag"));
                     };
                     let tag = llvm(self.builder.build_load(self.ptrt, src_tag, "src_tag"))?
                         .into_pointer_value();
+                    if target.ty != Ty::Dynamic {
+                        // Typisiertes Ziel: Laufzeitprüfung des Aufbaus, sonst CASTING (wie bei ASSIGN in Ziel-Typen)
+                        let Some(same) = self.tag_matches(tag, target.ty)? else {
+                            return err(
+                                *line,
+                                format!("ASSIGN: no runtime check for field symbol '{fs}'"),
+                            );
+                        };
+                        let ok = self.new_block("assign_dyn_ok")?;
+                        let bad = self.new_block("assign_dyn_bad")?;
+                        llvm(self.builder.build_conditional_branch(same, ok, bad))?;
+                        self.builder.position_at_end(bad);
+                        self.call_void(self.rt.type_mismatch, &[])?;
+                        llvm(self.builder.build_unreachable())?;
+                        self.builder.position_at_end(ok);
+                        let descriptor = self.type_descriptor(target.ty, *line)?;
+                        llvm(self.builder.build_store(target.slot, p))?;
+                        llvm(self.builder.build_store(tag_slot, descriptor))?;
+                        return Ok(());
+                    }
                     llvm(self.builder.build_store(target.slot, p))?;
                     llvm(self.builder.build_store(tag_slot, tag))?;
                     return Ok(());
@@ -368,7 +367,7 @@ impl<'ctx> Codegen<'ctx> {
                         format!("ASSIGN: '{source}' does not match field symbol '{fs}'"),
                     );
                 }
-                let descriptor = self.type_descriptor(ty, *line)?;
+                let descriptor = self.runtime_descriptor(ty, *line)?;
                 llvm(self.builder.build_store(target.slot, p))?;
                 llvm(self.builder.build_store(tag_slot, descriptor))?;
                 Ok(())
@@ -482,7 +481,7 @@ impl<'ctx> Codegen<'ctx> {
                 let field_ty = layout.fields[field_index].1;
                 // Feldsymbol ohne festen Typ: es bekommt den Tag der Komponente (FR-032)
                 if let (Ty::Dynamic, Some(tag_slot)) = (target_symbol.ty, target_symbol.tag) {
-                    let descriptor = self.type_descriptor(field_ty, *line)?;
+                    let descriptor = self.runtime_descriptor(field_ty, *line)?;
                     let field = llvm(self.builder.build_struct_gep(
                         layout.st,
                         base,
@@ -521,7 +520,7 @@ impl<'ctx> Codegen<'ctx> {
                 // Feldsymbol ohne Typ: Typ-Tag des Zeilentyps (FR-032, Stufe 2)
                 let open = target_symbol.fs && target_symbol.ty == Ty::Dynamic;
                 if let (true, Some(tag_slot)) = (open, target_symbol.tag) {
-                    let descriptor = self.type_descriptor(element.ty(), *line)?;
+                    let descriptor = self.runtime_descriptor(element.ty(), *line)?;
                     llvm(self.builder.build_store(tag_slot, descriptor))?;
                 } else if !target_symbol.fs || target_symbol.ty != element.ty() {
                     return err(
@@ -872,8 +871,9 @@ impl<'ctx> Codegen<'ctx> {
             };
             return self.call_void(self.rt.table_assign, &[dst.into(), src.into()]);
         }
-        let dst = self.dest(target, line)?;
+        // Der Wert zuerst: ein Fehler im Ausdruck (z. B. unbekannter Name) geht vor dem Ziel
         let v = self.eval(value, line)?;
+        let dst = self.dest(target, line)?;
         self.store(dst, v, line)
     }
 
@@ -1479,7 +1479,7 @@ impl<'ctx> Codegen<'ctx> {
                 // Feldsymbol ohne Typ: Typ-Tag des Zeilentyps (FR-032, Stufe 2)
                 if let (Ty::Dynamic, Some(tag_slot)) = (v.ty, v.tag) {
                     let slot = v.slot;
-                    let descriptor = self.type_descriptor(e.ty(), line)?;
+                    let descriptor = self.runtime_descriptor(e.ty(), line)?;
                     llvm(self.builder.build_store(tag_slot, descriptor))?;
                     llvm(self.builder.build_store(slot, row))?;
                     return self.loop_filter(row, e, filter, latch, line);

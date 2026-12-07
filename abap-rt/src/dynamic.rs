@@ -386,6 +386,16 @@ pub unsafe extern "C" fn abap_rt_data_create_shape(json: *const u8, len: u64) ->
     allocate(shape_desc(json, len, "CREATE DATA"))
 }
 
+/// Laufzeit-Tag (`RtDesc`) zu einem statisch bekannten Typ. Ein Feldsymbol ohne festen Typ, dem ein statischer Wert
+/// zugewiesen wird, bekommt damit dieselben Metadaten wie ein Datenobjekt aus `CREATE DATA`.
+///
+/// # Safety
+/// `json` zeigt auf `len` Bytes UTF-8, die bis Programmende bestehen (Konstante im Programm).
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_dyn_tag(json: *const u8, len: u64) -> *const u8 {
+    shape_desc(json, len, "ASSIGN") as *const RtDesc as *const u8
+}
+
 /// Laufzeit-Tag zur Beschreibung `json` des Codegens, einmal je Konstante gebaut. Eine ungültige Beschreibung ist ein
 /// Laufzeitfehler mit `what` im Text.
 ///
