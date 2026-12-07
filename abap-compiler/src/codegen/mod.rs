@@ -385,10 +385,6 @@ pub struct Codegen<'ctx> {
     fs_values: HashMap<String, Val<'ctx>>,
     /// Handle einer Laufzeit-Tabelle in einem Feldsymbol ohne gleichen Typ, für `lines( <fs> )` (FR-032, Stufe 2)
     fs_tables: HashMap<String, PointerValue<'ctx>>,
-    /// Typwelt für dynamische Feldsymbole
-    dynamic_types: Vec<Ty>,
-    /// Typwelt für Laufzeit-Tags aus `CREATE DATA` (FR-032, `Ir::dyn_candidates`)
-    dyn_candidates: Vec<Ty>,
     /// Namen der externen Typen (`Ir::dependencies`), für `TYPE REF TO data` (FR-032)
     external_names: Vec<String>,
     ctx: &'ctx Context,
@@ -1131,8 +1127,6 @@ impl<'ctx> Codegen<'ctx> {
             body: None,
             rt,
             errors: Vec::new(),
-            dynamic_types: Vec::new(),
-            dyn_candidates: Vec::new(),
             external_names: Vec::new(),
             fs_override: HashMap::new(),
             fs_values: HashMap::new(),
@@ -1221,8 +1215,6 @@ impl<'ctx> Codegen<'ctx> {
 
     fn emit_program_body(&mut self, ir: &Ir) -> CResult<()> {
         self.constants = ir.constants.clone();
-        self.dynamic_types = ir.dynamic_types.clone();
-        self.dyn_candidates = ir.dyn_candidates.clone();
         self.external_names = ir.dependencies.clone();
         self.sql_texts = ir.sql_requests.iter().map(abap_sql_ir::encode).collect();
         self.build_layouts(&ir.structs);

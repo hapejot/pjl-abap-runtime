@@ -1,8 +1,7 @@
 //! `CREATE DATA dref TYPE (name)` und `ASSIGN dref->* TO <fs>` (FR-032, Stufe 1).
 //!
-//! Das Lowering parst die Anweisungen, legt bei Bedarf die eingebauten Ausnahmeklassen an und sammelt die Typwelt, gegen
-//! die der Codegen ein Laufzeit-Tag vergleicht (`Ir::dyn_candidates`). Die Prüfung der Referenz (`TYPE REF TO data`) und
-//! des Feldsymbols liegt im Codegen, der alle Gültigkeitsbereiche kennt.
+//! Das Lowering parst die Anweisungen und legt bei Bedarf die eingebauten Ausnahmeklassen an. Die Prüfung der Referenz
+//! (`TYPE REF TO data`) und des Feldsymbols liegt im Codegen, der alle Gültigkeitsbereiche kennt.
 
 use super::*;
 
@@ -12,23 +11,6 @@ const BUILTIN_CLASSES: [(&str, &str); 2] = [
     ("cx_sy_create_error", "cx_dynamic_check"),
     ("cx_sy_create_data_error", "cx_sy_create_error"),
 ];
-
-/// Eingebaute Typen für die Typwelt: `i`, `string`, `d`, `t`, `c` und `n` mit Länge 1, `p` mit 15 Stellen. Das sind
-/// die Typen, die `CREATE DATA` für die eingebauten Namen anlegt (`abap_rt::dynamic`).
-fn builtin_types() -> [Ty; 7] {
-    [
-        Ty::Int,
-        Ty::Str,
-        Ty::Date,
-        Ty::Char(6, CharKind::T),
-        Ty::Char(1, CharKind::C),
-        Ty::Char(1, CharKind::N),
-        Ty::Packed {
-            digits: 15,
-            scale: 0,
-        },
-    ]
-}
 
 /// Namen eingebauter Typen, die `CREATE DATA ... TYPE name` statisch annimmt (Kleinschreibung).
 const BUILTIN_TYPE_NAMES: [&str; 7] = ["c", "n", "d", "t", "i", "p", "string"];
@@ -134,61 +116,6 @@ pub(super) fn builtin_classes(prog: &Program, globals: &[AbapClass]) -> Vec<Abap
         .collect()
 }
 
-/// Typ, den der Codegen mit einem Laufzeit-Tag vergleichen kann.
-fn comparable(ty: Ty) -> bool {
-    match ty {
-        Ty::Int | Ty::Char(..) | Ty::Date | Ty::Str | Ty::Packed { .. } | Ty::Struct(_) => true,
-        // Objektreferenz (Stufe 2, `TYPE REF TO`); nur aus Deklarationen, nicht jede Klasse des Programms
-        Ty::Ref(_) | Ty::Iface(_) => true,
-        // Interne Tabelle (Stufe 2): vergleichbar, wenn der Zeilentyp es ist
-        Ty::Table(row) => !matches!(row, Elem::External(_)) && comparable(row.ty()),
-        _ => false,
-    }
-}
-
-fn push_with_components(ty: Ty, structs: &[StructDef], out: &mut Vec<Ty>) {
-    if !comparable(ty) || out.contains(&ty) {
-        return;
-    }
-    out.push(ty);
-    match ty {
-        Ty::Struct(i) => {
-            for (_, field) in &structs[i].fields {
-                push_with_components(*field, structs, out);
-            }
-        }
-        Ty::Table(row) => push_with_components(row.ty(), structs, out),
-        _ => {}
-    }
-}
-
-/// Typwelt für `CREATE DATA`: eingebaute Typen, die deklarierten Typen und alle Typnamen (DDIC und `TYPES`), jeweils
-/// mit den Komponenten ihrer Strukturen. Ohne Doppelte, in fester Reihenfolge.
-pub(super) fn candidates(
-    declared: &[Ty],
-    names: &HashMap<String, Ty>,
-    ddic: &HashMap<String, Ty>,
-    structs: &[StructDef],
-) -> Vec<Ty> {
-    let mut out = Vec::new();
-    for ty in builtin_types() {
-        push_with_components(ty, structs, &mut out);
-    }
-    for ty in declared {
-        push_with_components(*ty, structs, &mut out);
-    }
-    // Programmtypen verdecken DDIC-Typen gleichen Namens
-    let mut named: std::collections::BTreeMap<&String, &Ty> = ddic.iter().collect();
-    named.extend(names.iter());
-    for (_, ty) in named {
-        // Klassen und Interfaces stehen als Referenz im Namensverzeichnis; sie zählen nur, wenn deklariert
-        if !matches!(ty, Ty::Ref(_) | Ty::Iface(_)) {
-            push_with_components(*ty, structs, &mut out);
-        }
-    }
-    out
-}
-
 /// Typen des Programms für dynamische Namen (`CREATE DATA ... TYPE (name)`, Stufe 2): alle Typnamen außer DDIC-Typen
 /// des Projekts (die stehen in der Typtabelle des Projekts) und Klassen oder Interfaces. In fester Reihenfolge.
 pub(super) fn program_types(
@@ -214,13 +141,6 @@ impl Lowerer {
             && !self.dynamic_types.contains(&ty)
         {
             self.dynamic_types.push(ty);
-        }
-    }
-
-    /// Merkt einen deklarierten Typ für die Typwelt von `CREATE DATA`.
-    pub(super) fn note_declared_type(&mut self, ty: Ty) {
-        if comparable(ty) && !self.declared_types.contains(&ty) {
-            self.declared_types.push(ty);
         }
     }
 
@@ -341,9 +261,6 @@ impl Lowerer {
                 });
                 return Ok(());
             }
-        }
-        if let Some(ty) = *shape {
-            self.note_declared_type(ty);
         }
         out.push(stmt);
         Ok(())
@@ -488,44 +405,12 @@ mod tests {
     }
 
     #[test]
-    fn tables_with_comparable_rows_are_candidates() {
-        let ir = parse_source(
-            "DATA dref TYPE REF TO data.\nDATA itab TYPE TABLE OF i.\nCREATE DATA dref TYPE i.",
-        )
-        .unwrap();
-        assert!(ir
-            .dyn_candidates
-            .contains(&Ty::Table(crate::lower::Elem::Int)));
-    }
-
-    #[test]
     fn builtin_exception_classes_only_with_create_data() {
         let ir = parse_source("DATA dref TYPE REF TO data.\nCREATE DATA dref TYPE i.").unwrap();
         let names: Vec<&str> = ir.classes.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["cx_sy_create_error", "cx_sy_create_data_error"]);
-        assert!(!ir.dyn_candidates.is_empty());
         let ir = parse_source("DATA x TYPE i.").unwrap();
         assert!(ir.classes.is_empty());
-        assert!(ir.dyn_candidates.is_empty());
-    }
-
-    #[test]
-    fn candidates_hold_builtins_declared_types_and_components() {
-        let ir = parse_source(
-            "TYPES: BEGIN OF ty_s,\n  a TYPE c LENGTH 7,\n  b TYPE n LENGTH 3,\nEND OF ty_s.\n\
-             DATA dref TYPE REF TO data.\nDATA s TYPE ty_s.\nCREATE DATA dref TYPE i.",
-        )
-        .unwrap();
-        use crate::lower::CharKind;
-        for ty in [
-            Ty::Int,
-            Ty::Str,
-            Ty::Char(7, CharKind::C),
-            Ty::Char(3, CharKind::N),
-        ] {
-            assert!(ir.dyn_candidates.contains(&ty), "{ty:?}");
-        }
-        assert!(ir.dyn_candidates.iter().any(|t| matches!(t, Ty::Struct(_))));
     }
 
     #[test]

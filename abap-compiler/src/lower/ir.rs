@@ -756,8 +756,6 @@ pub struct Ir {
     pub interfaces: Vec<InterfaceDef>,
     pub constants: HashMap<String, Expr>,
     pub dependencies: Vec<String>,
-    /// Feste Typen, die in dynamische Feldsymbole zugewiesen werden (für Prüfungen zur Laufzeit)
-    pub dynamic_types: Vec<Ty>,
     /// MODULE-Blöcke (OUTPUT und INPUT) in Quellreihenfolge
     pub modules: Vec<ModuleDef>,
     /// Abbildung auf die Dynpro-Typen je Variablenname (Kleinschreibung), für `.dynp`-Prüfungen
@@ -778,9 +776,6 @@ pub struct Ir {
     /// Typtabelle des Projekt-DDIC als JSON (FR-030, Stufe 3a). `None`, wenn das Projekt keinen abbildbaren Typ hat.
     /// Der Codegen legt sie als Konstante ab und registriert sie im Prolog.
     pub type_table: Option<String>,
-    /// Typwelt für Daten aus `CREATE DATA` (FR-032): Typen, deren Zweig der Codegen für ein Laufzeit-Tag gleichen
-    /// Aufbaus wählt. Leer, wenn das Programm kein `CREATE DATA` enthält; dann bleibt der Code wie ohne FR-032.
-    pub dyn_candidates: Vec<Ty>,
     /// Typen des Programms (`TYPES`) für dynamische Namen in `CREATE DATA` (FR-032, Stufe 2): Name in Kleinbuchstaben
     /// (bei Klassen `klasse=>typ`) und Typ. Der Codegen registriert sie vor der Typtabelle des Projekts. Leer ohne
     /// `CREATE DATA`.

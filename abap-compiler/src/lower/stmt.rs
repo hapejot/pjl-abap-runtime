@@ -150,7 +150,6 @@ impl Lowerer {
                     self.ty_of(&toks[3..], line)?
                 };
                 self.data_types.insert(name.clone(), ty);
-                self.note_declared_type(ty);
                 // Konvertierungsroutine der Domäne des Datenelements (FR-005, Stufe 1). Eine unbekannte
                 // Routine ist ein Fehler, kein stiller Fallback.
                 self.variable_conversions.remove(&name);
@@ -223,7 +222,6 @@ impl Lowerer {
                 };
                 // Feldsymbol ist für LIKE wie eine Variable verwendbar
                 self.data_types.insert(name.clone(), ty);
-                self.note_declared_type(ty);
                 out.push(Stmt::FieldSymbol { name, ty, line });
                 Ok(())
             }

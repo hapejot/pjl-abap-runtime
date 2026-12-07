@@ -214,8 +214,6 @@ struct Lowerer {
     functions: Vec<FunctionDef>,
     /// Baustein, dessen Rumpf gerade übersetzt wird (Index in `functions`), für `RAISE` (FR-021)
     current_function: Option<usize>,
-    /// Typen aus `DATA` und `FIELD-SYMBOLS` in allen Rümpfen, für die Typwelt von `CREATE DATA` (FR-032)
-    declared_types: Vec<Ty>,
     /// Das Programm enthält `CREATE DATA` (FR-032)
     create_data: bool,
     /// Zähler der verborgenen Feldsymbole für `dref->*`, `dref->komp` und `<fs>-komp` (FR-032 Stufe 2, Teil 4)
@@ -303,7 +301,6 @@ fn parse_l2_program(
         function_names: BTreeSet::new(),
         functions: Vec::new(),
         current_function: None,
-        declared_types: Vec::new(),
         create_data: false,
         hidden_fs: 0,
         component_access: false,
@@ -672,23 +669,13 @@ fn parse_l2_program(
     for table in &sql_tables {
         lw.ddic_ty(table);
     }
-    trace!("calculate dyn candidates");
-    let (dyn_candidates, program_types) = if lw.create_data {
-        (
-            create_data::candidates(
-                &lw.declared_types,
-                &lw.names,
-                &lw.ddic_resolved,
-                &lw.structs,
-            ),
-            create_data::program_types(&lw.names, &lw.ddic_type_names),
-        )
+    let program_types = if lw.create_data {
+        create_data::program_types(&lw.names, &lw.ddic_type_names)
     } else {
-        (Vec::new(), Vec::new())
+        Vec::new()
     };
     trace!("parse l2 done");
     Ok(Ir {
-        dyn_candidates,
         program_types,
         inactive_events,
         sy_struct,
@@ -700,7 +687,6 @@ fn parse_l2_program(
         interfaces: lw.iface_defs,
         constants: lw.constants,
         dependencies: lw.external_types,
-        dynamic_types: lw.dynamic_types,
         modules: lw.modules,
         field_types: lw.field_types,
         struct_field_types: lw.struct_field_types,

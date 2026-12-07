@@ -1,8 +1,8 @@
 //! `CREATE DATA`, `ASSIGN dref->*` und Anweisungen auf Daten mit Laufzeit-Tag (FR-032, Stufe 1).
 //!
-//! Die Laufzeit (`abap_rt::dynamic`) legt Speicher und Beschreibung an. Der Codegen vergleicht ein Laufzeit-Tag mit den
-//! Typen der Typwelt (`Ir::dyn_candidates`) über ihre JSON-Beschreibung und übersetzt die Anweisung für den gleichen
-//! Typ. So gelten die Umwandlungsregeln des Codegens auch für dynamisch angelegte Daten.
+//! Die Laufzeit (`abap_rt::dynamic`) legt Speicher und Beschreibung an. Ein Feldsymbol ohne festen Typ trägt die
+//! Laufzeitbeschreibung des Zielobjekts als Tag mit; die generischen Zweige lesen und schreiben darüber zur Laufzeit.
+//! Es gibt keine Kopie der Anweisung je Typ.
 
 use super::*;
 use abap_rt::dynamic::{
