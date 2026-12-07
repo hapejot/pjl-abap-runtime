@@ -13,7 +13,7 @@
 //!   (linksbündig, rechts mit Leerzeichen). Die Doku sagt zu ungültigen Werten nur "kein Laufzeitfehler".
 //! - Dynpro-Eingabe: nur das Anzeigeformat `TT.MM.JJJJ` oder ein leeres Feld (Annahme, siehe Dynpro-Teil).
 
-use crate::{out, units, BLANK};
+use crate::{units, BLANK};
 
 /// Speicherlänge eines Datums in Zeichen.
 pub const DATE_LEN: usize = 8;
@@ -55,16 +55,6 @@ pub fn date_output_field(value: &[u16]) -> Vec<u16> {
     let mut result: Vec<u16> = value.iter().take(DATE_DISPLAY_LEN).copied().collect();
     result.resize(DATE_DISPLAY_LEN, BLANK);
     result
-}
-
-/// WRITE eines Datums (Ausgabe mit der Konvertierung `DATUM` oder ohne Angabe bei Typ `d`).
-///
-/// # Safety
-/// `ptr` muss auf `len` gültige UTF-16-Einheiten zeigen oder null sein.
-#[no_mangle]
-pub unsafe extern "C" fn abap_rt_write_date(ptr: *const u16, len: u64) {
-    let field = date_output_field(units(ptr, len));
-    out(String::from_utf16_lossy(&field).as_bytes());
 }
 
 /// Setzt ein Datum im Speicher auf die Zuweisungsregel (siehe `normalize_date`).

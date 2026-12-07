@@ -3,6 +3,8 @@
 use super::create_data::Branches;
 use super::layout::same_ty_ignoring_char_kind;
 use super::*;
+use crate::lower::Routine;
+use abap_rt::output::Conversion;
 
 /// Text, in dem der Verteiler nach Feldsymbolen ohne festen Typ sucht. Bei Anweisungen mit Rumpf nur der Kopf: Die
 /// Anweisungen im Rumpf werden einzeln verteilt, das Ziel von `LOOP ... ASSIGNING` und `READ TABLE` setzt die
@@ -611,10 +613,7 @@ impl<'ctx> Codegen<'ctx> {
                     return Ok(());
                 };
                 // Klassenroutine (FR-005 Stufe 2): Ausgabe über die statische Methode `output` der Klasse
-                if let Some(routine) = conversion
-                    .as_deref()
-                    .filter(|r| !matches!(*r, "ALPHA" | "DATUM"))
-                {
+                if let Some(Routine::Class(routine)) = conversion {
                     let call = Expr::StaticCall {
                         class: routine.to_lowercase(),
                         method: "output".into(),
@@ -627,25 +626,32 @@ impl<'ctx> Codegen<'ctx> {
                     let v = self.eval(&call, *line)?;
                     return self.write_value(v, *line);
                 }
+                let builtin = match conversion {
+                    Some(Routine::Builtin(c)) => Some(*c),
+                    _ => None,
+                };
                 // Datum `d` wird immer als TT.MM.JJJJ ausgegeben (FR-011), auch ohne Konvertierungsroutine
                 let is_date = self.date_ref(value)?.is_some();
                 let v = self.eval(value, *line)?;
-                match (conversion.as_deref(), v) {
-                    (None, Val::Chars(p, n)) if is_date => {
-                        self.call_void(self.rt.write_date, &[p.into(), self.len(n).into()])
+                match v {
+                    // Zeichenartige Werte: eine Laufzeitfunktion, die Konvertierung kommt als Code (`output`)
+                    Val::Chars(p, n) => {
+                        let code = builtin.or(is_date.then_some(Conversion::Datum));
+                        let code = self
+                            .i32t
+                            .const_int(u64::from(Conversion::abi_code(code)), false);
+                        self.call_void(
+                            self.rt.write_chars,
+                            &[p.into(), self.len(n).into(), code.into()],
+                        )
                     }
-                    (None, v) => self.write_value(v, *line),
-                    (Some("ALPHA"), Val::Chars(p, n)) => self.call_void(
-                        self.rt.write_convexit_alpha,
-                        &[p.into(), self.len(n).into()],
-                    ),
-                    (Some("DATUM"), Val::Chars(p, n)) => {
-                        self.call_void(self.rt.write_date, &[p.into(), self.len(n).into()])
-                    }
-                    (Some(routine), _) => err(
-                        *line,
-                        format!("Conversion routine '{routine}' needs a character field"),
-                    ),
+                    v => match builtin {
+                        Some(c) => err(
+                            *line,
+                            format!("Conversion routine '{}' needs a character field", c.name()),
+                        ),
+                        None => self.write_value(v, *line),
+                    },
                 }
             }
             Stmt::If {
@@ -830,7 +836,12 @@ impl<'ctx> Codegen<'ctx> {
                 self.write_packed(h)?
             }
             Val::Chars(p, n) => {
-                self.call_void(self.rt.write_chars, &[p.into(), self.len(n).into()])?
+                // Ohne Konvertierungsroutine: Code 0 (siehe `abap_rt::output::Conversion::abi_code`)
+                let plain = self.i32t.const_zero();
+                self.call_void(
+                    self.rt.write_chars,
+                    &[p.into(), self.len(n).into(), plain.into()],
+                )?
             }
             Val::Str(h) => self.call_void(self.rt.write_str, &[h.into()])?,
             // Bytes als Hex, je Byte zwei Großbuchstaben (FR-014, Festlegung in doc/sprache.md)

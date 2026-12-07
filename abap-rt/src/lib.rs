@@ -16,6 +16,7 @@ pub mod decimal;
 pub mod dyn_convert;
 pub mod dynamic;
 pub mod function;
+pub mod output;
 pub mod packed;
 pub mod rfc;
 #[cfg(feature = "rfc")]
@@ -286,17 +287,10 @@ unsafe fn move_into(dst: *mut u16, dlen: u64, src: &[u16]) {
     }
 }
 
-/// WRITE für ganze Zahlen. Projektfestlegung (siehe doc/sprache.md Abschnitt 7): Die Ziffern sind
-/// rechtsbündig in 10 Stellen. Negative Zahlen haben das Minuszeichen danach, dadurch 11 Zeichen.
-/// Positive Zahlen haben 10 Zeichen, das Alignment zwischen Feldern kommt über die Tabs.
+/// WRITE für ganze Zahlen. Text und Festlegung (10 Stellen, Minus danach) stehen in `output::int_text`.
 #[no_mangle]
 pub extern "C" fn abap_rt_write_int(value: i64) {
-    let mut s = format!("{:>10}", value.unsigned_abs());
-    if value < 0 {
-        s.push('-');
-    }
-
-    out(s.as_bytes());
+    out(output::int_text(value).as_bytes());
 }
 
 #[no_mangle]
@@ -365,13 +359,15 @@ pub unsafe extern "C" fn abap_rt_int_to_num(dst: *mut u16, dlen: u64, value: i64
     move_into(dst, dlen, &text);
 }
 
-/// WRITE für Zeichenfelder: gibt die vollen `len` Zeichen aus (inkl. Auffüllung), als UTF-8.
+/// WRITE für Zeichenartige Felder (`c`, `n`, `t`, `d`): gibt die vollen `len` Zeichen aus (inkl. Auffüllung), als
+/// UTF-8. `conv` ist der Code der Konvertierungsroutine (`output::Conversion::abi_code`), 0 ohne Konvertierung.
 ///
 /// # Safety
 /// `ptr` muss auf `len` gültige UTF-16-Einheiten zeigen.
 #[no_mangle]
-pub unsafe extern "C" fn abap_rt_write_chars(ptr: *const u16, len: u64) {
-    out(String::from_utf16_lossy(units(ptr, len)).as_bytes());
+pub unsafe extern "C" fn abap_rt_write_chars(ptr: *const u16, len: u64, conv: u32) {
+    let conversion = output::Conversion::from_abi_code(conv);
+    out(output::chars_text(units(ptr, len), conversion).as_bytes());
 }
 
 /// WRITE für Strings.

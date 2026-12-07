@@ -131,15 +131,18 @@ fn right_aligned(text: &str, width: usize) -> Vec<char> {
 /// Typen wie `format`.
 pub fn display_chars(field: &Field, value: &Value) -> Vec<char> {
     match (field.ty, value) {
-        (AbapType::Date, Value::Text(units)) => crate::date::date_output_field(units)
-            .iter()
-            .map(|&u| unit_char(u))
-            .collect(),
+        (AbapType::Date, Value::Text(units)) => {
+            let conversion = Some(crate::output::Conversion::Datum);
+            crate::output::chars_text(units, conversion)
+                .chars()
+                .collect()
+        }
         _ => format(value, field.width),
     }
 }
 
-/// Anzeigetext des Werts in der Breite `width` (Abschnitt 4.7). Zeichen links, Zahlen rechts.
+/// Anzeigetext des Werts in der Breite `width` (Abschnitt 4.7). Zeichen links, Zahlen rechts. Die Texte der Zahlen
+/// kommen aus `output`, wie bei `WRITE`. Im Dynpro hat das Vorzeichen eine eigene Stelle (Leerzeichen oder `-`).
 pub fn format(value: &Value, width: usize) -> Vec<char> {
     match value {
         Value::Text(units) => {
@@ -147,12 +150,12 @@ pub fn format(value: &Value, width: usize) -> Vec<char> {
             chars.resize(width, ' ');
             chars
         }
-        // Ganze Zahlen: 10 Ziffern rechtsbündig, danach eine Stelle für das Minuszeichen (hinten, optional).
         Value::Int(v) => {
             let sign = if *v < 0 { '-' } else { ' ' };
-            right_aligned(&format!("{:>10}{sign}", v.unsigned_abs()), width)
+            let text = format!("{}{sign}", crate::output::int_digits(i64::from(*v)));
+            right_aligned(&text, width)
         }
-        Value::Packed(d) => right_aligned(&d.format(), width),
+        Value::Packed(d) => right_aligned(&crate::output::dec_text(d), width),
     }
 }
 

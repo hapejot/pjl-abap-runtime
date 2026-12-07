@@ -14,7 +14,7 @@
 //! - Eingabe eines nicht-numerischen Werts: linksbündig, rechts mit Leerzeichen; ist er länger als das
 //!   Feld, wird er abgeschnitten.
 
-use crate::{move_into, out, units, BLANK};
+use crate::{move_into, units, BLANK};
 
 /// `true` für einen nicht leeren Wert aus den Ziffern `0` bis `9`.
 fn is_numeric(value: &[u16]) -> bool {
@@ -62,17 +62,6 @@ pub fn alpha_input_field(value: &[u16], len: usize) -> Vec<u16> {
     let mut result: Vec<u16> = value.iter().take(len).copied().collect();
     result.resize(len, BLANK);
     result
-}
-
-/// WRITE eines Zeichenfelds mit der Konvertierungsroutine ALPHA (Ausgabe). Die Ausgabe hat die volle Länge
-/// des Feldes, wie bei `abap_rt_write_chars`.
-///
-/// # Safety
-/// `ptr` muss auf `len` gültige UTF-16-Einheiten zeigen.
-#[no_mangle]
-pub unsafe extern "C" fn abap_rt_write_convexit_alpha(ptr: *const u16, len: u64) {
-    let field = alpha_output_field(units(ptr, len));
-    out(String::from_utf16_lossy(&field).as_bytes());
 }
 
 /// Eingabe-Umwandlung ALPHA in das Zielfeld `dst` der Länge `dlen` (aus dem Quellwert `src` der Länge

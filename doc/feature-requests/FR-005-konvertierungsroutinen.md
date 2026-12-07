@@ -126,3 +126,16 @@ im Doku-Volltext, und die Regel für generische Typen bei `TYPE n`.
 Offen zu Stufe 2: Verhalten bei ungültiger Eingabe (Meldung oder Ausnahme), Ausgabebreite aus `OUTPUTLEN`,
 Strukturkomponenten mit Klassenroutine (werden nicht erfasst, daher kein Fehler), Tabellenkontrolle (Fehler, ohne
 Akzeptanzfall), Klassenattribute.
+
+## Vereinheitlichung der Erkennung und der Ausgabe
+
+Eine Stelle für beides, ohne Änderung der Konvertierungsregeln:
+
+- Erkennung: `abap_rt::output::Conversion::from_routine` kennt die eingebauten Routinen (`ALPHA`, `DATUM`). Im Lowering
+  macht `Routine::from_name` daraus `Routine::Builtin` oder `Routine::Class` (Klassenroutine). WRITE und Dynpro-Variablen
+  nutzen dieselbe Erkennung. Das Dynpro wendet heute nur Klassenroutinen an, das bleibt so.
+- Ausgabe: `abap_rt::output` enthält die Texte für Zeichen (mit Konvertierung), ganze Zahlen (`int_text`, `int_digits`)
+  und Dezimalzahlen (`dec_text`). `WRITE` (`abap_rt_write_chars` mit Konvertierungscode), `WRITE <fs>` (`dyn_write`) und
+  die Dynpro-Anzeige (`screen::value`) rufen diese Funktionen auf.
+- Der Konvertierungscode für die Laufzeit (ABI) ist `Conversion::abi_code`: 0 ohne Konvertierung, 1 `ALPHA`, 2 `DATUM`.
+- Stringtemplates haben keine Konvertierung (Formatoptionen wie `ALPHA` werden dort nicht ausgewertet).

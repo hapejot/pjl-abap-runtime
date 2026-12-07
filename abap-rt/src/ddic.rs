@@ -59,10 +59,6 @@ pub enum TableType {
     Unsupported(String),
 }
 
-/// Konvertierungsroutinen, die `abapc` und `abap-rt` kennen (FR-005 Stufe 1). Eine andere Routine in einer
-/// Domäne ist ein Übersetzungsfehler, wenn ein Feld mit dem Datenelement deklariert wird.
-pub const SUPPORTED_CONVERSION_ROUTINES: &[&str] = &["ALPHA", "DATUM"];
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ddic {
     /// Strukturen (Name in Kleinbuchstaben) mit ihren Feldern in Reihenfolge. INCLUDE ist aufgelöst.
@@ -876,8 +872,11 @@ mod tests {
     }
 
     #[test]
-    fn datum_is_a_supported_conversion_routine() {
-        assert!(SUPPORTED_CONVERSION_ROUTINES.contains(&"DATUM"));
+    fn datum_is_a_builtin_conversion_routine() {
+        assert_eq!(
+            crate::output::Conversion::from_routine("DATUM"),
+            Some(crate::output::Conversion::Datum)
+        );
     }
 
     /// Feld mit `KEYFLAG = X` (Schlüsselfeld der DDIC-Tabelle).

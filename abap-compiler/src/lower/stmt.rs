@@ -160,17 +160,18 @@ impl Lowerer {
                 let mut class_routine = false;
                 if toks.len() >= 4 && toks[2].is_word("TYPE") && toks[3].kind == Kind::Word {
                     let element = word(&toks[3]);
-                    if let Some(routine) = self.ddic_conversions.get(&element).cloned() {
-                        if !crate::ddic::SUPPORTED_CONVERSION_ROUTINES.contains(&routine.as_str()) {
+                    if let Some(name_in_domain) = self.ddic_conversions.get(&element).cloned() {
+                        let routine = Routine::from_name(&name_in_domain);
+                        if let Routine::Class(class) = &routine {
                             class_routine = true;
                             self.class_variables.push(ClassVariable {
                                 name: name.clone(),
-                                class: routine.to_lowercase(),
+                                class: class.to_lowercase(),
                                 ty,
                             });
                             self.pending_class_conversions.push(PendingClassConversion {
                                 element,
-                                routine: routine.clone(),
+                                routine: class.clone(),
                                 ty,
                                 line,
                             });

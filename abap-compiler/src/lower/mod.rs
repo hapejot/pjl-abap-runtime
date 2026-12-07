@@ -172,7 +172,7 @@ struct Lowerer {
     ddic_conversions: HashMap<String, String>,
     /// Konvertierungsroutine je Variable (Name klein), für `WRITE` (FR-005). Nur Variablen mit
     /// `DATA ... TYPE <Datenelement>` und einer Domäne mit Routine.
-    variable_conversions: HashMap<String, String>,
+    variable_conversions: HashMap<String, Routine>,
     /// Variablen mit Konvertierungsklasse (FR-005 Stufe 2), siehe `Ir::class_variables`
     class_variables: Vec<ClassVariable>,
     /// Klassenroutinen aus DATA, geprüft nach dem Lowering (die Klasse darf später im Programm stehen)
@@ -2260,7 +2260,7 @@ INCLUDE zinc.
     fn write_of_variable_typed_by_domain_with_routine_carries_the_routine() {
         let src = "REPORT zt.\nDATA lv TYPE zkonv_nr.\nSTART-OF-SELECTION.\n  WRITE lv.\n";
         let ir = super::parse_source_with(src, &alpha_ddic("ALPHA")).expect("ALPHA translates");
-        assert!(format!("{:?}", ir.stmts).contains("conversion: Some(\"ALPHA\")"));
+        assert!(format!("{:?}", ir.stmts).contains("conversion: Some(Builtin(Alpha))"));
     }
 
     #[test]

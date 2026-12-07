@@ -215,11 +215,8 @@ struct Rt<'ctx> {
     dec_cmp: FunctionValue<'ctx>,
     dec_to_int: FunctionValue<'ctx>,
     dec_write: FunctionValue<'ctx>,
+    /// WRITE eines zeichenartigen Werts, Konvertierung als Code (`abap_rt::output::Conversion::abi_code`, FR-005/FR-011)
     write_chars: FunctionValue<'ctx>,
-    /// WRITE eines Zeichenfelds mit Konvertierungsroutine ALPHA (FR-005)
-    write_convexit_alpha: FunctionValue<'ctx>,
-    /// WRITE eines Datums `d` (10 Zeichen, FR-011)
-    write_date: FunctionValue<'ctx>,
     /// Zuweisung an ein Datum: Leerzeichen im Wert ergeben den Initialwert (FR-011)
     date_normalize: FunctionValue<'ctx>,
     /// `IS INITIAL` für ein Datum (FR-011)
@@ -516,15 +513,7 @@ impl<'ctx> Codegen<'ctx> {
             ),
             write_chars: f(
                 "abap_rt_write_chars",
-                void.fn_type(&[ptrt.into(), i64t.into()], false),
-            ),
-            write_convexit_alpha: f(
-                "abap_rt_write_convexit_alpha",
-                void.fn_type(&[ptrt.into(), i64t.into()], false),
-            ),
-            write_date: f(
-                "abap_rt_write_date",
-                void.fn_type(&[ptrt.into(), i64t.into()], false),
+                void.fn_type(&[ptrt.into(), i64t.into(), i32t.into()], false),
             ),
             date_normalize: f(
                 "abap_rt_date_normalize",

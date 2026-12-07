@@ -625,27 +625,29 @@ pub unsafe extern "C" fn abap_rt_dyn_write(data: *const u8, tag: *const u8) {
     let Some(desc) = runtime_tag(tag) else {
         crate::abap_rt_type_mismatch();
     };
+    // Die Texte kommen aus `output`, wie beim Codegen (gleiche Festlegungen für alle Ausgabepfade).
     match &desc.desc {
         TypeDesc::Char { len } | TypeDesc::Num { len } => {
             let units = read_units(data, *len);
-            crate::out(String::from_utf16_lossy(&units).as_bytes());
+            crate::out(crate::output::chars_text(&units, None).as_bytes());
         }
         TypeDesc::Time => {
             let units = read_units(data, 6);
-            crate::out(String::from_utf16_lossy(&units).as_bytes());
+            crate::out(crate::output::chars_text(&units, None).as_bytes());
         }
         TypeDesc::Date => {
             let units = read_units(data, 8);
-            let field = crate::date::date_output_field(&units);
-            crate::out(String::from_utf16_lossy(&field).as_bytes());
+            let conversion = Some(crate::output::Conversion::Datum);
+            crate::out(crate::output::chars_text(&units, conversion).as_bytes());
         }
         TypeDesc::Int4 => {
-            crate::abap_rt_write_int(i64::from(std::ptr::read_unaligned(data as *const i32)))
+            let value = i64::from(std::ptr::read_unaligned(data as *const i32));
+            crate::out(crate::output::int_text(value).as_bytes());
         }
         TypeDesc::Dec { scale, .. } => {
             let bytes = std::slice::from_raw_parts(data, desc.size);
             match Dec::unpack(bytes, *scale) {
-                Ok(value) => crate::out(value.format().as_bytes()),
+                Ok(value) => crate::out(crate::output::dec_text(&value).as_bytes()),
                 Err(_) => fail("invalid packed number"),
             }
         }

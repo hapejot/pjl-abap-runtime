@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::dynpro::{DynproFile, FieldType, Phase};
+use abap_rt::output::Conversion;
 use abap_sql_ir::SqlRequest;
 
 /// Zeichenart eines Zeichenfelds. Sie bestimmt den Initialwert (FR-020): `c` Leerzeichen, `n` und `t` Nullen.
@@ -271,7 +272,7 @@ pub enum Stmt {
     Write {
         newline: bool,
         value: Option<Expr>,
-        conversion: Option<String>,
+        conversion: Option<Routine>,
         line: usize,
     },
     If {
@@ -793,6 +794,24 @@ pub struct ClassVariable {
     pub name: String,
     pub class: String,
     pub ty: Ty,
+}
+
+/// Konvertierungsroutine einer Domäne (FR-005): eingebaut (`ALPHA`, `DATUM`, Laufzeit in `abap_rt::output`) oder
+/// Klassenroutine (Stufe 2, Name der Klasse). Erkannt wird nur in `Routine::from_name`, alle Stellen nutzen das.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Routine {
+    Builtin(Conversion),
+    Class(String),
+}
+
+impl Routine {
+    /// Routine zu dem Namen aus dem Data Dictionary. Ein Name, der keine eingebaute Routine ist, ist eine Klasse.
+    pub fn from_name(name: &str) -> Self {
+        match Conversion::from_routine(name) {
+            Some(conversion) => Routine::Builtin(conversion),
+            None => Routine::Class(name.to_string()),
+        }
+    }
 }
 
 #[cfg(test)]
