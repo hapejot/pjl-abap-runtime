@@ -954,25 +954,13 @@ CLASS lcl_cbam_view IMPLEMENTATION.
   ENDMETHOD.
 
 * Eine Zeile der Tabellenkontrolle nach der PAI-Schleife. Die Zeile ersetzt den Eintrag an Position iv_idx
-* (die Tabelle hat kein MODIFY, deshalb wird sie neu aufgebaut). Ein Befehl in der Spalte cmd wird vorgemerkt.
+* (MODIFY ... INDEX, FR-033). Ein Befehl in der Spalte cmd wird vorgemerkt.
   METHOD put_import_row.
-    DATA lt_neu TYPE TABLE OF ty_imp_row.
-    DATA ls_alt TYPE ty_imp_row.
     DATA ls_neu TYPE ty_imp_row.
-    DATA lv_n TYPE i.
     note_cmd( iv_idx = iv_idx iv_cmd = is_row-cmd ).
     ls_neu = is_row.
     CLEAR ls_neu-cmd.
-    lv_n = 0.
-    LOOP AT mt_imp INTO ls_alt.
-      lv_n = lv_n + 1.
-      IF lv_n = iv_idx.
-        APPEND ls_neu TO lt_neu.
-      ELSE.
-        APPEND ls_alt TO lt_neu.
-      ENDIF.
-    ENDLOOP.
-    mt_imp = lt_neu.
+    MODIFY mt_imp FROM ls_neu INDEX iv_idx.
   ENDMETHOD.
 
   METHOD put_movement_row.
@@ -1004,6 +992,11 @@ CLASS lcl_cbam_view IMPLEMENTATION.
     lv_idx = 0.
     LOOP AT mt_imp INTO ls_row.
       lv_idx = lv_idx + 1.
+      IF ls_row-nr = 0.
+        ms_maske-info = 'Leere Zeile: Nummer fehlt. Neue Position über F7 anlegen.'.
+        rv_ok = ' '.
+        EXIT.
+      ENDIF.
       mo_service->read_import( EXPORTING iv_import_id = ls_row-nr IMPORTING es_import = ls_imp ev_found = lv_found ).
       IF lv_found = ' '.
         ms_maske-info = 'Import ist nicht mehr vorhanden.'.
@@ -1036,7 +1029,6 @@ CLASS lcl_cbam_view IMPLEMENTATION.
   METHOD run_import_cmd.
     DATA ls_row TYPE ty_imp_row.
     DATA lv_idx TYPE i.
-    DATA lv_n2 TYPE i.
     DATA lv_cmd TYPE c LENGTH 3.
     DATA lv_n TYPE i.
     DATA lv_ok TYPE c LENGTH 1.
@@ -1051,15 +1043,17 @@ CLASS lcl_cbam_view IMPLEMENTATION.
     IF lv_n > 1.
       ms_maske-info = 'Nur ein Befehl je Eingabe. Der erste Befehl wurde ausgeführt.'.
     ENDIF.
-    lv_ok = save_list( ).
+    IF lv_cmd = 'A' OR lv_cmd = 'a'.
+      " Leere Zeile am Ende der Liste. Sie hat noch keine Nummer und wird vorher nicht gesichert.
+      CLEAR ls_row.
+      APPEND ls_row TO mt_imp.
+      ms_maske-info = 'Leere Zeile angefügt. Neue Position über F7 anlegen.'.
+      lv_ok = ' '.
+    ELSE.
+      lv_ok = save_list( ).
+    ENDIF.
     IF lv_ok = 'X'.
-      lv_n2 = 0.
-      LOOP AT mt_imp INTO ls_row.
-        lv_n2 = lv_n2 + 1.
-        IF lv_n2 = lv_idx.
-          EXIT.
-        ENDIF.
-      ENDLOOP.
+      READ TABLE mt_imp INDEX lv_idx INTO ls_row.
       IF lv_cmd = 'S' OR lv_cmd = 's'.
         show_import( ls_row-nr ).
         rv_next = 'D'.
@@ -1080,7 +1074,7 @@ CLASS lcl_cbam_view IMPLEMENTATION.
         ENDTRY.
         load_imports( ).
       ELSE.
-        ms_maske-info = 'Unbekannter Befehl. Zulässig: S, D, C.'.
+        ms_maske-info = 'Unbekannter Befehl. Zulässig: S, D, C, A.'.
       ENDIF.
     ENDIF.
   ENDMETHOD.
@@ -1090,7 +1084,6 @@ CLASS lcl_cbam_view IMPLEMENTATION.
   METHOD run_movement_cmd.
     DATA ls_row TYPE ty_mov_row.
     DATA lv_idx TYPE i.
-    DATA lv_n2 TYPE i.
     DATA lv_cmd TYPE c LENGTH 3.
     DATA lv_n TYPE i.
     DATA lx TYPE REF TO lcx_cbam.
@@ -1103,13 +1096,7 @@ CLASS lcl_cbam_view IMPLEMENTATION.
     IF lv_n > 1.
       ms_maske-info = 'Nur ein Befehl je Eingabe. Der erste Befehl wurde ausgeführt.'.
     ENDIF.
-    lv_n2 = 0.
-    LOOP AT mt_mov INTO ls_row.
-      lv_n2 = lv_n2 + 1.
-      IF lv_n2 = lv_idx.
-        EXIT.
-      ENDIF.
-    ENDLOOP.
+    READ TABLE mt_mov INDEX lv_idx INTO ls_row.
     IF lv_cmd = 'S' OR lv_cmd = 's'.
       ms_maske-bnr = ls_row-nr.
       ms_maske-art = ls_row-art.
@@ -1117,6 +1104,13 @@ CLASS lcl_cbam_view IMPLEMENTATION.
       ms_maske-preis = ls_row-preis.
       ms_maske-betrag = ls_row-betrag.
       rv_next = 'V'.
+    ELSEIF lv_cmd = 'A' OR lv_cmd = 'a'.
+      " Leere Zeile am Ende der Liste. Buchungen werden nur über die Maske 0320 gebucht.
+      CLEAR ls_row.
+      APPEND ls_row TO mt_mov.
+      ms_maske-info = 'Leere Zeile angefügt. Neue Buchung über F6 anlegen.'.
+    ELSEIF ls_row-nr = 0 AND ( lv_cmd = 'C' OR lv_cmd = 'c' ).
+      ms_maske-info = 'Leere Zeile kann nicht kopiert werden.'.
     ELSEIF lv_cmd = 'C' OR lv_cmd = 'c'.
       TRY.
           mo_service->post_movement( iv_type = ls_row-art iv_qty = ls_row-menge iv_price = ls_row-preis ).
@@ -1126,9 +1120,9 @@ CLASS lcl_cbam_view IMPLEMENTATION.
       ENDTRY.
       load_movements( ).
     ELSEIF lv_cmd = 'D' OR lv_cmd = 'd'.
-      ms_maske-info = 'Buchungen werden nicht gelöscht. Zulässig: S, C.'.
+      ms_maske-info = 'Buchungen werden nicht gelöscht. Zulässig: S, C, A.'.
     ELSE.
-      ms_maske-info = 'Unbekannter Befehl. Zulässig: S, C.'.
+      ms_maske-info = 'Unbekannter Befehl. Zulässig: S, C, A.'.
     ENDIF.
   ENDMETHOD.
 
