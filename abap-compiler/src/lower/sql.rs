@@ -637,6 +637,10 @@ impl Lowerer {
     ) -> Result<(), CompileError> {
         let line = s.line;
         let toks = statement_tokens(s);
+        if let Some(stmt) = self.table_index_form(kw, toks, line)? {
+            out.push(stmt);
+            return Ok(());
+        }
         let plan = match kw {
             "COMMIT" | "ROLLBACK" => match transaction_form(toks) {
                 Some(rollback) => {
@@ -680,6 +684,78 @@ impl Lowerer {
     /// haben Vorrang vor DB-Tabellen (interne Form, bleibt `ExternalOperation`). Nur DDIC-Namen gelten als Datenbank.
     fn is_local(&self, t: &Token) -> bool {
         self.host_type(&word(t)).is_some()
+    }
+
+    /// Indexbasierte Formen auf internen Tabellen (FR-033): `DELETE itab INDEX n`, `INSERT wa INTO itab INDEX n`,
+    /// `MODIFY itab FROM wa INDEX n`. Andere Formen liefern `None` und bleiben bei der bisherigen Behandlung.
+    fn table_index_form(
+        &mut self,
+        kw: &str,
+        toks: &[Token],
+        line: usize,
+    ) -> Result<Option<Stmt>, CompileError> {
+        let name_at = |i: usize| toks.get(i).filter(|t| t.kind == Kind::Word);
+        let index_expr = |from: usize| -> Result<Expr, CompileError> {
+            if from >= toks.len() {
+                return err(line, format!("{kw} ... INDEX expects an index"));
+            }
+            parse_expr(&toks[from..], line)
+        };
+        match kw {
+            "DELETE" => {
+                let (Some(table), Some(index)) = (name_at(1), toks.get(2)) else {
+                    return Ok(None);
+                };
+                if !index.is_word("INDEX") || !self.is_local(table) {
+                    return Ok(None);
+                }
+                Ok(Some(Stmt::TableIndex {
+                    op: TableIndexOp::Delete,
+                    table: word(table),
+                    source: None,
+                    index: index_expr(3)?,
+                    line,
+                }))
+            }
+            "INSERT" => {
+                let (Some(source), Some(into), Some(table), Some(index)) =
+                    (name_at(1), toks.get(2), name_at(3), toks.get(4))
+                else {
+                    return Ok(None);
+                };
+                if !into.is_word("INTO") || !index.is_word("INDEX") || !self.is_local(table) {
+                    return Ok(None);
+                }
+                Ok(Some(Stmt::TableIndex {
+                    op: TableIndexOp::Insert,
+                    table: word(table),
+                    source: Some(single_operand(source, line)?),
+                    index: index_expr(5)?,
+                    line,
+                }))
+            }
+            "MODIFY" => {
+                let (Some(table), Some(from), Some(source), Some(index)) =
+                    (name_at(1), toks.get(2), name_at(3), toks.get(4))
+                else {
+                    return Ok(None);
+                };
+                if !from.is_word("FROM") || !index.is_word("INDEX") || !self.is_local(table) {
+                    return Ok(None);
+                }
+                if toks.iter().any(|t| t.is_word("TRANSPORTING")) {
+                    return err(line, "MODIFY ... TRANSPORTING is not supported");
+                }
+                Ok(Some(Stmt::TableIndex {
+                    op: TableIndexOp::Modify,
+                    table: word(table),
+                    source: Some(single_operand(source, line)?),
+                    index: index_expr(5)?,
+                    line,
+                }))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// DDIC-Tabelle (Struktur) aus einem Namen. Ohne DDIC-Information ist es ein Übersetzungsfehler.

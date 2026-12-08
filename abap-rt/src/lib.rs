@@ -576,6 +576,95 @@ pub unsafe extern "C" fn abap_rt_table_assign(dst: *mut RtTable, src: *const RtT
     d.rows = s.rows.clone();
 }
 
+/// Zeile `idx` (0-basiert) nach `dst` kopieren, höchstens `bytes` Bytes. Ergebnis: SY-SUBRC
+/// (0 gefunden, 4 Index außerhalb der Tabelle). FR-033.
+///
+/// # Safety
+/// `t` muss eine gültige Tabelle sein, `dst` gültig für `bytes` Bytes.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_table_read_index(
+    t: *const RtTable,
+    idx: i64,
+    dst: *mut u8,
+    bytes: u64,
+) -> i64 {
+    let Some(t) = t.as_ref() else { return 4 };
+    if idx < 0 || idx as usize >= t.rows.len() {
+        return 4;
+    }
+    let n = (bytes as usize).min(t.elem_bytes);
+    if !dst.is_null() && n > 0 {
+        std::ptr::copy_nonoverlapping(t.rows[idx as usize].as_ptr() as *const u8, dst, n);
+    }
+    0
+}
+
+/// Zeile vor Position `idx` (0-basiert) einfügen; die Folgezeilen rücken nach. Gültig sind
+/// Positionen `0..=Zeilenzahl`. Ergebnis: SY-SUBRC (0 eingefügt, 4 Index außerhalb). FR-033.
+///
+/// # Safety
+/// `t` muss eine gültige Tabelle sein, `src` gültig für `bytes` Bytes.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_table_insert_index(
+    t: *mut RtTable,
+    src: *const u8,
+    bytes: u64,
+    idx: i64,
+) -> i64 {
+    let Some(t) = t.as_mut() else { return 4 };
+    if idx < 0 || idx as usize > t.rows.len() {
+        return 4;
+    }
+    let mut row = vec![0u64; t.elem_bytes.div_ceil(8)].into_boxed_slice();
+    let n = (bytes as usize).min(t.elem_bytes);
+    if !src.is_null() && n > 0 {
+        std::ptr::copy_nonoverlapping(src, row.as_mut_ptr() as *mut u8, n);
+    }
+    t.rows.insert(idx as usize, row);
+    0
+}
+
+/// Zeile `idx` (0-basiert) durch den Inhalt von `src` ersetzen. Der Speicherplatz der Zeile bleibt
+/// erhalten, Zeiger auf die Zeile (Feldsymbole) sehen den neuen Inhalt. Ergebnis: SY-SUBRC. FR-033.
+///
+/// # Safety
+/// `t` muss eine gültige Tabelle sein, `src` gültig für `bytes` Bytes.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_table_modify_index(
+    t: *mut RtTable,
+    src: *const u8,
+    bytes: u64,
+    idx: i64,
+) -> i64 {
+    let Some(t) = t.as_mut() else { return 4 };
+    if idx < 0 || idx as usize >= t.rows.len() {
+        return 4;
+    }
+    let n = (bytes as usize).min(t.elem_bytes);
+    let row = &mut t.rows[idx as usize];
+    let dst = row.as_mut_ptr() as *mut u8;
+    std::ptr::write_bytes(dst, 0, row.len() * 8);
+    if !src.is_null() && n > 0 {
+        std::ptr::copy_nonoverlapping(src, dst, n);
+    }
+    0
+}
+
+/// Zeile `idx` (0-basiert) löschen; die Folgezeilen rücken nach. Ergebnis: SY-SUBRC
+/// (0 gelöscht, 4 Index außerhalb). FR-033.
+///
+/// # Safety
+/// `t` muss eine gültige Tabelle sein.
+#[no_mangle]
+pub unsafe extern "C" fn abap_rt_table_delete_index(t: *mut RtTable, idx: i64) -> i64 {
+    let Some(t) = t.as_mut() else { return 4 };
+    if idx < 0 || idx as usize >= t.rows.len() {
+        return 4;
+    }
+    t.rows.remove(idx as usize);
+    0
+}
+
 /// Laufzeitfehler: Feldsymbol ist nicht zugewiesen. Beendet das Programm mit Status 1.
 #[no_mangle]
 pub extern "C" fn abap_rt_fs_unassigned() -> ! {

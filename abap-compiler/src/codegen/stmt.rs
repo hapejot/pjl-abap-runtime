@@ -3,7 +3,7 @@
 use super::create_data::Branches;
 use super::layout::same_ty_ignoring_char_kind;
 use super::*;
-use crate::lower::Routine;
+use crate::lower::{Routine, TableIndexOp};
 use abap_rt::output::Conversion;
 
 /// Text, in dem der Verteiler nach Feldsymbolen ohne festen Typ sucht. Bei Anweisungen mit Rumpf nur der Kopf: Die
@@ -545,6 +545,19 @@ impl<'ctx> Codegen<'ctx> {
                 self.set_sy_tabix(index)?;
                 Ok(())
             }
+            Stmt::ReadTableInto {
+                table,
+                target,
+                index,
+                line,
+            } => self.emit_read_table_into(table, target, index, *line),
+            Stmt::TableIndex {
+                op,
+                table,
+                source,
+                index,
+                line,
+            } => self.emit_table_index(*op, table, source.as_ref(), index, *line),
             Stmt::Clear { target, line } => {
                 if let Target::Var(name) = target {
                     if let Ok((h, _)) = self.table(name, *line) {
@@ -1355,6 +1368,131 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(exit);
         Ok(())
+    }
+
+    /// SY-TABIX auf `index` setzen, wenn `ok` gilt; sonst bleibt der bisherige Wert (FR-033).
+    fn set_sy_tabix_if(&self, ok: IntValue<'ctx>, index: IntValue<'ctx>) -> CResult<()> {
+        let slot = self.sy_slot("sy-tabix")?;
+        let before =
+            llvm(self.builder.build_load(self.i32t, slot, "tabix_before"))?.into_int_value();
+        let before = llvm(
+            self.builder
+                .build_int_s_extend(before, self.i64t, "tabix_before64"),
+        )?;
+        let value =
+            llvm(self.builder.build_select(ok, index, before, "tabix_sel"))?.into_int_value();
+        self.set_sy_tabix(value)
+    }
+
+    /// READ TABLE itab INDEX n INTO wa (FR-033). Der Index ist 1-basiert; `SY-SUBRC` 4 heißt: Zeile fehlt,
+    /// `wa` bleibt dann unverändert.
+    pub(super) fn emit_read_table_into(
+        &mut self,
+        table: &str,
+        target: &str,
+        index: &Expr,
+        line: usize,
+    ) -> CResult<()> {
+        let (handle, element) = self.table(table, line)?;
+        if self.var(target, line)?.fs {
+            return err(
+                line,
+                format!("READ TABLE INTO target '{target}' must be a work area"),
+            );
+        }
+        let (dst, ty) = self.data(target, line)?;
+        if ty != element.ty() {
+            return err(
+                line,
+                format!("READ TABLE target '{target}' does not have the line type"),
+            );
+        }
+        let index = self.int_operand(index, line)?;
+        let index = self.int64(index)?;
+        let zero_based = llvm(self.builder.build_int_sub(
+            index,
+            self.i64t.const_int(1, false),
+            "read_index",
+        ))?;
+        let size = self.len(self.elem_size(element) as usize);
+        let rc = self.call_int(
+            self.rt.table_read_index,
+            &[handle.into(), zero_based.into(), dst.into(), size.into()],
+        )?;
+        self.set_read_result(rc, index)
+    }
+
+    /// DELETE, INSERT und MODIFY mit `INDEX` auf einer internen Tabelle (FR-033). Der Index ist 1-basiert.
+    pub(super) fn emit_table_index(
+        &mut self,
+        op: TableIndexOp,
+        table: &str,
+        source: Option<&Expr>,
+        index: &Expr,
+        line: usize,
+    ) -> CResult<()> {
+        let (handle, element) = self.table(table, line)?;
+        let index = self.int_operand(index, line)?;
+        let index = self.int64(index)?;
+        let zero_based = llvm(self.builder.build_int_sub(
+            index,
+            self.i64t.const_int(1, false),
+            "index_zero_based",
+        ))?;
+        let rc = match op {
+            TableIndexOp::Delete => self.call_int(
+                self.rt.table_delete_index,
+                &[handle.into(), zero_based.into()],
+            )?,
+            TableIndexOp::Insert | TableIndexOp::Modify => {
+                let Some(source) = source else {
+                    return err(line, "Table operation expects a work area");
+                };
+                // Wie bei APPEND: Zeile in einen temporären Speicherplatz bringen, dann die Bytes übernehmen
+                let v = self.eval(source, line)?;
+                if let Elem::Struct(i) = element {
+                    if !matches!(v, Val::Mem(_, j) if j == i) {
+                        return err(line, "Work area does not match the table type");
+                    }
+                }
+                let (tmp, tmp_dst) = self.temp(element)?;
+                self.store(tmp_dst, v, line)?;
+                let size = self.len(self.elem_size(element) as usize);
+                let f = match op {
+                    TableIndexOp::Insert => self.rt.table_insert_index,
+                    _ => self.rt.table_modify_index,
+                };
+                self.call_int(
+                    f,
+                    &[handle.into(), tmp.into(), size.into(), zero_based.into()],
+                )?
+            }
+        };
+        let subrc = llvm(self.builder.build_int_truncate(rc, self.i32t, "subrc"))?;
+        self.set_sy_subrc(subrc)?;
+        if op != TableIndexOp::Delete {
+            let ok = llvm(self.builder.build_int_compare(
+                IntPredicate::EQ,
+                rc,
+                self.i64t.const_zero(),
+                "index_ok",
+            ))?;
+            self.set_sy_tabix_if(ok, index)?;
+        }
+        Ok(())
+    }
+
+    /// SY-SUBRC aus dem Ergebnis der Laufzeit setzen; bei Erfolg wird SY-TABIX auf den Index gesetzt.
+    fn set_read_result(&self, rc: IntValue<'ctx>, index: IntValue<'ctx>) -> CResult<()> {
+        let subrc = llvm(self.builder.build_int_truncate(rc, self.i32t, "subrc"))?;
+        self.set_sy_subrc(subrc)?;
+        let ok = llvm(self.builder.build_int_compare(
+            IntPredicate::EQ,
+            rc,
+            self.i64t.const_zero(),
+            "read_ok",
+        ))?;
+        self.set_sy_tabix_if(ok, index)
     }
 
     /// LOOP AT tabelle INTO wa | ASSIGNING <fs>: Index läuft von 0 bis zur aktuellen Zeilenanzahl.

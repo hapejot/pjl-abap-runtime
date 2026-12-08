@@ -243,6 +243,10 @@ struct Rt<'ctx> {
     table_row: FunctionValue<'ctx>,
     table_clear: FunctionValue<'ctx>,
     table_assign: FunctionValue<'ctx>,
+    table_read_index: FunctionValue<'ctx>,
+    table_insert_index: FunctionValue<'ctx>,
+    table_modify_index: FunctionValue<'ctx>,
+    table_delete_index: FunctionValue<'ctx>,
     fs_unassigned: FunctionValue<'ctx>,
     type_mismatch: FunctionValue<'ctx>,
     obj_new: FunctionValue<'ctx>,
@@ -577,6 +581,24 @@ impl<'ctx> Codegen<'ctx> {
                 "abap_rt_table_assign",
                 void.fn_type(&[ptrt.into(), ptrt.into()], false),
             ),
+            // Rückgabe ist SY-SUBRC (0 erfolgreich, 4 Index außerhalb), FR-033
+            table_read_index: f(
+                "abap_rt_table_read_index",
+                i64t.fn_type(&[ptrt.into(), i64t.into(), ptrt.into(), i64t.into()], false),
+            ),
+            table_insert_index: f(
+                "abap_rt_table_insert_index",
+                i64t.fn_type(&[ptrt.into(), ptrt.into(), i64t.into(), i64t.into()], false),
+            ),
+            table_modify_index: f(
+                "abap_rt_table_modify_index",
+                i64t.fn_type(&[ptrt.into(), ptrt.into(), i64t.into(), i64t.into()], false),
+            ),
+            table_delete_index: f(
+                "abap_rt_table_delete_index",
+                i64t.fn_type(&[ptrt.into(), i64t.into()], false),
+            ),
+
             fs_unassigned: f("abap_rt_fs_unassigned", void.fn_type(&[], false)),
             type_mismatch: f("abap_rt_type_mismatch", void.fn_type(&[], false)),
             obj_new: f("abap_rt_obj_new", ptrt.fn_type(&[i64t.into()], false)),

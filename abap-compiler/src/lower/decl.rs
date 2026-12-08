@@ -1987,12 +1987,14 @@ fn written_in(stmt: &Stmt, names: &[&str]) -> Option<(String, usize)> {
         }
         Stmt::AssignComponent { target, line, .. }
         | Stmt::ReadTable { target, line, .. }
+        | Stmt::ReadTableInto { target, line, .. }
         | Stmt::Describe { target, line, .. }
         | Stmt::Sql { target, line, .. }
         | Stmt::Create {
             name: target, line, ..
         } => hit(target, *line),
         Stmt::Append { table, line, .. } => target_base(table).and_then(|n| hit(n, *line)),
+        Stmt::TableIndex { table, line, .. } => hit(table, *line),
         Stmt::Loop {
             target: LoopTarget::Into(name),
             body,

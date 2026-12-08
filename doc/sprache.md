@@ -169,8 +169,8 @@ in UTC. Die Zeitzone des Application Servers ist noch nicht festgelegt.
 - `READ TABLE … INDEX n`: `SY-TABIX` ist `n`, die gelesene Zeile.
 - `APPEND`: `SY-TABIX` ist die Zeile der zuletzt angehängten Zeile.
 - Nicht umgesetzt: Hash-Tabellen (Doku: `SY-TABIX` ist dort 0). abapc unterscheidet die Tabellenarten derzeit nicht. Zugriff
-  über Schlüssel bei `READ TABLE`. Bei `INSERT`, `DELETE` und `MODIFY` setzt abapc `SY-TABIX` nicht; die Doku belegt dafür
-  nur den Fehlerfall („not set“).
+  über Schlüssel bei `READ TABLE`. Bei `INSERT ... INDEX` und `MODIFY ... INDEX` setzt abapc `SY-TABIX` auf den Index,
+  wenn die Operation gelingt (FR-033, Fall `065_table_index_ops`); bei `DELETE ... INDEX` bleibt `SY-TABIX` unverändert.
 
 Fehlt ein Feld, das der Standard hat, ist das eine Lücke der Struktur `SYST`. Sie wird durch Ergänzen von `SYST` geschlossen,
 nicht durch Ausnahmen im Übersetzer.
@@ -215,7 +215,7 @@ Ob ein Schlüsselwort ausführbar ist, hängt vom Fall ab. Unbekannte Anweisunge
 
 - Daten: `DATA`, `CONSTANTS ... VALUE`, `CLEAR`, `MOVE`, `MOVE EXACT`, `SET`, `FIELD-SYMBOLS`, `ASSIGN`, `UNASSIGN`
 - Zeichenketten: `CONCATENATE`, `WRITE`
-- Tabellen: `APPEND` (auch auf Tabellenattribute `obj->attr`, FR-006, `m23_*`; `APPEND INITIAL LINE TO tab` auf lokale Tabellen, B-4, `m32_*`), `READ TABLE` (mit `INDEX`, `ASSIGNING`), `DESCRIBE TABLE ... LINES`, `LOOP AT` (`m4_*`)
+- Tabellen: `APPEND` (auch auf Tabellenattribute `obj->attr`, FR-006, `m23_*`; `APPEND INITIAL LINE TO tab` auf lokale Tabellen, B-4, `m32_*`), `READ TABLE` (mit `INDEX`, `ASSIGNING`, `INDEX ... INTO wa`, FR-033), `DELETE/INSERT/MODIFY ... INDEX` (FR-033, `065_table_index_ops`), `DESCRIBE TABLE ... LINES`, `LOOP AT` (`m4_*`)
 - Kontrollfluss: `IF`/`ELSEIF`/`ELSE`, `CASE`/`WHEN`/`OTHERS`, `DO ... TIMES`, `WHILE`, `EXIT`, `CONTINUE`, `CHECK`
 - Unterprogramme: `PERFORM` mit `USING`/`CHANGING` (`m5_*`)
 - Klassen und Methoden: `CLASS`, `INTERFACE`, `CREATE OBJECT`, `CALL METHOD`, Methodenaufrufe in Ausdrücken, `RETURNING` (`m5*`, `m6*`)

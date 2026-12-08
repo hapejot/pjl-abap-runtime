@@ -117,6 +117,14 @@ pub fn packed_bytes(digits: usize) -> usize {
     digits / 2 + 1
 }
 
+/// Operation mit Zeilenindex auf einer internen Tabelle (FR-033).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableIndexOp {
+    Delete,
+    Insert,
+    Modify,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoopFilter {
     pub component: String,
@@ -260,6 +268,22 @@ pub enum Stmt {
     ReadTable {
         table: String,
         target: String,
+        index: Expr,
+        line: usize,
+    },
+    /// `READ TABLE itab INDEX n INTO wa` (FR-033): kopiert die Zeile nach `wa`; `SY-SUBRC` und `SY-TABIX` werden gesetzt.
+    ReadTableInto {
+        table: String,
+        target: String,
+        index: Expr,
+        line: usize,
+    },
+    /// `DELETE itab INDEX n`, `INSERT wa INTO itab INDEX n`, `MODIFY itab FROM wa INDEX n` (FR-033).
+    /// `source` ist die Arbeitsbereichszeile für `INSERT` und `MODIFY`.
+    TableIndex {
+        op: TableIndexOp,
+        table: String,
+        source: Option<Expr>,
         index: Expr,
         line: usize,
     },

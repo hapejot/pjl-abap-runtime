@@ -41,6 +41,7 @@ Nutzer. Der Compiler wird nicht still erweitert.
 | [FR-030](FR-030-ddic-xml-als-quelle.md) | DDIC-XML (abapGit) als einzige Typquelle, Erzeugung aus einem Zielsystem bei Bedarf | alle mit DDIC-Ordner | offen (Plan; DDIC-Daten werden eingecheckt, im bestehenden DDIC-Ordner) |
 | [FR-031](FR-031-zentrales-typmodul.md) | Zentrales Typ-Modul im Compiler (`TypeSource`, Katalog mit Cache, Layout, Semantik), zunächst ohne Verdrahtung | keines direkt (Grundlage für FR-030) | Stufe 1 umgesetzt (losgelöst, `abap-compiler/src/types/`); Verdrahtung und Laufzeit offen (siehe FR-031) |
 | [FR-032](FR-032-create-data-dynamisch.md) | `CREATE DATA dref TYPE (name)` voll dynamisch, `ASSIGN dref->*`, `ASSIGN COMPONENT` mit Variable, `CX_SY_CREATE_DATA_ERROR` | keines direkt | Stufe 1 umgesetzt (Abschnitt 5x, Fälle `m54_*`); Stufe 2 umgesetzt (Laufzeittypen ohne Gegenstück, Tabellen, Programmtypen und Zusätze, Datenreferenzen) |
+| [FR-033](FR-033-interne-tabellen-aendern.md) | Interne Tabellen ändern, löschen, einfügen und gezielt lesen (`DELETE/INSERT/MODIFY ... INDEX`, `READ TABLE ... INDEX INTO`), `sy-tabix` in der PAI der Tabellenkontrolle | cbam (Listen mit Tabellenkontrolle) | teilweise umgesetzt: Index-Operationen und `READ ... INDEX INTO` (Fall `065_table_index_ops`); offen: `TRANSPORTING`, `sy-tabix` in der PAI, `WHERE`/Schlüsselformen |
 
 Reihenfolge der Umsetzung (festgelegt vom Nutzer, 2026-11-28): FR-002, FR-003, FR-001, FR-004, FR-005.
 FR-006 ist noch nicht eingeordnet; die Reihenfolge entscheidet der Nutzer.

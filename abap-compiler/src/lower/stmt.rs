@@ -402,6 +402,27 @@ impl Lowerer {
                         message: "READ TABLE expects table name".into(),
                     })?;
                 let assigning_index = toks.iter().position(|token| token.is_word("ASSIGNING"));
+                // READ TABLE itab INDEX n INTO wa (FR-033): Zeile in den Arbeitsbereich kopieren
+                if let (None, Some(index), Some(into)) = (
+                    assigning_index,
+                    toks.iter().position(|token| token.is_word("INDEX")),
+                    toks.iter().position(|token| token.is_word("INTO")),
+                ) {
+                    let target = toks.get(into + 1).filter(|token| token.kind == Kind::Word);
+                    let Some(target) = target else {
+                        return err(line, "READ TABLE ... INTO expects a work area");
+                    };
+                    if index + 1 >= into {
+                        return err(line, "READ TABLE ... INDEX expects an index");
+                    }
+                    out.push(Stmt::ReadTableInto {
+                        table: word(table),
+                        target: word(target),
+                        index: parse_expr(&toks[index + 1..into], line)?,
+                        line,
+                    });
+                    return Ok(());
+                }
                 let Some(assigning) = assigning_index
                     .and_then(|index| toks.get(index + 1))
                     .filter(|token| token.kind == Kind::Word)
