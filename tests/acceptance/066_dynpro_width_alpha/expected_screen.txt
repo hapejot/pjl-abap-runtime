@@ -1,0 +1,50 @@
+Breite                                                                          
+                                                                                
+ Nummer                1234                                                     
+ Datum                 20.11.2026                                               
+ Eingabe                                                                        
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Back                                                                         
+                                                                                
+                                                                                
+----
+Breite                                                                          
+                                                                                
+ Nummer                1234                                                     
+ Datum                 20.11.2026                                               
+ Eingabe               42                                                       
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+F3 Back                                                                         
+                                                                                
+                                                                                
+----

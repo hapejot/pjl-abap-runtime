@@ -15,6 +15,7 @@ use super::model::{
 use super::table;
 use super::value::{self, display_width};
 use super::{fatal, or_fatal, session, state, term, Nav, SyVars};
+use crate::output::Conversion;
 
 /// UTF-16-Zeichen aus Zeiger und Länge. Ungültige Einzelzeichen werden ersetzt.
 ///
@@ -127,6 +128,8 @@ pub unsafe extern "C" fn abap_rt_screen_text(
 /// Eingabe- oder Anzeigefeld, gebunden an die Adresse `data` der ABAP-Variablen.
 /// `abap_type`: 0 c, 1 n, 2 d, 3 t, 4 i, 5 p. `length`: Zeichen bei c, n, d, t; Bytes bei p. Bei i ist `length`
 /// ohne Bedeutung (4 Bytes), bei d 8, bei t 6. `decimals` gilt nur für p.
+/// `width`: Anzeigebreite in Zeichen aus `WIDTH` im Dynpro, 0 für die Breite aus dem Typ. `conversion`: Code der
+/// eingebauten Konvertierungsroutine (`Conversion::abi_code`), 0 für keine.
 ///
 /// # Safety
 /// `name` zeigt auf `name_len` UTF-16-Einheiten. `data` zeigt auf den Speicher der Variablen (siehe `value::read`).
@@ -142,6 +145,8 @@ pub unsafe extern "C" fn abap_rt_screen_field(
     length: u32,
     decimals: u32,
     attrs: u32,
+    width: u32,
+    conversion: u32,
 ) {
     let name = wide_text(name, name_len);
     or_fatal(add_field(
@@ -153,7 +158,18 @@ pub unsafe extern "C" fn abap_rt_screen_field(
         length as usize,
         decimals as usize,
         attrs,
+        width as usize,
+        conversion,
     ));
+}
+
+/// Konvertierungsroutine aus dem Code der ABI (`Conversion::abi_code`). Code 0 ist keine Konvertierung.
+fn conversion_of(name: &str, code: u32) -> Result<Option<Conversion>, String> {
+    match Conversion::from_abi_code(code) {
+        Some(c) => Ok(Some(c)),
+        None if code == 0 => Ok(None),
+        None => Err(format!("field {name}: unknown conversion code {code}")),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -166,15 +182,23 @@ fn add_field(
     length: usize,
     decimals: usize,
     attrs: u32,
+    width: usize,
+    conversion: u32,
 ) -> Result<(), String> {
     let ty = AbapType::from_code(abap_type)
         .ok_or_else(|| format!("field {name}: unknown type code {abap_type}"))?;
     if data.is_null() {
         return Err(format!("field {name} has no variable"));
     }
+    let conversion = conversion_of(&name, conversion)?;
     let (length, decimals) =
         normalize_length(ty, length, decimals).map_err(|e| format!("field {name}: {e}"))?;
-    let width = display_width(ty, length, decimals);
+    // Eine schmalere Breite als der Typ ist erlaubt: die Anzeige wird abgeschnitten (`value::display_chars`)
+    let width = if width == 0 {
+        display_width(ty, length, decimals)
+    } else {
+        width
+    };
     with_building(|d| {
         if !d.contains_rect(row, col, width) {
             return Err(format!("field {name} is outside dynpro {}", d.label()));
@@ -195,6 +219,7 @@ fn add_field(
             attrs,
             data: VarPtr(data),
             width,
+            conversion,
         });
         Ok(())
     })
@@ -536,6 +561,7 @@ pub unsafe extern "C" fn abap_rt_screen_tc_column(
     length: u32,
     decimals: u32,
     attrs: u32,
+    conversion: u32,
 ) {
     let name = wide_text(name, name_len);
     let header = wide_text(header, header_len);
@@ -548,6 +574,7 @@ pub unsafe extern "C" fn abap_rt_screen_tc_column(
         if width == 0 {
             return Err(format!("column {name} has width 0"));
         }
+        let conversion = conversion_of(&name, conversion)?;
         let (length, decimals) = normalize_length(ty, length as usize, decimals as usize)
             .map_err(|e| format!("column {name}: {e}"))?;
         let tc = d
@@ -563,6 +590,7 @@ pub unsafe extern "C" fn abap_rt_screen_tc_column(
             length,
             decimals,
             attrs,
+            conversion,
         });
         Ok(())
     }));
@@ -632,6 +660,7 @@ fn materialize_table(d: &mut Dynpro) -> Result<(), String> {
                 attrs: column.attrs,
                 data: column.data,
                 width: column.width,
+                conversion: column.conversion,
             });
         }
     }
@@ -1052,6 +1081,8 @@ mod tests {
                 4,
                 0,
                 INPUT,
+                0,
+                0,
             );
             let label = utf16("Sichern");
             let code = utf16("SAVE");
@@ -1116,6 +1147,7 @@ mod tests {
             attrs,
             data: VarPtr(std::ptr::null_mut()),
             width: 4,
+            conversion: None,
         });
         d
     }
@@ -1243,6 +1275,8 @@ mod tests {
                 4,
                 0,
                 INPUT,
+                0,
+                0,
             );
             abap_rt_screen_field(
                 4,
@@ -1254,6 +1288,8 @@ mod tests {
                 4,
                 0,
                 INPUT,
+                0,
+                0,
             );
             abap_rt_screen_module(100, 1, noop, 0);
             abap_rt_screen_pai_field(100, name_a.as_ptr(), 2, Some(noop), 1, 0);
@@ -1432,6 +1468,8 @@ mod tests {
                 4,
                 0,
                 INPUT,
+                0,
+                0,
             );
             abap_rt_screen_pov_field(100, name.as_ptr(), 2, Some(noop));
             abap_rt_screen_end(100);

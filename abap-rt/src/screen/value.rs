@@ -130,15 +130,83 @@ fn right_aligned(text: &str, width: usize) -> Vec<char> {
 /// Anzeigetext eines Feldes (FR-011 für `d`): Datum als `TT.MM.JJJJ` auf der festen Anzeigelänge, alle anderen
 /// Typen wie `format`.
 pub fn display_chars(field: &Field, value: &Value) -> Vec<char> {
+    display_chars_width(field, value, field.width)
+}
+
+/// Rechtsbündig sind Zahlen und Gepacktes (`n`, `i`, `p`). Linksbündig sind `c`, `d` und `t`. Eine Konvertierung
+/// (`ALPHA`) liefert ein linksbündiges Ergebnis, daher gilt für konvertierte Felder immer links.
+pub fn is_right_aligned(field: &Field) -> bool {
+    field.conversion.is_none()
+        && matches!(field.ty, AbapType::Num | AbapType::Int | AbapType::Packed)
+}
+
+/// Anzeige in der Breite `width`. Zu lange Anzeigen werden auf der Seite abgeschnitten, auf der der Wert bündig
+/// steht: linksbündig rechts, rechtsbündig links. Zu kurze werden mit Leerzeichen auf der Bündigkeitsseite aufgefüllt.
+fn display_chars_width(field: &Field, value: &Value, width: usize) -> Vec<char> {
     match (field.ty, value) {
-        (AbapType::Date, Value::Text(units)) => {
-            let conversion = Some(crate::output::Conversion::Datum);
-            crate::output::chars_text(units, conversion)
+        // Zeichen mit Konvertierung (ALPHA, DATUM) über die Ausgabe von WRITE
+        (AbapType::Char | AbapType::Num | AbapType::Date | AbapType::Time, Value::Text(units)) => {
+            let conversion = match field.ty {
+                AbapType::Date => Some(crate::output::Conversion::Datum),
+                _ => field.conversion,
+            };
+            let chars: Vec<char> = crate::output::chars_text(units, conversion)
                 .chars()
-                .collect()
+                .collect();
+            fit(chars, width, is_right_aligned(field))
         }
-        _ => format(value, field.width),
+        _ => format(value, width),
     }
+}
+
+/// Bringt `chars` auf die Breite `width`. `right`: rechtsbündig, dann links kürzen und links auffüllen.
+fn fit(chars: Vec<char>, width: usize, right: bool) -> Vec<char> {
+    if right {
+        right_aligned_chars(chars, width)
+    } else {
+        let mut chars = chars;
+        chars.resize(width, ' ');
+        chars
+    }
+}
+
+/// Rechtsbündige Anzeige: links kürzen, links mit Leerzeichen auffüllen.
+fn right_aligned_chars(chars: Vec<char>, width: usize) -> Vec<char> {
+    if chars.len() >= width {
+        return chars[chars.len() - width..].to_vec();
+    }
+    let mut out = vec![' '; width - chars.len()];
+    out.extend(chars);
+    out
+}
+
+/// Anzeige der vollen Breite eines Feldes (ohne `WIDTH`), für die Eingabe mit gekürztem Puffer.
+fn full_width(field: &Field) -> usize {
+    display_width(field.ty, field.length, field.decimals)
+}
+
+/// Eingabe aus dem sichtbaren Puffer. Ist die Anzeige gekürzt, bleibt der nicht sichtbare Teil des Wertes
+/// erhalten: Der Puffer ersetzt die sichtbaren Stellen auf der Bündigkeitsseite, der Rest kommt aus dem Speicher.
+///
+/// # Safety
+/// `field.data` muss auf `field.mem_len()` gültige Bytes zeigen (wie bei `read`), oder null sein.
+pub unsafe fn parse_visible(field: &Field, buf: &[char]) -> Result<Value, InputError> {
+    let full = full_width(field);
+    if buf.len() >= full || field.data.0.is_null() {
+        return parse(field, buf);
+    }
+    let Ok(value) = read(field) else {
+        return parse(field, buf);
+    };
+    let mut text = display_chars_width(field, &value, full);
+    let shown = buf.len();
+    let start = if is_right_aligned(field) {
+        full - shown
+    } else {
+        0
+    };
+    text[start..start + shown].copy_from_slice(buf);
+    parse(field, &text)
 }
 
 /// Anzeigetext des Werts in der Breite `width` (Abschnitt 4.7). Zeichen links, Zahlen rechts. Die Texte der Zahlen
@@ -208,7 +276,17 @@ pub fn accepts(field: &Field, buf: &[char], pos: usize, ch: char) -> bool {
 pub fn parse(field: &Field, buf: &[char]) -> Result<Value, InputError> {
     let stripped: String = buf.iter().filter(|&&c| c != ' ').collect();
     match field.ty {
-        AbapType::Char => Ok(Value::Text(buf.iter().map(|&c| c as u32 as u16).collect())),
+        AbapType::Char => {
+            let units: Vec<u16> = buf.iter().map(|&c| c as u32 as u16).collect();
+            // ALPHA-Eingabe füllt rein numerische Werte auf die Feldlänge mit Nullen (vorhandene Routine)
+            let units = match field.conversion {
+                Some(crate::output::Conversion::Alpha) => {
+                    crate::convexit::alpha_input_field(&units, field.length)
+                }
+                _ => units,
+            };
+            Ok(Value::Text(units))
+        }
         AbapType::Num => {
             if !stripped.bytes().all(|b| b.is_ascii_digit()) {
                 return Err(InputError::Number);
@@ -360,6 +438,7 @@ mod tests {
             attrs: INPUT,
             data: VarPtr(std::ptr::null_mut()),
             width: display_width(ty, length, decimals),
+            conversion: None,
         }
     }
 
@@ -599,6 +678,80 @@ mod tests {
             format(&unsafe { read(&f_pack) }.unwrap(), 5),
             chars(" 12.3")
         );
+    }
+
+    #[test]
+    fn narrow_char_field_truncates_output_and_alpha_pads_input() {
+        use crate::output::Conversion;
+        // Feld c10 mit WIDTH 6 und ALPHA: Ausgabe ohne führende Nullen, auf 6 Zeichen gekürzt
+        let mut f = field(AbapType::Char, 10, 0);
+        f.width = 6;
+        f.conversion = Some(Conversion::Alpha);
+        let value = Value::Text(units_of_str("0000000042"));
+        assert_eq!(display_chars(&f, &value), chars("42    "));
+        // Eingabe 42 wird mit ALPHA auf die Feldlänge 10 mit Nullen gefüllt
+        assert_eq!(text_of(&parse(&f, &chars("42    ")).unwrap()), "0000000042");
+        // Ohne Konvertierung wird nur gekürzt, nicht umgewandelt
+        f.conversion = None;
+        assert_eq!(display_chars(&f, &value), chars("000000"));
+        assert_eq!(text_of(&parse(&f, &chars("42    ")).unwrap()), "42    ");
+    }
+
+    #[test]
+    fn datum_on_date_field_is_shown_in_full_width() {
+        let f = field(AbapType::Date, 10, 0);
+        let value = Value::Text(units_of_str("20261120"));
+        assert_eq!(display_chars(&f, &value), chars("20.11.2026"));
+    }
+
+    #[test]
+    fn left_aligned_text_is_cut_on_the_right_and_right_aligned_on_the_left() {
+        let mut c = field(AbapType::Char, 10, 0);
+        c.width = 4;
+        assert_eq!(
+            display_chars(&c, &Value::Text(units_of_str("ABCDEFGHIJ"))),
+            chars("ABCD")
+        );
+        // Rechtsbündig: Zahl n6 mit WIDTH 4 verliert die führenden Stellen
+        let mut n = field(AbapType::Num, 6, 0);
+        n.width = 4;
+        assert_eq!(
+            display_chars(&n, &Value::Text(units_of_str("123456"))),
+            chars("3456")
+        );
+        // Ganze Zahl mit WIDTH 3: die letzten Ziffern bleiben, Vorzeichen ist die letzte Stelle
+        let mut i = field(AbapType::Int, 4, 0);
+        i.width = 3;
+        assert_eq!(display_chars(&i, &Value::Int(-42)), chars("42-"));
+        // Datum mit WIDTH 6: linksbündig, rechts abgeschnitten
+        let mut d = field(AbapType::Date, 10, 0);
+        d.width = 6;
+        assert_eq!(
+            display_chars(&d, &Value::Text(units_of_str("20261120"))),
+            chars("20.11.")
+        );
+    }
+
+    #[test]
+    fn narrow_right_aligned_input_keeps_the_hidden_leading_digits() {
+        // Zahl n6 mit WIDTH 4: sichtbar "3456". Eingabe "0042" ersetzt die sichtbaren Stellen, die
+        // nicht sichtbaren Stellen "12" bleiben aus dem Speicher.
+        let mut mem = units_of_str("123456");
+        let mut n = field(AbapType::Num, 6, 0);
+        n.width = 4;
+        n.data = VarPtr(mem.as_mut_ptr().cast());
+        let value = unsafe { parse_visible(&n, &chars("0042")) }.unwrap();
+        assert_eq!(text_of(&value), "120042");
+    }
+
+    #[test]
+    fn narrow_left_aligned_input_keeps_the_hidden_trailing_chars() {
+        let mut mem = units_of_str("ABCDEFGHIJ");
+        let mut c = field(AbapType::Char, 10, 0);
+        c.width = 4;
+        c.data = VarPtr(mem.as_mut_ptr().cast());
+        let value = unsafe { parse_visible(&c, &chars("xy  ")) }.unwrap();
+        assert_eq!(text_of(&value), "xy  EFGHIJ");
     }
 
     #[test]

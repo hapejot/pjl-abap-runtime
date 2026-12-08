@@ -287,6 +287,7 @@ mod tests {
             attrs,
             data: VarPtr(std::ptr::null_mut()),
             width,
+            conversion: None,
         }
     }
 

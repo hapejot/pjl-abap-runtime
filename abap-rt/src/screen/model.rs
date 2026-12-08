@@ -88,8 +88,10 @@ pub struct Field {
     pub decimals: usize,
     pub attrs: u32,
     pub data: VarPtr,
-    /// Anzeigebreite in Zeichen (Abschnitt 4.7).
+    /// Anzeigebreite in Zeichen (Abschnitt 4.7). Mit `WIDTH` im Dynpro gesetzt, sonst aus dem Typ.
     pub width: usize,
+    /// Eingebaute Konvertierungsroutine der Ausgabe und Eingabe (`ALPHA`, `DATUM`), sonst keine.
+    pub conversion: Option<crate::output::Conversion>,
 }
 
 impl Field {
@@ -242,6 +244,8 @@ pub struct TcColumn {
     pub length: usize,
     pub decimals: usize,
     pub attrs: u32,
+    /// Eingebaute Konvertierungsroutine wie bei Feldern (`ALPHA`, `DATUM`), sonst keine.
+    pub conversion: Option<crate::output::Conversion>,
 }
 
 /// Tabellenkontrolle (FR-017 Stufe A) eines Dynpros. Die Zellen sind normale Felder des Dynpros

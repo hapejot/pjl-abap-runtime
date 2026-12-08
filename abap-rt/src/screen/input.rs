@@ -458,7 +458,8 @@ impl Editor {
                 continue;
             }
             let buf = &self.bufs[index];
-            let value = value::parse(field, buf).map_err(|error| Fault { index, error })?;
+            let value = unsafe { value::parse_visible(field, buf) }
+                .map_err(|error| Fault { index, error })?;
             if field.is_required() && value::is_initial(field, &value) {
                 return Err(Fault {
                     index,
@@ -479,7 +480,7 @@ impl Editor {
         (0..dynpro.fields.len())
             .filter(|&index| dynpro.fields[index].is_input() && dynpro.table_cell(index).is_none())
             .filter_map(|index| {
-                value::parse(&dynpro.fields[index], &self.bufs[index])
+                unsafe { value::parse_visible(&dynpro.fields[index], &self.bufs[index]) }
                     .ok()
                     .map(|value| Transfer { index, value })
             })
@@ -602,6 +603,7 @@ mod tests {
             attrs,
             data: VarPtr(std::ptr::null_mut()),
             width: display_width(ty, length, 0),
+            conversion: None,
         }
     }
 
@@ -1166,6 +1168,7 @@ mod tests {
                 attrs,
                 data: null,
                 width: 6,
+                conversion: None,
             })
             .collect();
         d.table = Some(TableCtl {

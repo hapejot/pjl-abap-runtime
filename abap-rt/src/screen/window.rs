@@ -437,6 +437,7 @@ mod tests {
             attrs: INPUT,
             data: crate::screen::model::VarPtr(std::ptr::null_mut()),
             width: 3,
+            conversion: None,
         });
         assert!(window.check_fit(&field).is_ok());
         field.fields[0].row = 10;

@@ -12,6 +12,7 @@ mod sql;
 mod stmt;
 mod tokens;
 
+use abap_rt::output::Conversion;
 use abap_rt::types::catalog::builtin::BuiltinSource;
 pub use ir::*;
 use tokens::*;
@@ -187,6 +188,10 @@ struct Lowerer {
     field_types: HashMap<String, FieldType>,
     /// Dynpro-Typen der Komponenten je Struktur (siehe `Ir::struct_field_types`)
     struct_field_types: HashMap<usize, Vec<FieldType>>,
+    /// Eingebaute Konvertierungsroutinen je globaler Variable (siehe `Ir::field_conversions`)
+    field_conversions: HashMap<String, abap_rt::output::Conversion>,
+    /// Eingebaute Konvertierungsroutinen je Struktur (siehe `Ir::struct_field_conversions`)
+    struct_field_conversions: HashMap<usize, Vec<Option<abap_rt::output::Conversion>>>,
     /// DDIC-Datenelemente (Kleinschreibung) mit Dynpro-Typ, FR-007. Ein Element mit Konvertierungsroutine
     /// fehlt, weil das Dynpro die Routine nicht anwendet (FR-005).
     ddic_dynpro_types: HashMap<String, FieldType>,
@@ -261,6 +266,8 @@ fn parse_l2_program(
     let mut lw = Lowerer {
         field_types: HashMap::new(),
         struct_field_types: HashMap::new(),
+        field_conversions: HashMap::new(),
+        struct_field_conversions: HashMap::new(),
         modules: Vec::new(),
         screen_refs: Vec::new(),
         sql_requests: Vec::new(),
@@ -690,6 +697,8 @@ fn parse_l2_program(
         modules: lw.modules,
         field_types: lw.field_types,
         struct_field_types: lw.struct_field_types,
+        field_conversions: lw.field_conversions,
+        struct_field_conversions: lw.struct_field_conversions,
         screen_refs: lw.screen_refs,
         screens: None,
         sql_requests: attach_layouts(lw.sql_requests, &lw.ddic_layouts, &lw.names),
@@ -845,6 +854,8 @@ impl Lowerer {
                     let mut fields = Vec::new();
                     // Dynpro-Typ je Komponente, parallel zu `fields`
                     let mut dynpro_types = Vec::new();
+                    // Eingebaute Konvertierungsroutine je Komponente, parallel zu `dynpro_types`
+                    let mut dynpro_convs = Vec::new();
                     let mut j = i + 1;
                     loop {
                         let Some(node) = seq.get(j) else {
@@ -892,14 +903,19 @@ impl Lowerer {
                                 // Typ der eingebundenen Komponenten ist dem Dynpro nicht bekannt
                                 for _ in &included {
                                     dynpro_types.push(FieldType::Other);
+                                    dynpro_convs.push(None);
                                 }
                                 fields.extend(included);
                             }
                             Node::S(f) if f.keyword() == kw => {
                                 fields.push(self.field(f)?);
-                                let dynpro_type = screen::component_type_tokens(f)
+                                let tokens = screen::component_type_tokens(f);
+                                let dynpro_type = tokens
                                     .map_or(FieldType::Other, |toks| self.dynpro_field_type(toks));
+                                let conversion =
+                                    tokens.and_then(|toks| self.dynpro_conversion(toks));
                                 dynpro_types.push(dynpro_type);
+                                dynpro_convs.push(conversion);
                             }
                             Node::S(f) => return err(f.line, "Structure incomplete"),
                             Node::B(h, _) => {
@@ -913,6 +929,7 @@ impl Lowerer {
                     }
                     let idx = self.define_struct(&name, fields, line)?;
                     self.struct_field_types.insert(idx, dynpro_types);
+                    self.struct_field_conversions.insert(idx, dynpro_convs);
                     if kw == "TYPES" {
                         self.names.insert(name.to_lowercase(), Ty::Struct(idx));
                     } else {
@@ -1207,25 +1224,47 @@ impl Lowerer {
     }
 
     /// Dynpro-Typ aus den Tokens nach `TYPE` (FR-007). Ein ABAP-Basistyp wie bisher. Ein einzelner Name, der ein
-    /// DDIC-Datenelement ist, bekommt den Dynpro-Typ seines Basistyps. Hat das Element eine Konvertierungsroutine,
-    /// ist der Typ `Other`: das Dynpro wendet Routinen nicht an (FR-005, Eingabe und Dynpro offen).
+    /// DDIC-Datenelement ist, bekommt den Dynpro-Typ seines Basistyps. Eine eingebaute Konvertierungsroutine
+    /// (ALPHA auf c und n, DATUM auf d) wird vom Dynpro wie bei WRITE angewendet (siehe `dynpro_conversion`), der
+    /// Typ bleibt der Basistyp. Klassenroutinen und andere Fälle sind `Other`.
     fn dynpro_field_type(&mut self, toks: &[Token]) -> FieldType {
         match screen::field_type_of(toks) {
             FieldType::Other => match toks {
                 [token] => {
                     let name = word(token);
-                    if self.ddic_conversions.contains_key(&name) {
-                        return FieldType::Other;
-                    }
                     self.ddic_ty(&name);
-                    self.ddic_dynpro_types
-                        .get(&name)
-                        .copied()
-                        .unwrap_or(FieldType::Other)
+                    let basic = self.ddic_dynpro_types.get(&name).copied();
+                    match (self.dynpro_routine(&name), basic) {
+                        (None, Some(field)) => field,
+                        (
+                            Some(Conversion::Alpha),
+                            Some(field @ (FieldType::Char(_) | FieldType::Numc(_))),
+                        ) => field,
+                        (Some(Conversion::Datum), Some(FieldType::Date)) => FieldType::Date,
+                        _ => FieldType::Other,
+                    }
                 }
                 _ => FieldType::Other,
             },
             ty => ty,
+        }
+    }
+
+    /// Eingebaute Konvertierungsroutine des Datenelements `name` (ein einzelner DDIC-Name). `None` ohne Routine und
+    /// bei Klassenroutinen, die das Dynpro nicht anwendet.
+    fn dynpro_routine(&self, name: &str) -> Option<Conversion> {
+        let routine = self.ddic_conversions.get(name)?;
+        match Routine::from_name(routine) {
+            Routine::Builtin(conversion) => Some(conversion),
+            Routine::Class(_) => None,
+        }
+    }
+
+    /// Konvertierungsroutine des Dynpro-Feldes aus den Tokens nach `TYPE`, siehe `dynpro_field_type`.
+    fn dynpro_conversion(&self, toks: &[Token]) -> Option<Conversion> {
+        match toks {
+            [token] => self.dynpro_routine(&word(token)),
+            _ => None,
         }
     }
 
@@ -2274,6 +2313,55 @@ INCLUDE zinc.
                 "Conversion routine 'ZZUNBEKANNT' of data element 'zkonv_nr' is not supported"
             )),
             "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn datum_domain_routine_gives_dynpro_date_component() {
+        let mut ddic = alpha_ddic("DATUM");
+        ddic.elements = vec![("zdat_datum".into(), crate::ddic::DdicType::Date)];
+        ddic.conversions = vec![("zdat_datum".into(), "DATUM".into())];
+        let src = "REPORT zt.\nDATA: BEGIN OF zs,\n  d TYPE zdat_datum,\nEND OF zs.\n";
+        let ir = super::parse_source_with(src, &ddic).expect("DATUM translates");
+        let idx = ir
+            .stmts
+            .iter()
+            .find_map(|s| match s {
+                crate::lower::Stmt::Data {
+                    ty: crate::lower::Ty::Struct(i),
+                    ..
+                } => Some(*i),
+                _ => None,
+            })
+            .expect("struct ZS");
+        assert_eq!(
+            ir.struct_field_types.get(&idx),
+            Some(&vec![FieldType::Date])
+        );
+    }
+
+    #[test]
+    fn alpha_domain_routine_gives_dynpro_char_component_with_conversion() {
+        let src = "REPORT zt.\nDATA: BEGIN OF zs,\n  nr TYPE zkonv_nr,\nEND OF zs.\n";
+        let ir = super::parse_source_with(src, &alpha_ddic("ALPHA")).expect("ALPHA translates");
+        let idx = ir
+            .stmts
+            .iter()
+            .find_map(|s| match s {
+                crate::lower::Stmt::Data {
+                    ty: crate::lower::Ty::Struct(i),
+                    ..
+                } => Some(*i),
+                _ => None,
+            })
+            .expect("struct ZS");
+        assert_eq!(
+            ir.struct_field_types.get(&idx),
+            Some(&vec![FieldType::Char(18)])
+        );
+        assert_eq!(
+            ir.struct_field_conversions.get(&idx),
+            Some(&vec![Some(abap_rt::output::Conversion::Alpha)])
         );
     }
 

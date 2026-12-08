@@ -203,7 +203,7 @@ pub(crate) fn read(no: u32, i: u32) -> Result<(), String> {
     };
     for (k, buf) in bufs.iter().enumerate() {
         let field = &d.fields[cell(tc, i, k)];
-        let Ok(v) = value::parse(field, buf) else {
+        let Ok(v) = (unsafe { value::parse_visible(field, buf) }) else {
             continue;
         };
         // SAFETY: `field.data` zeigt auf die Komponente im Arbeitsbereich (Vertrag des Prologs).
@@ -339,6 +339,7 @@ mod tests {
             attrs,
             data: VarPtr(data),
             width,
+            conversion: None,
         }
     }
 
@@ -360,6 +361,7 @@ mod tests {
             length: 10,
             decimals: 0,
             attrs: INPUT,
+            conversion: None,
         };
         dynpro.table = Some(TableCtl {
             row: 2,

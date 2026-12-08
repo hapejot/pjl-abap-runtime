@@ -28,6 +28,10 @@ TYPES: BEGIN OF ty_maske,
          frage     TYPE c LENGTH 56,
        END OF ty_maske.
 
+* Bildschirmmaske: globale Struktur. Die Dynpro-Felder nennen ihre Komponenten (ZMASKE-KUNNR usw.)
+* und werden beim PBO in die Maske kopiert bzw. beim PAI zurueck, ohne weitere Formroutinen.
+DATA zmaske TYPE ty_maske.
+
 * Ausnahme der Validierung. Der Text steht im Attribut.
 CLASS lcx_crm DEFINITION INHERITING FROM cx_static_check.
   PUBLIC SECTION.
@@ -653,12 +657,10 @@ ENDCLASS.
 * Rueckgabe 'E' = Eingabefehler; das Modul gibt dann die Meldung aus.
 * Blaettern (vorheriger, naechster Eintrag) geschieht auf den Listen des Service.
 * Die Position in Listen (Kontakte, Chancen) wird aus den Daten berechnet, nicht im Objekt gehalten.
-* Das Dynpro liest und schreibt ms_maske direkt (Komponentenzugriff).
+* Das Dynpro liest und schreibt zmaske direkt (Globale Struktur, Dynpro-Felder ZMASKE-*).
 * ---------------------------------------------------------------
 CLASS lcl_crm_view DEFINITION.
   PUBLIC SECTION.
-    DATA ms_maske TYPE ty_maske.
-
     METHODS constructor
       IMPORTING io_service TYPE REF TO lcl_crm_service.
     METHODS set_info
@@ -733,11 +735,11 @@ CLASS lcl_crm_view IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD set_info.
-    ms_maske-info = iv_info.
+    zmaske-info = iv_info.
   ENDMETHOD.
 
   METHOD clear_info.
-    ms_maske-info = ' '.
+    zmaske-info = ' '.
   ENDMETHOD.
 
   METHOD start.
@@ -758,16 +760,16 @@ CLASS lcl_crm_view IMPLEMENTATION.
     DATA lv_found TYPE c.
     mo_service->read_kunde( EXPORTING iv_kunnr = iv_kunnr IMPORTING es_kunde = ls_kunde ev_found = lv_found ).
     mv_kunnr = iv_kunnr.
-    ms_maske-kunnr = iv_kunnr.
+    zmaske-kunnr = iv_kunnr.
     IF lv_found = 'X'.
       mv_kmode = 'L'.
-      ms_maske-name = ls_kunde-name.
-      ms_maske-ort = ls_kunde-ort.
-      ms_maske-branche = ls_kunde-branche.
-      ms_maske-info = ' '.
+      zmaske-name = ls_kunde-name.
+      zmaske-ort = ls_kunde-ort.
+      zmaske-branche = ls_kunde-branche.
+      zmaske-info = ' '.
     ELSE.
       mv_kmode = 'N'.
-      ms_maske-info = 'Kunde nicht vorhanden: Daten eingeben und mit F11 anlegen.'.
+      zmaske-info = 'Kunde nicht vorhanden: Daten eingeben und mit F11 anlegen.'.
     ENDIF.
   ENDMETHOD.
 
@@ -776,20 +778,20 @@ CLASS lcl_crm_view IMPLEMENTATION.
     mv_kmode = 'N'.
     mv_kon = ' '.
     mv_con = ' '.
-    ms_maske-kunnr = 0.
-    CLEAR ms_maske-name.
-    CLEAR ms_maske-ort.
-    CLEAR ms_maske-branche.
-    ms_maske-nkont = 0.
-    ms_maske-nchance = 0.
+    zmaske-kunnr = 0.
+    CLEAR zmaske-name.
+    CLEAR zmaske-ort.
+    CLEAR zmaske-branche.
+    zmaske-nkont = 0.
+    zmaske-nchance = 0.
   ENDMETHOD.
 
   METHOD refresh_counts.
-    ms_maske-nkont = 0.
-    ms_maske-nchance = 0.
+    zmaske-nkont = 0.
+    zmaske-nchance = 0.
     IF mv_kmode = 'L'.
-      ms_maske-nkont = mo_service->count_kontakte( iv_kunnr = mv_kunnr ).
-      ms_maske-nchance = mo_service->count_chancen( iv_kunnr = mv_kunnr ).
+      zmaske-nkont = mo_service->count_kontakte( iv_kunnr = mv_kunnr ).
+      zmaske-nchance = mo_service->count_chancen( iv_kunnr = mv_kunnr ).
     ENDIF.
   ENDMETHOD.
 
@@ -804,62 +806,62 @@ CLASS lcl_crm_view IMPLEMENTATION.
       WHEN 'CANCEL'.
         IF mv_kmode = 'L'.
           read_kunde( mv_kunnr ).
-          ms_maske-info = 'Eingaben verworfen.'.
+          zmaske-info = 'Eingaben verworfen.'.
         ELSE.
           clear_kunde( ).
-          ms_maske-info = 'Eingaben verworfen.'.
+          zmaske-info = 'Eingaben verworfen.'.
         ENDIF.
       WHEN 'PREV'.
         prev_kunde( EXPORTING iv_before = mv_kunnr IMPORTING es_kunde = ls_kunde ev_found = lv_found ).
         IF lv_found = 'X'.
           read_kunde( ls_kunde-kunnr ).
         ELSE.
-          ms_maske-info = 'Erster Kunde erreicht.'.
+          zmaske-info = 'Erster Kunde erreicht.'.
         ENDIF.
       WHEN 'NEXT'.
         next_kunde( EXPORTING iv_after = mv_kunnr IMPORTING es_kunde = ls_kunde ev_found = lv_found ).
         IF lv_found = 'X'.
           read_kunde( ls_kunde-kunnr ).
         ELSE.
-          ms_maske-info = 'Letzter Kunde erreicht.'.
+          zmaske-info = 'Letzter Kunde erreicht.'.
         ENDIF.
       WHEN 'NEW'.
         clear_kunde( ).
-        ms_maske-info = 'Neuer Kunde: Daten eingeben, dann F11 sichern.'.
+        zmaske-info = 'Neuer Kunde: Daten eingeben, dann F11 sichern.'.
       WHEN 'SAVE'.
         TRY.
-            mo_val->check_kunde( ms_maske-name ).
-            IF mv_kmode = 'N' AND ms_maske-kunnr = 0.
-              ms_maske-kunnr = mo_service->next_kunnr( ).
+            mo_val->check_kunde( zmaske-name ).
+            IF mv_kmode = 'N' AND zmaske-kunnr = 0.
+              zmaske-kunnr = mo_service->next_kunnr( ).
             ENDIF.
-            ls_neu-kunnr = ms_maske-kunnr.
-            ls_neu-name = ms_maske-name.
-            ls_neu-ort = ms_maske-ort.
-            ls_neu-branche = ms_maske-branche.
+            ls_neu-kunnr = zmaske-kunnr.
+            ls_neu-name = zmaske-name.
+            ls_neu-ort = zmaske-ort.
+            ls_neu-branche = zmaske-branche.
             IF mv_kmode = 'L'.
               mo_service->save_kunde( EXPORTING is_kunde = ls_neu iv_neu = ' ' IMPORTING ev_status = lv_status ).
               IF lv_status = 'O'.
-                ms_maske-info = 'Kunde gespeichert.'.
+                zmaske-info = 'Kunde gespeichert.'.
               ELSE.
-                ms_maske-info = 'Kunde ist nicht mehr vorhanden.'.
+                zmaske-info = 'Kunde ist nicht mehr vorhanden.'.
               ENDIF.
             ELSE.
               mo_service->save_kunde( EXPORTING is_kunde = ls_neu iv_neu = 'X' IMPORTING ev_status = lv_status ).
               IF lv_status = 'O'.
-                mv_kunnr = ms_maske-kunnr.
+                mv_kunnr = zmaske-kunnr.
                 mv_kmode = 'L'.
-                ms_maske-info = 'Kunde angelegt.'.
+                zmaske-info = 'Kunde angelegt.'.
               ELSE.
-                ms_maske-info = 'Kundennummer ist bereits vergeben.'.
+                zmaske-info = 'Kundennummer ist bereits vergeben.'.
               ENDIF.
             ENDIF.
           CATCH lcx_crm INTO lx.
-            ms_maske-info = lx->mv_text.
+            zmaske-info = lx->mv_text.
             rv_error = 'E'.
         ENDTRY.
       WHEN OTHERS.
-        IF ms_maske-kunnr <> mv_kunnr.
-          read_kunde( ms_maske-kunnr ).
+        IF zmaske-kunnr <> mv_kunnr.
+          read_kunde( zmaske-kunnr ).
         ENDIF.
     ENDCASE.
   ENDMETHOD.
@@ -895,10 +897,10 @@ CLASS lcl_crm_view IMPLEMENTATION.
 
   METHOD can_delete_kunde.
     IF mv_kmode = 'L'.
-      ms_maske-frage = 'Kunde samt Kontakten und Chancen löschen?'.
+      zmaske-frage = 'Kunde samt Kontakten und Chancen löschen?'.
       rv_ok = 'X'.
     ELSE.
-      ms_maske-info = 'Kein gespeicherter Kunde ausgewählt.'.
+      zmaske-info = 'Kein gespeicherter Kunde ausgewählt.'.
       rv_ok = ' '.
     ENDIF.
   ENDMETHOD.
@@ -908,22 +910,22 @@ CLASS lcl_crm_view IMPLEMENTATION.
     mo_service->delete_kunde( EXPORTING iv_kunnr = mv_kunnr IMPORTING ev_ok = lv_ok ).
     IF lv_ok = 'X'.
       clear_kunde( ).
-      ms_maske-info = 'Kunde mit Kontakten und Verkaufschancen gelöscht.'.
+      zmaske-info = 'Kunde mit Kontakten und Verkaufschancen gelöscht.'.
     ELSE.
-      ms_maske-info = 'Kunde nicht gefunden, nichts gelöscht.'.
+      zmaske-info = 'Kunde nicht gefunden, nichts gelöscht.'.
     ENDIF.
   ENDMETHOD.
 
   METHOD open_kontakte.
     IF mv_kmode = 'L'.
-      ms_maske-knr = 0.
-      ms_maske-cnr = 0.
-      ms_maske-info = ' '.
+      zmaske-knr = 0.
+      zmaske-cnr = 0.
+      zmaske-info = ' '.
       load_kontakte_view( ).
       load_chancen_view( ).
       rv_ok = 'X'.
     ELSE.
-      ms_maske-info = 'Kunde zuerst mit F11 sichern.'.
+      zmaske-info = 'Kunde zuerst mit F11 sichern.'.
       rv_ok = ' '.
     ENDIF.
   ENDMETHOD.
@@ -946,53 +948,53 @@ CLASS lcl_crm_view IMPLEMENTATION.
       WHEN 'SAVE'.
         rv_error = save_0200( ).
       WHEN OTHERS.
-        ms_maske-info = ' '.
+        zmaske-info = ' '.
     ENDCASE.
   ENDMETHOD.
 
   METHOD can_delete_kontakt.
     IF mv_kon = 'X' AND mv_kmod = 'L'.
-      ms_maske-frage = 'Kontakt wirklich löschen?'.
+      zmaske-frage = 'Kontakt wirklich löschen?'.
       rv_ok = 'X'.
     ELSE.
-      ms_maske-info = 'Kein gespeicherter Kontakt ausgewählt.'.
+      zmaske-info = 'Kein gespeicherter Kontakt ausgewählt.'.
       rv_ok = ' '.
     ENDIF.
   ENDMETHOD.
 
   METHOD delete_kontakt.
-    mo_service->delete_kontakt( iv_knr = ms_maske-knr ).
-    ms_maske-info = 'Kontakt gelöscht.'.
-    ms_maske-knr = 0.
+    mo_service->delete_kontakt( iv_knr = zmaske-knr ).
+    zmaske-info = 'Kontakt gelöscht.'.
+    zmaske-knr = 0.
     load_kontakte_view( ).
   ENDMETHOD.
 
   METHOD can_delete_chance.
     IF mv_con = 'X' AND mv_cmod = 'L'.
-      ms_maske-frage = 'Verkaufschance wirklich löschen?'.
+      zmaske-frage = 'Verkaufschance wirklich löschen?'.
       rv_ok = 'X'.
     ELSE.
-      ms_maske-info = 'Keine gespeicherte Verkaufschance ausgewählt.'.
+      zmaske-info = 'Keine gespeicherte Verkaufschance ausgewählt.'.
       rv_ok = ' '.
     ENDIF.
   ENDMETHOD.
 
   METHOD delete_chance.
-    mo_service->delete_chance( iv_cnr = ms_maske-cnr ).
-    ms_maske-info = 'Verkaufschance gelöscht.'.
-    ms_maske-cnr = 0.
+    mo_service->delete_chance( iv_cnr = zmaske-cnr ).
+    zmaske-info = 'Verkaufschance gelöscht.'.
+    zmaske-cnr = 0.
     load_chancen_view( ).
   ENDMETHOD.
 
   METHOD cycle_phase.
-    IF ms_maske-phase = 'offen'.
-      ms_maske-phase = 'gewonnen'.
-    ELSEIF ms_maske-phase = 'gewonnen'.
-      ms_maske-phase = 'verloren'.
+    IF zmaske-phase = 'offen'.
+      zmaske-phase = 'gewonnen'.
+    ELSEIF zmaske-phase = 'gewonnen'.
+      zmaske-phase = 'verloren'.
     ELSE.
-      ms_maske-phase = 'offen'.
+      zmaske-phase = 'offen'.
     ENDIF.
-    ms_maske-info = 'Gültige Werte: offen, gewonnen, verloren.'.
+    zmaske-info = 'Gültige Werte: offen, gewonnen, verloren.'.
   ENDMETHOD.
 
   METHOD load_kontakte_view.
@@ -1003,18 +1005,18 @@ CLASS lcl_crm_view IMPLEMENTATION.
     mo_service->list_kontakte( EXPORTING iv_kunnr = mv_kunnr IMPORTING et_kontakte = lt_kontakte ).
     DESCRIBE TABLE lt_kontakte LINES lv_n.
     IF lv_n = 0.
-      ms_maske-knr = 0.
+      zmaske-knr = 0.
     ELSE.
       " Die gemerkte Nummer bleibt, wenn sie zum Kunden gehoert. Sonst wird der erste Kontakt gewaehlt.
       lv_found = ' '.
       LOOP AT lt_kontakte INTO ls_kontakt.
-        IF ls_kontakt-knr = ms_maske-knr.
+        IF ls_kontakt-knr = zmaske-knr.
           lv_found = 'X'.
         ENDIF.
       ENDLOOP.
       IF lv_found <> 'X'.
         LOOP AT lt_kontakte INTO ls_kontakt.
-          ms_maske-knr = ls_kontakt-knr.
+          zmaske-knr = ls_kontakt-knr.
           EXIT.
         ENDLOOP.
       ENDIF.
@@ -1030,8 +1032,8 @@ CLASS lcl_crm_view IMPLEMENTATION.
     DATA lv_pos TYPE i.
     DATA lv_n TYPE i.
     lv_found = ' '.
-    IF ms_maske-knr <> 0.
-      mo_service->read_kontakt( EXPORTING iv_knr = ms_maske-knr IMPORTING es_kontakt = ls_kontakt ev_found = lv_found ).
+    IF zmaske-knr <> 0.
+      mo_service->read_kontakt( EXPORTING iv_knr = zmaske-knr IMPORTING es_kontakt = ls_kontakt ev_found = lv_found ).
     ENDIF.
     IF lv_found = 'X' AND ls_kontakt-kunnr = mv_kunnr.
       mo_service->list_kontakte( EXPORTING iv_kunnr = mv_kunnr IMPORTING et_kontakte = lt_kontakte ).
@@ -1043,21 +1045,21 @@ CLASS lcl_crm_view IMPLEMENTATION.
           lv_pos = lv_pos + 1.
         ENDIF.
       ENDLOOP.
-      ms_maske-knr = ls_kontakt-knr.
-      ms_maske-vorname = ls_kontakt-vorname.
-      ms_maske-nachname = ls_kontakt-nachname.
-      ms_maske-email = ls_kontakt-email.
-      ms_maske-telefon = ls_kontakt-telefon.
-      ms_maske-kpos = |{ lv_pos } von { lv_n }|.
+      zmaske-knr = ls_kontakt-knr.
+      zmaske-vorname = ls_kontakt-vorname.
+      zmaske-nachname = ls_kontakt-nachname.
+      zmaske-email = ls_kontakt-email.
+      zmaske-telefon = ls_kontakt-telefon.
+      zmaske-kpos = |{ lv_pos } von { lv_n }|.
       mv_kon = 'X'.
       mv_kmod = 'L'.
     ELSE.
-      ms_maske-knr = 0.
-      CLEAR ms_maske-vorname.
-      CLEAR ms_maske-nachname.
-      CLEAR ms_maske-email.
-      CLEAR ms_maske-telefon.
-      ms_maske-kpos = 'keine Kontakte'.
+      zmaske-knr = 0.
+      CLEAR zmaske-vorname.
+      CLEAR zmaske-nachname.
+      CLEAR zmaske-email.
+      CLEAR zmaske-telefon.
+      zmaske-kpos = 'keine Kontakte'.
       mv_kon = ' '.
       mv_kmod = 'N'.
     ENDIF.
@@ -1073,7 +1075,7 @@ CLASS lcl_crm_view IMPLEMENTATION.
     IF iv_step > 0.
       " Naechster Kontakt: erster mit groesserer Nummer.
       LOOP AT lt_kontakte INTO ls_kontakt.
-        IF ls_kontakt-knr > ms_maske-knr.
+        IF ls_kontakt-knr > zmaske-knr.
           lv_knr = ls_kontakt-knr.
           lv_found = 'X'.
           EXIT.
@@ -1082,31 +1084,31 @@ CLASS lcl_crm_view IMPLEMENTATION.
     ELSE.
       " Vorheriger Kontakt: letzter mit kleinerer Nummer.
       LOOP AT lt_kontakte INTO ls_kontakt.
-        IF ls_kontakt-knr < ms_maske-knr.
+        IF ls_kontakt-knr < zmaske-knr.
           lv_knr = ls_kontakt-knr.
           lv_found = 'X'.
         ENDIF.
       ENDLOOP.
     ENDIF.
     IF lv_found = 'X'.
-      ms_maske-knr = lv_knr.
+      zmaske-knr = lv_knr.
       show_kontakt( ).
-      ms_maske-info = ' '.
+      zmaske-info = ' '.
     ELSE.
-      ms_maske-info = 'Kein weiterer Kontakt in dieser Richtung.'.
+      zmaske-info = 'Kein weiterer Kontakt in dieser Richtung.'.
     ENDIF.
   ENDMETHOD.
 
   METHOD new_kontakt.
     mv_kon = 'X'.
     mv_kmod = 'N'.
-    ms_maske-knr = 0.
-    CLEAR ms_maske-vorname.
-    CLEAR ms_maske-nachname.
-    CLEAR ms_maske-email.
-    CLEAR ms_maske-telefon.
-    ms_maske-kpos = 'neu'.
-    ms_maske-info = ' '.
+    zmaske-knr = 0.
+    CLEAR zmaske-vorname.
+    CLEAR zmaske-nachname.
+    CLEAR zmaske-email.
+    CLEAR zmaske-telefon.
+    zmaske-kpos = 'neu'.
+    zmaske-info = ' '.
   ENDMETHOD.
 
   METHOD load_chancen_view.
@@ -1117,18 +1119,18 @@ CLASS lcl_crm_view IMPLEMENTATION.
     mo_service->list_chancen( EXPORTING iv_kunnr = mv_kunnr IMPORTING et_chancen = lt_chancen ).
     DESCRIBE TABLE lt_chancen LINES lv_n.
     IF lv_n = 0.
-      ms_maske-cnr = 0.
+      zmaske-cnr = 0.
     ELSE.
       " Die gemerkte Nummer bleibt, wenn sie zum Kunden gehoert. Sonst wird die erste Chance gewaehlt.
       lv_found = ' '.
       LOOP AT lt_chancen INTO ls_chance.
-        IF ls_chance-cnr = ms_maske-cnr.
+        IF ls_chance-cnr = zmaske-cnr.
           lv_found = 'X'.
         ENDIF.
       ENDLOOP.
       IF lv_found <> 'X'.
         LOOP AT lt_chancen INTO ls_chance.
-          ms_maske-cnr = ls_chance-cnr.
+          zmaske-cnr = ls_chance-cnr.
           EXIT.
         ENDLOOP.
       ENDIF.
@@ -1144,8 +1146,8 @@ CLASS lcl_crm_view IMPLEMENTATION.
     DATA lv_pos TYPE i.
     DATA lv_n TYPE i.
     lv_found = ' '.
-    IF ms_maske-cnr <> 0.
-      mo_service->read_chance( EXPORTING iv_cnr = ms_maske-cnr IMPORTING es_chance = ls_chance ev_found = lv_found ).
+    IF zmaske-cnr <> 0.
+      mo_service->read_chance( EXPORTING iv_cnr = zmaske-cnr IMPORTING es_chance = ls_chance ev_found = lv_found ).
     ENDIF.
     IF lv_found = 'X' AND ls_chance-kunnr = mv_kunnr.
       mo_service->list_chancen( EXPORTING iv_kunnr = mv_kunnr IMPORTING et_chancen = lt_chancen ).
@@ -1157,23 +1159,23 @@ CLASS lcl_crm_view IMPLEMENTATION.
           lv_pos = lv_pos + 1.
         ENDIF.
       ENDLOOP.
-      ms_maske-cnr = ls_chance-cnr.
-      ms_maske-titel = ls_chance-titel.
-      ms_maske-wert = ls_chance-wert.
-      ms_maske-phase = ls_chance-phase.
-      ms_maske-abschluss = ls_chance-abschluss.
+      zmaske-cnr = ls_chance-cnr.
+      zmaske-titel = ls_chance-titel.
+      zmaske-wert = ls_chance-wert.
+      zmaske-phase = ls_chance-phase.
+      zmaske-abschluss = ls_chance-abschluss.
       mv_phase_alt = ls_chance-phase.
-      ms_maske-cpos = |{ lv_pos } von { lv_n }|.
+      zmaske-cpos = |{ lv_pos } von { lv_n }|.
       mv_con = 'X'.
       mv_cmod = 'L'.
     ELSE.
-      ms_maske-cnr = 0.
-      CLEAR ms_maske-titel.
-      ms_maske-wert = 0.
-      CLEAR ms_maske-phase.
-      CLEAR ms_maske-abschluss.
+      zmaske-cnr = 0.
+      CLEAR zmaske-titel.
+      zmaske-wert = 0.
+      CLEAR zmaske-phase.
+      CLEAR zmaske-abschluss.
       mv_phase_alt = 'offen'.
-      ms_maske-cpos = 'keine Chancen'.
+      zmaske-cpos = 'keine Chancen'.
       mv_con = ' '.
       mv_cmod = 'N'.
     ENDIF.
@@ -1189,7 +1191,7 @@ CLASS lcl_crm_view IMPLEMENTATION.
     IF iv_step > 0.
       " Naechste Chance: erste mit groesserer Nummer.
       LOOP AT lt_chancen INTO ls_chance.
-        IF ls_chance-cnr > ms_maske-cnr.
+        IF ls_chance-cnr > zmaske-cnr.
           lv_cnr = ls_chance-cnr.
           lv_found = 'X'.
           EXIT.
@@ -1198,32 +1200,32 @@ CLASS lcl_crm_view IMPLEMENTATION.
     ELSE.
       " Vorherige Chance: letzte mit kleinerer Nummer.
       LOOP AT lt_chancen INTO ls_chance.
-        IF ls_chance-cnr < ms_maske-cnr.
+        IF ls_chance-cnr < zmaske-cnr.
           lv_cnr = ls_chance-cnr.
           lv_found = 'X'.
         ENDIF.
       ENDLOOP.
     ENDIF.
     IF lv_found = 'X'.
-      ms_maske-cnr = lv_cnr.
+      zmaske-cnr = lv_cnr.
       show_chance( ).
-      ms_maske-info = ' '.
+      zmaske-info = ' '.
     ELSE.
-      ms_maske-info = 'Keine weitere Verkaufschance in dieser Richtung.'.
+      zmaske-info = 'Keine weitere Verkaufschance in dieser Richtung.'.
     ENDIF.
   ENDMETHOD.
 
   METHOD new_chance.
     mv_con = 'X'.
     mv_cmod = 'N'.
-    ms_maske-cnr = 0.
-    CLEAR ms_maske-titel.
-    ms_maske-wert = 0.
-    ms_maske-phase = 'offen'.
-    CLEAR ms_maske-abschluss.
+    zmaske-cnr = 0.
+    CLEAR zmaske-titel.
+    zmaske-wert = 0.
+    zmaske-phase = 'offen'.
+    CLEAR zmaske-abschluss.
     mv_phase_alt = 'offen'.
-    ms_maske-cpos = 'neu'.
-    ms_maske-info = ' '.
+    zmaske-cpos = 'neu'.
+    zmaske-info = ' '.
   ENDMETHOD.
 
   METHOD save_0200.
@@ -1234,23 +1236,23 @@ CLASS lcl_crm_view IMPLEMENTATION.
     rv_error = ' '.
     TRY.
         IF mv_kon = 'X'.
-          mo_val->check_kontakt( iv_nachname = ms_maske-nachname iv_email = ms_maske-email ).
+          mo_val->check_kontakt( iv_nachname = zmaske-nachname iv_email = zmaske-email ).
         ENDIF.
         IF mv_con = 'X'.
-          mo_val->check_chance( iv_titel = ms_maske-titel iv_wert = ms_maske-wert
-                                iv_phase = ms_maske-phase iv_abschluss = ms_maske-abschluss
+          mo_val->check_chance( iv_titel = zmaske-titel iv_wert = zmaske-wert
+                                iv_phase = zmaske-phase iv_abschluss = zmaske-abschluss
                                 iv_alt = mv_phase_alt ).
         ENDIF.
         IF mv_kon = 'X'.
           IF mv_kmod = 'N'.
-            ms_maske-knr = mo_service->next_knr( ).
+            zmaske-knr = mo_service->next_knr( ).
           ENDIF.
-          ls_kontakt-knr = ms_maske-knr.
+          ls_kontakt-knr = zmaske-knr.
           ls_kontakt-kunnr = mv_kunnr.
-          ls_kontakt-vorname = ms_maske-vorname.
-          ls_kontakt-nachname = ms_maske-nachname.
-          ls_kontakt-email = ms_maske-email.
-          ls_kontakt-telefon = ms_maske-telefon.
+          ls_kontakt-vorname = zmaske-vorname.
+          ls_kontakt-nachname = zmaske-nachname.
+          ls_kontakt-email = zmaske-email.
+          ls_kontakt-telefon = zmaske-telefon.
           IF mv_kmod = 'L'.
             mo_service->save_kontakt( EXPORTING is_kontakt = ls_kontakt iv_neu = ' ' IMPORTING ev_status = lv_status ).
           ELSE.
@@ -1258,25 +1260,25 @@ CLASS lcl_crm_view IMPLEMENTATION.
           ENDIF.
           IF lv_status <> 'O'.
             IF lv_status = 'U'.
-              ms_maske-info = 'Kontakt ist nicht mehr vorhanden.'.
+              zmaske-info = 'Kontakt ist nicht mehr vorhanden.'.
             ELSE.
-              ms_maske-info = 'Kontaktnummer ist bereits vergeben.'.
+              zmaske-info = 'Kontaktnummer ist bereits vergeben.'.
             ENDIF.
           ELSE.
             load_kontakte_view( ).
-            ms_maske-info = 'Gespeichert.'.
+            zmaske-info = 'Gespeichert.'.
           ENDIF.
         ENDIF.
         IF mv_con = 'X'.
           IF mv_cmod = 'N'.
-            ms_maske-cnr = mo_service->next_cnr( ).
+            zmaske-cnr = mo_service->next_cnr( ).
           ENDIF.
-          ls_chance-cnr = ms_maske-cnr.
+          ls_chance-cnr = zmaske-cnr.
           ls_chance-kunnr = mv_kunnr.
-          ls_chance-titel = ms_maske-titel.
-          ls_chance-wert = ms_maske-wert.
-          ls_chance-phase = ms_maske-phase.
-          ls_chance-abschluss = ms_maske-abschluss.
+          ls_chance-titel = zmaske-titel.
+          ls_chance-wert = zmaske-wert.
+          ls_chance-phase = zmaske-phase.
+          ls_chance-abschluss = zmaske-abschluss.
           IF mv_cmod = 'L'.
             mo_service->save_chance( EXPORTING is_chance = ls_chance iv_neu = ' ' IMPORTING ev_status = lv_status ).
           ELSE.
@@ -1284,17 +1286,17 @@ CLASS lcl_crm_view IMPLEMENTATION.
           ENDIF.
           IF lv_status <> 'O'.
             IF lv_status = 'U'.
-              ms_maske-info = 'Verkaufschance ist nicht mehr vorhanden.'.
+              zmaske-info = 'Verkaufschance ist nicht mehr vorhanden.'.
             ELSE.
-              ms_maske-info = 'Chancennummer ist bereits vergeben.'.
+              zmaske-info = 'Chancennummer ist bereits vergeben.'.
             ENDIF.
           ELSE.
             load_chancen_view( ).
-            ms_maske-info = 'Gespeichert.'.
+            zmaske-info = 'Gespeichert.'.
           ENDIF.
         ENDIF.
       CATCH lcx_crm INTO lx.
-        ms_maske-info = lx->mv_text.
+        zmaske-info = lx->mv_text.
         rv_error = 'E'.
     ENDTRY.
   ENDMETHOD.
@@ -1366,32 +1368,8 @@ CLASS lcl_report IMPLEMENTATION.
 ENDCLASS.
 
 * ---------------------------------------------------------------
-* Glue: Dynpro-Felder (Namen wie in prog.dynp). Sie werden nur in den Modulen kopiert.
-* WORKAROUND FR-007: Im echten ABAP wären die Dynpro-Felder als Datenelemente typisiert (ze_*, zd_*).
-* abapc lehnt Dynpro-Globals mit DDIC-Typ ab (nur c, n, d, t, i, p). Daher hier die Basistypen,
-* gleiche Länge wie das Datenelement in ddic/.
+* Dynpro-Felder: Namen wie in prog.dynp (ZMASKE-KOMPONENTE). Keine eigenen Variablen mehr.
 * ---------------------------------------------------------------
-DATA: zkunnr     TYPE i,
-      zname      TYPE c LENGTH 30,
-      zort       TYPE c LENGTH 30,
-      zbranche   TYPE c LENGTH 20,
-      znkont     TYPE i,
-      znchance   TYPE i,
-      zinfo      TYPE c LENGTH 70,
-      zknr       TYPE i,
-      zvorname   TYPE c LENGTH 20,
-      znachname  TYPE c LENGTH 30,
-      zemail     TYPE c LENGTH 40,
-      ztelefon   TYPE c LENGTH 20,
-      zkpos      TYPE c LENGTH 20,
-      zcnr       TYPE i,
-      ztitel     TYPE c LENGTH 30,
-      zwert      TYPE i,
-      zphase     TYPE c LENGTH 10,
-      zabschluss TYPE d,
-      zcpos      TYPE c LENGTH 20,
-      zfrage     TYPE c LENGTH 56.
-
 DATA ok_code TYPE c LENGTH 70.
 DATA gv_ok TYPE c LENGTH 1.
 DATA gv_error TYPE c LENGTH 1.
@@ -1411,51 +1389,8 @@ START-OF-SELECTION.
   CREATE OBJECT go_view EXPORTING io_service = go_service.
   CREATE OBJECT go_report.
   go_view->start( ).
-  PERFORM to_dynpro.
   CALL SCREEN 0100.
   go_report->run( go_service ).
-
-* Kopien zwischen Dynpro-Feldern und Maske. PBO kopiert in das Dynpro, PAI zurueck in die Maske.
-FORM to_dynpro.
-  zkunnr = go_view->ms_maske-kunnr.
-  zname = go_view->ms_maske-name.
-  zort = go_view->ms_maske-ort.
-  zbranche = go_view->ms_maske-branche.
-  znkont = go_view->ms_maske-nkont.
-  znchance = go_view->ms_maske-nchance.
-  zinfo = go_view->ms_maske-info.
-  zknr = go_view->ms_maske-knr.
-  zvorname = go_view->ms_maske-vorname.
-  znachname = go_view->ms_maske-nachname.
-  zemail = go_view->ms_maske-email.
-  ztelefon = go_view->ms_maske-telefon.
-  zkpos = go_view->ms_maske-kpos.
-  zcnr = go_view->ms_maske-cnr.
-  ztitel = go_view->ms_maske-titel.
-  zwert = go_view->ms_maske-wert.
-  zphase = go_view->ms_maske-phase.
-  zabschluss = go_view->ms_maske-abschluss.
-  zcpos = go_view->ms_maske-cpos.
-  zfrage = go_view->ms_maske-frage.
-ENDFORM.
-
-FORM from_dynpro.
-  go_view->ms_maske-kunnr = zkunnr.
-  go_view->ms_maske-name = zname.
-  go_view->ms_maske-ort = zort.
-  go_view->ms_maske-branche = zbranche.
-  go_view->ms_maske-info = zinfo.
-  go_view->ms_maske-knr = zknr.
-  go_view->ms_maske-vorname = zvorname.
-  go_view->ms_maske-nachname = znachname.
-  go_view->ms_maske-email = zemail.
-  go_view->ms_maske-telefon = ztelefon.
-  go_view->ms_maske-cnr = zcnr.
-  go_view->ms_maske-titel = ztitel.
-  go_view->ms_maske-wert = zwert.
-  go_view->ms_maske-phase = zphase.
-  go_view->ms_maske-abschluss = zabschluss.
-ENDFORM.
 
 * ---------------------------------------------------------------
 * Dynpro 0100: Kunde
@@ -1463,13 +1398,11 @@ ENDFORM.
 MODULE status_0100 OUTPUT.
   SET PF-STATUS 'STATUS_0100'.
   go_view->refresh_counts( ).
-  PERFORM to_dynpro.
 ENDMODULE.
 
 MODULE user_command_0100 INPUT.
   ok_code = sy-ucomm.
   CLEAR sy-ucomm.
-  PERFORM from_dynpro.
   CASE ok_code.
     WHEN 'BACK'.
       LEAVE TO SCREEN 0.
@@ -1482,7 +1415,6 @@ MODULE user_command_0100 INPUT.
     WHEN 'DELETE'.
       gv_ok = go_view->can_delete_kunde( ).
       IF gv_ok = 'X'.
-        PERFORM to_dynpro.
         gv_confirm = ' '.
         CALL SCREEN 0300 STARTING AT 10 8.
         IF gv_confirm = 'X'.
@@ -1504,13 +1436,11 @@ ENDMODULE.
 * ---------------------------------------------------------------
 MODULE status_0200 OUTPUT.
   SET PF-STATUS 'STATUS_0200'.
-  PERFORM to_dynpro.
 ENDMODULE.
 
 MODULE user_command_0200 INPUT.
   ok_code = sy-ucomm.
   CLEAR sy-ucomm.
-  PERFORM from_dynpro.
   CASE ok_code.
     WHEN 'BACK'.
       LEAVE SCREEN.
@@ -1519,7 +1449,6 @@ MODULE user_command_0200 INPUT.
     WHEN 'KDEL'.
       gv_ok = go_view->can_delete_kontakt( ).
       IF gv_ok = 'X'.
-        PERFORM to_dynpro.
         gv_confirm = ' '.
         CALL SCREEN 0300 STARTING AT 10 8.
         IF gv_confirm = 'X'.
@@ -1529,7 +1458,6 @@ MODULE user_command_0200 INPUT.
     WHEN 'CDEL'.
       gv_ok = go_view->can_delete_chance( ).
       IF gv_ok = 'X'.
-        PERFORM to_dynpro.
         gv_confirm = ' '.
         CALL SCREEN 0300 STARTING AT 10 8.
         IF gv_confirm = 'X'.
@@ -1546,9 +1474,7 @@ ENDMODULE.
 
 * F4 auf Phase: Wertehilfe. Das Modul setzt den Wert selbst (Laufzeit ohne Suchhilfe).
 MODULE f4_phase INPUT.
-  PERFORM from_dynpro.
   go_view->cycle_phase( ).
-  PERFORM to_dynpro.
 ENDMODULE.
 
 * ---------------------------------------------------------------

@@ -335,7 +335,11 @@ fn check_dynpro(d: &Dynpro, c: &Ctx, out: &mut Vec<DynproError>) {
                 }
                 place(c, d, el, width, format!("text '{text}'"), &mut spans, out);
             }
-            ElementKind::Field { name, .. } => {
+            ElementKind::Field {
+                name,
+                width: explicit,
+                ..
+            } => {
                 let lower = name.to_lowercase();
                 if !names.insert(lower.clone()) {
                     out.push(DynproError::error(
@@ -378,7 +382,9 @@ fn check_dynpro(d: &Dynpro, c: &Ctx, out: &mut Vec<DynproError>) {
                     continue;
                 }
                 match ty.width() {
-                    Some(width) => {
+                    Some(default) => {
+                        // Eine schmalere Breite ist erlaubt: die Anzeige wird abgeschnitten (Spec 4.7)
+                        let width = (*explicit).unwrap_or(default);
                         place(c, d, el, width, format!("field '{name}'"), &mut spans, out)
                     }
                     None => out.push(DynproError::error(
@@ -611,16 +617,13 @@ fn check_table(d: &Dynpro, c: &Ctx, out: &mut Vec<DynproError>) -> Vec<Span> {
             ));
             continue;
         }
-        let min = ty.width().unwrap_or(1).max(1);
-        if col.width < min {
+        // Wie bei Feldern darf die Breite kleiner als der Typ sein (Spec 4.7). Mindestens 1 Zeichen.
+        if col.width == 0 {
             out.push(DynproError::error(
                 c.file,
                 col.line,
                 col.kw_col,
-                format!(
-                    "WIDTH {} of column '{}' is smaller than the display width {min} of its type",
-                    col.width, col.component
-                ),
+                format!("WIDTH of column '{}' must be at least 1", col.component),
             ));
         }
         if !col.attrs.invisible {
@@ -1637,21 +1640,21 @@ ENDMODULE.
     }
 
     #[test]
-    fn column_narrower_than_the_display_width_of_its_type_is_an_error() {
+    fn column_narrower_than_the_type_is_allowed_and_zero_is_an_error() {
+        // Jede Spalte darf schmaler sein als ihr Typ (Ausgabe wird abgeschnitten), Breite 0 nicht
         let columns =
-            "    COLUMN GS_POS-MATNR WIDTH 5 INPUT\n    COLUMN GS_POS-MENGE WIDTH 11 INPUT\n";
+            "    COLUMN GS_POS-MATNR WIDTH 5 INPUT\n    COLUMN GS_POS-MENGE WIDTH 3 INPUT\n";
         let errs = table_run(&dynp_table(TC_HEAD, columns, PBO_LOOP, PAI_LOOP));
-        assert_eq!(
-            messages(&errs),
-            vec![
-                "WIDTH 5 of column 'GS_POS-MATNR' is smaller than the display width 10 of its type"
-                    .to_string()
-            ]
+        assert!(messages(&errs).is_empty(), "{:?}", messages(&errs));
+        let columns =
+            "    COLUMN GS_POS-MATNR WIDTH 12 INPUT\n    COLUMN GS_POS-MENGE WIDTH 0 INPUT\n";
+        let errs = table_run(&dynp_table(TC_HEAD, columns, PBO_LOOP, PAI_LOOP));
+        assert!(
+            messages(&errs)
+                .contains(&"WIDTH of column 'GS_POS-MENGE' must be at least 1".to_string()),
+            "{:?}",
+            messages(&errs)
         );
-        let columns =
-            "    COLUMN GS_POS-MATNR WIDTH 12 INPUT\n    COLUMN GS_POS-MENGE WIDTH 10 INPUT\n";
-        let errs = table_run(&dynp_table(TC_HEAD, columns, PBO_LOOP, PAI_LOOP));
-        assert!(messages(&errs).contains(&"WIDTH 10 of column 'GS_POS-MENGE' is smaller than the display width 11 of its type".to_string()), "{:?}", messages(&errs));
     }
 
     #[test]

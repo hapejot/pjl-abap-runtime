@@ -76,8 +76,9 @@ taste        = "BUTTON" zeile spalte zeichenkette "CODE" funktionscode NL .
 rahmen       = "FRAME" zeile spalte zeile spalte [ zeichenkette ] NL .
 
 feldattribut = "INPUT" | "OUTPUT" | "REQUIRED" | "INVISIBLE" | "PASSWORD"
-             | "COLOR" farbe | "INTENSIFIED" .
+             | "COLOR" farbe | "INTENSIFIED" | "WIDTH" breite .
 farbe        = "1" .. "7" .
+breite       = Zahl ab 1 .
 
 flow         = "FLOW" NL
                { "PROCESS" ( "BEFORE OUTPUT" | "AFTER INPUT" ) NL
@@ -198,6 +199,29 @@ Jede Verletzung ist ein Übersetzungsfehler mit englischer Meldung, mit Datei, Z
 ### 4.7 Dynpro-Feldtypen
 
 Die Länge kommt immer aus dem ABAP-Datentyp, nicht aus der `.dynp`.
+Die Anzeigebreite lässt sich mit `WIDTH n` in der `FIELD`-Zeile setzen (wie die Spaltenbreite der Tablecontrol):
+`FIELD ZMASKE-KUNNR 2 24 WIDTH 12 INPUT`. Ohne `WIDTH` gilt die Breite aus dem Typ. Die Feldlänge im Speicher ändert
+`WIDTH` nie.
+
+- Jedes Feld darf schmaler sein als sein Typ. Die Anzeige wird auf der Seite abgeschnitten, auf der der Wert bündig
+  steht:
+  - linksbündig (`c`, `d`, `t`): rechts abgeschnitten, kürzere Anzeigen werden rechts mit Leerzeichen aufgefüllt.
+  - rechtsbündig (`n`, `i`, `p`): links abgeschnitten, kürzere Anzeigen werden links aufgefüllt.
+  - Konvertierte Felder (`ALPHA`, `DATUM`) sind linksbündig, weil die Konvertierung linksbündige Ergebnisse liefert.
+- Eingabe in einem gekürzten Feld: Der Puffer ersetzt die sichtbaren Stellen auf der Bündigkeitsseite. Die nicht
+  sichtbaren Stellen bleiben aus dem Speicher erhalten, der Wert wird danach wie üblich geprüft.
+- `WIDTH 0` ist ein Fehler.
+
+**Konvertierungsroutinen im Dynpro.** Ein Feld, dessen Datenelement eine eingebaute Konvertierungsroutine hat,
+wird wie bei `WRITE` gewandelt (dieselben Funktionen wie bei der Ausgabe und Eingabe, keine eigenen):
+
+- `ALPHA` auf `c` oder `n`: Ausgabe ohne führende Nullen (`alpha_output_field`), Eingabe mit Nullen links auf
+  die Feldlänge (`alpha_input_field`).
+- `DATUM` auf `d`: Anzeige `TT.MM.JJJJ`, Eingabe wie bei `d` geprüft.
+- Klassenroutinen laufen über den bestehenden Mechanismus des Anzeigepuffers (Akzeptanzfall `039_class_convexit_dynpro`),
+  dieser Teil bleibt unverändert.
+
+Die Konvertierung gilt für Felder mit Variable, für Komponenten globaler Strukturen und für Tablecontrol-Spalten.
 
 | ABAP-Typ | Anzeige | Eingabe |
 |---|---|---|
@@ -222,6 +246,7 @@ Dezimaltrenner ist fest `.` (Entscheidung, keine Sprachabhängigkeit).
 | `PASSWORD` | Anzeige als `*`. Phase 2. |
 | `COLOR n` | Farbe 1 bis 7, Zuordnung in 8.3. |
 | `INTENSIFIED` | hervorgehoben. |
+| `WIDTH n` | Anzeigebreite in Zeichen, siehe 4.7. Ohne Angabe die Breite aus dem Typ. |
 
 ## 5. ABAP-Anweisungen und ihre Laufzeitaufrufe
 
@@ -642,7 +667,8 @@ spalten_attribut = "INPUT" | "OUTPUT" | "REQUIRED" | "INVISIBLE" | "INTENSIFIED"
 flow-schleife = "LOOP" "AT" name [ "INTO" name "WITH" "CONTROL" name ] NL { "MODULE" name NL } "ENDLOOP" NL .
 ```
 
-- `WIDTH` ist Pflicht und mindestens die Anzeigebreite des Typs (4.7). Ohne `INPUT` und `OUTPUT` ist die Spalte `INPUT`.
+- `WIDTH` ist Pflicht. Für Spalten gelten dieselben Regeln wie für Felder (4.7), also auch das Abschneiden auf der
+  Bündigkeitsseite. `WIDTH 0` ist ein Fehler. Ohne `INPUT` und `OUTPUT` ist die Spalte `INPUT`.
   `PASSWORD` ist in Spalten nicht erlaubt. Eine `INVISIBLE` Spalte belegt keine Zellen.
 - Die Ablauflogik braucht je Tabellenkontrolle eine Schleife in `PROCESS BEFORE OUTPUT` (mit `INTO` und `WITH CONTROL`)
   und eine in `PROCESS AFTER INPUT` (nur `LOOP AT tab`). Der Schleifenkörper enthält nur `MODULE`-Zeilen.

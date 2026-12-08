@@ -16,8 +16,9 @@ dazu `input.keys` (Eingabeskript) und die erwarteten Ausgaben.
 
 ## Aufbau des Programms
 
-- **Dynpro** (Module in `prog.abap`): nur PBO- und PAI-Module. Sie kopieren über `to_dynpro` und `from_dynpro`
-  zwischen den Dynpro-Feldern und `ms_maske` im View-Model und rufen das View-Model auf.
+- **Dynpro** (Module in `prog.abap`): nur PBO- und PAI-Module. Die Dynpro-Felder heißen wie die globalen
+  Komponenten der Struktur `zmaske` (`ZMASKE-KUNNR` usw.). Der Compiler bindet sie direkt an diese Komponenten;
+  PBO und PAI übertragen die Werte ohne Formroutinen. Die Module rufen das View-Model auf.
 - **View-Model** (`lcl_crm_view`): Zustand der Bildschirme, Blättern und Entscheidungen zu den Tasten. Kein SQL.
 - **Service** (`lcl_crm_service`): Anwendungsfälle und Transaktionsgrenzen (`COMMIT WORK`, `ROLLBACK WORK`).
   Kennt nur die DAO-Interfaces, die er per Konstruktor erhält.

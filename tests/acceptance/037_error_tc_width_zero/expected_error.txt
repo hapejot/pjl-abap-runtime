@@ -1,0 +1,1 @@
+WIDTH of column 'GS_POS-MENGE' must be at least 1

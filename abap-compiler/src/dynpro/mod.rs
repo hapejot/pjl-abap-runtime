@@ -235,8 +235,12 @@ pub enum ElementKind {
         color: Option<u8>,
         intensified: bool,
     },
-    /// `FIELD`: gebunden an eine globale Variable
-    Field { name: String, attrs: FieldAttrs },
+    /// `FIELD`: gebunden an eine globale Variable. `width`: Anzeigebreite aus `WIDTH n`, sonst die aus dem Typ.
+    Field {
+        name: String,
+        attrs: FieldAttrs,
+        width: Option<usize>,
+    },
     /// `BUTTON`: Drucktaste mit Funktionscode
     Button { text: String, code: String },
     /// `FRAME`: Rahmen von (row, col) bis (row2, col2)

@@ -186,6 +186,20 @@ impl Lowerer {
                     _ => crate::dynpro::FieldType::Other,
                 };
                 self.field_types.insert(name.clone(), field_type);
+                // Eingebaute Konvertierungsroutine für das Dynpro (ALPHA, DATUM), sonst keine
+                let conversion = if toks[2].is_word("TYPE") {
+                    self.dynpro_conversion(&toks[3..])
+                } else {
+                    None
+                };
+                match conversion {
+                    Some(conversion) => {
+                        self.field_conversions.insert(name.clone(), conversion);
+                    }
+                    None => {
+                        self.field_conversions.remove(&name);
+                    }
+                }
                 out.push(Stmt::Data {
                     name,
                     ty,

@@ -426,6 +426,7 @@ impl<'a> Lines<'a> {
         let row = self.expect_number(line, toks, 2, "row number")?;
         let col = self.expect_number(line, toks, 3, "column number")?;
         let mut attrs = FieldAttrs::default();
+        let mut width: Option<usize> = None;
         let mut i = 4;
         while i < toks.len() {
             let up = if toks[i].quoted {
@@ -441,6 +442,20 @@ impl<'a> Lines<'a> {
                 "INTENSIFIED" => attrs.intensified = true,
                 "COLOR" => {
                     attrs.color = Some(self.expect_color(line, toks, i + 1)?);
+                    i += 2;
+                    continue;
+                }
+                "WIDTH" => {
+                    let n = self.expect_number(line, toks, i + 1, "field width")?;
+                    if n == 0 {
+                        return self.fail(
+                            line,
+                            toks,
+                            i + 1,
+                            "WIDTH of a field must be at least 1".to_string(),
+                        );
+                    }
+                    width = Some(n);
                     i += 2;
                     continue;
                 }
@@ -470,7 +485,7 @@ impl<'a> Lines<'a> {
             kw_col: toks[0].col,
             row,
             col,
-            kind: ElementKind::Field { name, attrs },
+            kind: ElementKind::Field { name, attrs, width },
         })
     }
 
@@ -1368,6 +1383,22 @@ ENDGUISTATUS
         assert_eq!(s.keys[0].kind, FKeyType::Back);
         assert_eq!(s.keys[1].kind, FKeyType::Cancel);
         assert_eq!(s.keys[2].kind, FKeyType::Exit);
+    }
+
+    #[test]
+    fn field_width_is_read_and_zero_is_rejected() {
+        let f = parse("DYNPRO 0100\nFIELD ZA 1 1 WIDTH 6 INPUT\nENDDYNPRO\n").unwrap();
+        let ElementKind::Field { width, attrs, .. } = &only_dynpro(&f).elements[0].kind else {
+            panic!("expected FIELD");
+        };
+        assert_eq!(*width, Some(6));
+        assert!(attrs.input);
+        let err = parse("DYNPRO 0100\nFIELD ZA 1 1 WIDTH 0\nENDDYNPRO\n").unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("WIDTH of a field must be at least 1"),
+            "{err}"
+        );
     }
 
     #[test]

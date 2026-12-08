@@ -334,7 +334,7 @@ struct Rt<'ctx> {
     /// Tabellenkontrolle (FR-017): `abap_rt_screen_tc(no, row, col, rows, tab, top, cur, lines, loopc, stepl)`
     screen_tc: FunctionValue<'ctx>,
     /// Spalte der Tabellenkontrolle: `abap_rt_screen_tc_column(no, name, len, header, hlen, width, data, type,
-    /// length, decimals, attrs)`; `data` ist die Adresse der Komponente im Arbeitsbereich
+    /// length, decimals, attrs, conversion)`; `data` ist die Adresse der Komponente im Arbeitsbereich
     screen_tc_column: FunctionValue<'ctx>,
     /// PBO-Schleife beginnt: `abap_rt_screen_tc_begin(no) -> sichtbare Zeilen mit Eintrag`
     screen_tc_begin: FunctionValue<'ctx>,
@@ -879,6 +879,8 @@ impl<'ctx> Codegen<'ctx> {
                         i32t.into(),
                         i32t.into(),
                         i32t.into(),
+                        i32t.into(),
+                        i32t.into(),
                     ],
                     false,
                 ),
@@ -967,6 +969,7 @@ impl<'ctx> Codegen<'ctx> {
                         i64t.into(),
                         i32t.into(),
                         ptrt.into(),
+                        i32t.into(),
                         i32t.into(),
                         i32t.into(),
                         i32t.into(),

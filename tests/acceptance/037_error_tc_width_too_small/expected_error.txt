@@ -1,1 +1,0 @@
-WIDTH 5 of column 'GS_POS-MATNR' is smaller than the display width 10 of its type

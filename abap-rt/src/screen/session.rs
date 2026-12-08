@@ -884,6 +884,7 @@ mod tests {
             attrs,
             data: VarPtr(mem.as_mut_ptr()),
             width: display_width(AbapType::Char, len, 0),
+            conversion: None,
         }
     }
 
@@ -1599,6 +1600,7 @@ mod tests {
                 attrs: INPUT,
                 data: VarPtr(c),
                 width: 4,
+                conversion: None,
             },
             Field {
                 name: "ZI".into(),
@@ -1610,6 +1612,7 @@ mod tests {
                 attrs: INPUT,
                 data: VarPtr(i),
                 width: display_width(AbapType::Int, 4, 0),
+                conversion: None,
             },
             Field {
                 name: "ZD".into(),
@@ -1621,6 +1624,7 @@ mod tests {
                 attrs: INPUT,
                 data: VarPtr(d),
                 width: 10,
+                conversion: None,
             },
         ];
         h.install(dynpro(

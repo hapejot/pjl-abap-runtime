@@ -8,6 +8,7 @@ use crate::dynpro::{
     GuiStatus, Phase, TableControl, ValueRequest,
 };
 use crate::lower::{Ir, ModuleDef, ScreenOp, Stmt, Target, Ty};
+use abap_rt::output::Conversion;
 
 /// Kennung der Ablaufphase für `abap_rt_screen_module`: 0 PBO, 1 PAI.
 fn phase_code(phase: Phase) -> u32 {
@@ -203,14 +204,15 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Typ und Speicherort eines Dynpro-Feldes. Ein Name ohne `-` ist eine Programmvariable. `struktur-komponente`
-    /// ist die Komponente einer globalen Struktur: Adresse per GEP auf das Layout der Struktur (Spec 8.2).
+    /// Typ, Speicherort und eingebaute Konvertierung eines Dynpro-Feldes. Ein Name ohne `-` ist eine
+    /// Programmvariable. `struktur-komponente` ist die Komponente einer globalen Struktur: Adresse per GEP auf das
+    /// Layout der Struktur (Spec 8.2). Die Konvertierung (ALPHA, DATUM) wie bei WRITE, siehe `Conversion::abi_code`.
     fn field_binding(
         &self,
         ir: &Ir,
         name: &str,
         line: usize,
-    ) -> CResult<(FieldType, PointerValue<'ctx>)> {
+    ) -> CResult<(FieldType, PointerValue<'ctx>, Option<Conversion>)> {
         let key = name.to_lowercase();
         // Variable mit Klassenroutine: das Feld zeigt den Anzeigepuffer (c, Feldlänge), siehe `conversion_modules`
         if let Some(cv) = ir.class_variables.iter().find(|v| v.name == key) {
@@ -223,13 +225,15 @@ impl<'ctx> Codegen<'ctx> {
             return Ok((
                 FieldType::Char(len),
                 self.global_ptr(&display_name(&key), line)?,
+                None,
             ));
         }
         let Some((base, _)) = key.split_once('-') else {
             let Some(ty) = ir.field_types.get(&key).copied() else {
                 return err(line, format!("Field '{name}' is not declared"));
             };
-            return Ok((ty, self.global_ptr(&key, line)?));
+            let conversion = ir.field_conversions.get(&key).copied();
+            return Ok((ty, self.global_ptr(&key, line)?, conversion));
         };
         let (idx, comp, ty) = match crate::dynpro::component(ir, name) {
             Ok(found) => found,
@@ -241,7 +245,13 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_struct_gep(st, base_ptr, comp as u32, "dynp_comp"),
         )?;
-        Ok((ty, fp))
+        let conversion = ir
+            .struct_field_conversions
+            .get(&idx)
+            .and_then(|v| v.get(comp))
+            .copied()
+            .flatten();
+        Ok((ty, fp, conversion))
     }
 
     /// Ein Dynpro: Kopf, Elemente in Dateireihenfolge, Ablauflogik, Ende.
@@ -279,14 +289,16 @@ impl<'ctx> Codegen<'ctx> {
                         ],
                     )?;
                 }
-                ElementKind::Field { name, attrs } => {
-                    let (ty, data) = self.field_binding(ir, name, el.line)?;
+                ElementKind::Field { name, attrs, width } => {
+                    let (ty, data, conversion) = self.field_binding(ir, name, el.line)?;
                     let (Some(code), Some(length)) = (ty.abi_code(), ty.abi_length()) else {
                         return err(
                             el.line,
                             format!("Type of dynpro field '{name}' is not supported"),
                         );
                     };
+                    // WIDTH 0: die Breite kommt aus dem Typ (Laufzeit)
+                    let width = width.unwrap_or(0) as u32;
                     self.call_void(
                         self.rt.screen_field,
                         &[
@@ -299,6 +311,8 @@ impl<'ctx> Codegen<'ctx> {
                             self.u32c(length as u32).into(),
                             self.u32c(ty.abi_decimals() as u32).into(),
                             self.u32c(attrs.bits()).into(),
+                            self.u32c(width).into(),
+                            self.u32c(Conversion::abi_code(conversion)).into(),
                         ],
                     )?;
                 }
@@ -529,7 +543,7 @@ impl<'ctx> Codegen<'ctx> {
                     ),
                 );
             }
-            let (ty, data) = self.field_binding(ir, &col.component, col.line)?;
+            let (ty, data, conversion) = self.field_binding(ir, &col.component, col.line)?;
             let (Some(code), Some(length)) = (ty.abi_code(), ty.abi_length()) else {
                 return err(
                     col.line,
@@ -553,6 +567,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.u32c(length as u32).into(),
                     self.u32c(ty.abi_decimals() as u32).into(),
                     self.u32c(col.attrs.bits()).into(),
+                    self.u32c(Conversion::abi_code(conversion)).into(),
                 ],
             )?;
         }

@@ -1,0 +1,24 @@
+* WIDTH im Dynpro: ZS-NR (ALPHA) wird auf 4 Zeichen gekürzt, ZS-DAT (DATUM) braucht seine volle Breite 10,
+* ZC (ALPHA) nimmt nur 4 Zeichen Eingabe und wird mit ALPHA auf 10 Stellen aufgefüllt.
+DYNPRO 0100
+  SIZE 20 80
+  TITLE 'Breite'
+
+  TEXT 2 2 'Nummer'
+  FIELD ZS-NR 2 24 WIDTH 4 OUTPUT
+  TEXT 3 2 'Datum'
+  FIELD ZS-DAT 3 24 WIDTH 12 OUTPUT
+  TEXT 4 2 'Eingabe'
+  FIELD ZC 4 24 WIDTH 4 INPUT
+
+  FLOW
+    PROCESS BEFORE OUTPUT
+      MODULE STATUS_0100
+    PROCESS AFTER INPUT
+      MODULE USER_COMMAND_0100
+  ENDFLOW
+ENDDYNPRO
+
+GUISTATUS STATUS_0100
+  FKEY F3 'Back' CODE BACK TYPE B
+ENDGUISTATUS

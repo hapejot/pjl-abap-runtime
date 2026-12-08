@@ -787,6 +787,11 @@ pub struct Ir {
     /// Dynpro-Typen der Komponenten einer Struktur (Index in `structs`), in Komponentenreihenfolge.
     /// Fehlt eine Struktur, ist ihr Typ dem Dynpro nicht bekannt.
     pub struct_field_types: HashMap<usize, Vec<FieldType>>,
+    /// Eingebaute Konvertierungsroutine (ALPHA, DATUM) je globaler Variable (Kleinschreibung), für Dynpro-Felder.
+    pub field_conversions: HashMap<String, Conversion>,
+    /// Eingebaute Konvertierungsroutinen der Komponenten je Struktur, in Komponentenreihenfolge (siehe
+    /// `struct_field_types`).
+    pub struct_field_conversions: HashMap<usize, Vec<Option<Conversion>>>,
     /// Verweise auf Dynpros und GUI-Status aus den Anweisungen des Programms
     pub screen_refs: Vec<ScreenRef>,
     /// Inhalt der `.dynp`-Datei; `None`, wenn keine Datei gehört. Wird nach der Prüfung gesetzt.
