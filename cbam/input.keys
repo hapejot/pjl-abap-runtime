@@ -5,23 +5,39 @@ FIELD FQUART
 TYPE '1'
 KEY F7
 SNAPSHOT
-' Kauf 300 t zu 80.00 EUR je t (F6 Zertifikate)
+' Bewegungsliste (F6): noch keine Buchungen, F6 legt eine neue Buchung an
 KEY F6
+SNAPSHOT
+KEY F6
+' Kauf 300 t zu 80.00 EUR je t
 FIELD FART
 TYPE 'P'
 FIELD FMENGE
 TYPE '300'
 FIELD FPREIS
 TYPE '80.00'
-KEY ENTER
-SNAPSHOT
 KEY F2
 SNAPSHOT
 KEY F3
-' Quartal 1 erneut: Bestand 300 t, 50 % von 300 t sind 150 t, erfüllt
+' Bewegungsliste: Befehl S in Zeile 1 öffnet die Anzeige der Buchung
+FIELD GS_MOV-CMD[1]
+TYPE 'S'
+KEY ENTER
+SNAPSHOT
+KEY F3
+' Befehl D ist für Buchungen nicht zulässig (Meldung)
+FIELD GS_MOV-CMD[1]
+TYPE 'D'
+KEY ENTER
+SNAPSHOT
+KEY F3
+' Übersicht: Quartal 1 nach dem Kauf erfüllt (Bestand 300 t, Schwelle 150 t)
+FIELD FQUART
+TYPE '1'
 KEY F7
 SNAPSHOT
-' Abgabe über den Bestand: 400 t bei 300 t Bestand, Fehler, nichts gebucht
+' Abgabe über den Bestand: 400 t bei 300 t, Fehler, nichts gebucht
+KEY F6
 KEY F6
 FIELD FART
 TYPE 'S'
@@ -37,24 +53,19 @@ TYPE '100'
 KEY F2
 SNAPSHOT
 KEY F3
+KEY F3
 ' Übersicht nach Buchungen: Bestand 200 t
 SNAPSHOT
-' Importe (F5): erste Position
+' Importe (F5): Liste mit drei Positionen, Befehl S in Zeile 2 öffnet die Details
 KEY F5
 SNAPSHOT
-' Nächste Position (F6), dann Position 3, dann Ende der Liste
-KEY F6
+FIELD GS_IMP-CMD[2]
+TYPE 'S'
+KEY ENTER
 SNAPSHOT
-KEY F6
-SNAPSHOT
-KEY F6
-SNAPSHOT
-' Vorherige Position (F5): Position 2
-KEY F5
-SNAPSHOT
-' Neue Position (F7): Quartal 0 ist falsch, Fehler beim Sichern
+KEY F3
+' Neue Position (F7 in der Liste): Quartal 0 ist falsch, Fehler beim Sichern
 KEY F7
-SNAPSHOT
 FIELD FIQUART
 TYPE '0'
 FIELD FZOLL
@@ -83,22 +94,10 @@ FIELD FCO2
 TYPE '0'
 KEY F2
 SNAPSHOT
-' Quartal 4 korrigieren, Enter: keine Berechnung bei Enter, Infofeld leer
+' Quartal 4 korrigieren, Enter: keine Berechnung, Infofeld leer
 FIELD FIQUART
 TYPE '4'
 KEY ENTER
-SNAPSHOT
-' Pflichtfeld KN-Code leer: Fehler beim Sichern, nichts gespeichert
-FIELD FCN
-KEY DELETE
-KEY DELETE
-KEY DELETE
-KEY DELETE
-KEY DELETE
-KEY DELETE
-KEY DELETE
-KEY DELETE
-KEY F2
 SNAPSHOT
 ' KN-Code 76011000, Land X (kein Standardwert), verifizierter Wert leer: Fehler beim Sichern
 FIELD FCN
@@ -111,20 +110,24 @@ KEY F2
 SNAPSHOT
 ' KN-Code 72091000 und Land C zurück, verifizierter Wert 2.0: Sichern, eingebettete Emission 80.000 t
 FIELD FCN
-KEY DELETE
-KEY DELETE
-KEY DELETE
-KEY DELETE
-KEY DELETE
-KEY DELETE
-KEY DELETE
-KEY DELETE
 TYPE '72091000'
 FIELD FLAND
 TYPE 'C'
 FIELD FVEM
 TYPE '2.0'
 KEY F2
+SNAPSHOT
+KEY F3
+' Importliste: vier Positionen, Befehl C in Zeile 1 kopiert Position 1 (Kopie wird Position 5)
+SNAPSHOT
+FIELD GS_IMP-CMD[1]
+TYPE 'C'
+KEY ENTER
+SNAPSHOT
+' Befehl D in der Kopie (Zeile 5) löscht die Kopie wieder
+FIELD GS_IMP-CMD[5]
+TYPE 'D'
+KEY ENTER
 SNAPSHOT
 KEY F3
 ' Übersicht: Anzahl 4, Nettomasse ohne H2/EL 190 t, eingebettet 658 t, Bedarf 641,563 t

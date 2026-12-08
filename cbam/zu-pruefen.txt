@@ -73,3 +73,10 @@ Festlegungen ohne Bestätigung:
     Bestand mit Fehler, Abgabe 100 t danach Bestand 200 t, Kaufbetrag 24000.00, neue Position eingebettet 80.000,
     danach 4 Importe, Nettomasse 190.000, Bedarf 641.563. Berichtsjahr leer: Abweichung, siehe Punkt 11.
     expected_screen.txt (23 Abzüge) ist der alte Stand, unverändert. expected.txt fehlt (keine stdout-Ausgabe).
+
+20. Listen mit Tabellenkontrolle (Festlegungen der Umstellung, nicht vom Nutzer bestätigt):
+    - Bewegungen werden nicht gelöscht (Befehl D wird abgelehnt). Ein Journal ändert man nicht. Gegenvorschlag: Storno-Buchung.
+    - Befehl C in der Bewegungsliste bucht eine neue Bewegung mit gleicher Art, Menge und Preis (Prüfung wie bei Buchung).
+    - Befehl D in der Importliste löscht die Position sofort. Vorher werden alle Zeilen der Liste gesichert.
+    - Befehl C in der Importliste kopiert die Felder; Verifikations- und CO2-Nachweis bleiben leer.
+    - Sektor, Herkunftsland und Lieferant stehen nicht in der Liste (Platz 80 Zeichen), sondern im Detail.

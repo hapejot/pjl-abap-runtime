@@ -12,7 +12,8 @@ mit der Rechnung. Das Berichtsjahr wird über die Konvertierungsklasse `ZCL_CBAM
 ## Dateien
 
 - `prog.abap`: Programm (`REPORT zcbam`), Schichten siehe unten
-- `prog.dynp`: Dynpros 0100 (Übersicht), 0200 (Importposition), 0300 (Bewegung), GUI-Status je Dynpro
+- `prog.dynp`: Dynpros 0100 (Übersicht), 0200 (Importliste, Tabellenkontrolle), 0210 (Importdetail), 0300 (Bewegungsliste,
+  Tabellenkontrolle), 0310 (Bewegung Anzeige), 0320 (neue Buchung), GUI-Status je Dynpro
 - `tabellen.tabdef`: Tabellenbeschreibung (Vorlage für `ddic/` und `db.sql`)
 - `ddic/`: DDIC-Objekte als abapGit-XML (Tabellen, Datenelemente, Domänen), frei erfunden
 - `db.sql`: Tabellen mit Schlüssel und Startdaten (frei erfundene Beispieldaten)
@@ -47,34 +48,49 @@ Das Programm läuft im Terminal (80 × 24). Es gibt keine WRITE-Ausgabe. Alle Me
 
 ## Bedienung
 
+Die Importe und Bewegungen stehen als Tabellenkontrolle (Liste) auf dem Bildschirm, ohne Blättern durch Datensätze.
+Jede Zeile hat die Spalte **Cmd** für einen Befehl (Eingabe in der Zeile, dann Enter):
+
+| Befehl | Importliste (0200) | Bewegungsliste (0300) |
+|---|---|---|
+| S | Details der Importposition (0210) | Anzeige der Bewegung (0310) |
+| D | Import löschen (sofort, mit Liste sichern vorher) | nicht zulässig (Buchungen bleiben im Journal) |
+| C | Import kopieren, neue Nummer, Emission wird neu berechnet | Bewegung als neue Buchung mit gleicher Art, Menge und Preis (Prüfung wie bei einer Buchung) |
+
 Übersicht (0100):
 
 | Taste | Funktion |
 |---|---|
 | Enter | Berichtsjahr übernehmen (Berichtsjahr leer: Meldung) |
 | F3 | Ende |
-| F5 | Importe: erste Importposition (Dynpro 0200), bei keinen Importen eine neue Position |
-| F6 | Zertifikate: Kauf, Abgabe oder Rückkauf (Dynpro 0300) |
+| F5 | Importliste (0200) |
+| F6 | Bewegungsliste (0300) |
 | F7 | Quartalsprüfung für das Quartal im Feld „Quartal (1 bis 4)“ |
 
-Importposition (0200):
+Importliste (0200):
 
 | Taste | Funktion |
 |---|---|
-| Enter | Eingaben übernehmen, keine Berechnung |
-| F2 | Sichern (neue Position oder Änderung). Hier wird die eingebettete Emission berechnet und gespeichert |
+| Enter | Eingaben der Zeilen übernehmen, noch nicht gesichert, keine Berechnung |
+| F2 | Liste sichern: alle Zeilen gehen über den Service (Emission wird neu berechnet). Fehler nennt die Zeile |
 | F3 | Zurück zur Übersicht |
-| F5 / F6 | vorherige / nächste Importposition (Reihenfolge nach Importnummer) |
-| F7 | neue Position (Felder leer) |
+| F7 | neue Position (Detailmaske 0210) |
 
-Bewegung (0300):
+Änderbar in der Liste: KN-Code, Nettomasse, verifizierter Wert je t. Sektor, Herkunftsland, Lieferant, Zolldokument,
+Datum, Benchmark, CBAM-Faktor und CO2-Preis stehen im Detail (S).
 
-| Taste | Funktion |
-|---|---|
-| F2 | Buchen |
-| F3 | Zurück zur Übersicht |
+Importdetail (0210): F2 Sichern, F3 Zurück zur Liste, F7 neue Position.
+
+Bewegungsliste (0300): F3 Zurück, F6 neue Buchung (0320).
+
+Neue Bewegung (0320): F2 Buchen, F3 Zurück zur Liste.
 
 Beträge und Mengen geben Sie mit `.` als Dezimaltrenner ein (z. B. `123.45`). Datum im Format `TT.MM.JJJJ`.
+
+Einschränkungen der Tabellenkontrolle (Stufe A, FR-017): Blättern mit Pfeil oder Bild ab/auf löst keine Eingabeprüfung aus.
+Ungesicherte Eingaben in der Liste gehen beim Blättern verloren. Vor dem Blättern mit Enter übernehmen und mit F2 sichern.
+Die Liste zeigt nur die Spalten, die auf 80 Zeichen passen.
+
 
 ## Schichten
 
@@ -119,6 +135,11 @@ Punkte stehen in `zu-pruefen.txt`.
 - **Nummern:** Importnummer und Bewegungsnummer sind die höchste vorhandene Nummer plus 1. Es gibt keinen Nummernkreis.
 - **Sichern** heißt in der Service-Schicht `save_import`. Die Berechnung der eingebetteten Emission ist dort (Festlegung des Nutzers:
   Berechnung nur beim Sichern).
+- **Liste sichern** (F2 in 0200) und jeder Befehl D oder C oder S in der Importliste sichern vorher alle Zeilen. Dadurch
+  arbeitet der Befehl auf gespeicherten Daten.
+- **Import löschen** (D) entfernt die Position sofort. Verknüpfte Bewegungen gibt es nicht, die Bewegungen sind getrennt.
+- **Bewegungen** werden nicht gelöscht (Journal). Der Befehl D in der Bewegungsliste wird abgelehnt.
+- **Kopie** (C) eines Imports übernimmt die Felder, die Nachweisnummern (Verifikation, CO2-Nachweis) bleiben leer.
 
 ## Workarounds
 
@@ -162,9 +183,9 @@ wurde dafür nicht geändert.
 ## Akzeptanzlauf
 
 `input.keys` deckt ab: Übersicht und Quartalsprüfung (vor und nach einer Kaufbuchung), Abgabe über dem Bestand (Fehler),
-Blättern über die Importe, neue Position mit Fehlerfällen (Quartal, Pflichtfeld, fehlender Standardwert beim Sichern),
-Berichtsjahr leer und 2025 ohne Importe. Die Erwartungswerte stehen in `zu-pruefen.txt`. Sobald der Lauf durchgeht, werden
-die Werte von Hand geprüft und danach `expected.txt` und `expected_screen.txt` abgelegt.
+Befehle S, C und D in der Importliste und Bewegungsliste, neue Position mit Fehlerfällen (Quartal, Pflichtfeld, fehlender
+Standardwert beim Sichern), Berichtsjahr leer und 2025 ohne Importe. Die Erwartungswerte stehen in `zu-pruefen.txt`.
+`expected_screen.txt` stammt noch vom alten Ablauf (vor den Tabellenkontrollen) und passt nicht mehr zu `input.keys`.
 
 Lauf (aus `cbam`, mit Umgebungsvariablen für das Skript und die Ausgabe, Datenbank vorher neu anlegen):
 

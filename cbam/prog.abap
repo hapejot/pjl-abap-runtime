@@ -10,8 +10,8 @@ REPORT zcbam.
 CONSTANTS c_bagatell_t TYPE i VALUE 50.
 CONSTANTS c_quartal_prozent TYPE i VALUE 50.
 
-* Maske: Zustand der Dynpros 0100 (Übersicht), 0200 (Importposition) und 0300 (Bewegung).
-* Die Dynpro-Felder (unten) sind nur die Brücke dorthin.
+* Maske: Zustand der Dynpros 0100 (Übersicht), 0210 (Importdetail), 0310 (Bewegung Anzeige) und 0320 (neue Buchung).
+* Die Listen 0200 (Importe) und 0300 (Bewegungen) arbeiten über die Zeilentabellen mt_imp und mt_mov des Views.
 TYPES: BEGIN OF ty_maske,
          jahr     TYPE ze_gjahr,
          anzahl   TYPE i,
@@ -42,8 +42,29 @@ TYPES: BEGIN OF ty_maske,
          menge    TYPE ze_qty,
          preis    TYPE ze_price,
          betrag   TYPE ze_amount,
+         bnr      TYPE ze_movement_id,
          info     TYPE c LENGTH 70,
        END OF ty_maske.
+
+* Zeile der Importliste (Tabellenkontrolle TC_IMP). Die Spalte cmd ist nur Eingabe und wird nicht gespeichert.
+TYPES: BEGIN OF ty_imp_row,
+         cmd    TYPE c LENGTH 3,
+         nr     TYPE ze_import_id,
+         cn     TYPE ze_cn_code,
+         netto  TYPE ze_net_mass_t,
+         vem    TYPE ze_verified_em_per_t,
+         emb    TYPE ze_embedded_em_t,
+       END OF ty_imp_row.
+
+* Zeile der Bewegungsliste (Tabellenkontrolle TC_MOV). Nur Anzeige, die Spalte cmd ist Eingabe.
+TYPES: BEGIN OF ty_mov_row,
+         cmd    TYPE c LENGTH 3,
+         nr     TYPE ze_movement_id,
+         art    TYPE ze_mvt_type,
+         menge  TYPE ze_qty,
+         preis  TYPE ze_price,
+         betrag TYPE ze_amount,
+       END OF ty_mov_row.
 
 * Konvertierung des Berichtsjahrs (Datenelement ZE_GJAHR, Domäne ZD_GJAHR, CONVEXIT = ZCL_CBAM_GJAHR).
 * output: intern 0000 wird als 0 angezeigt, sonst die Zahl ohne führende Nullen.
@@ -187,6 +208,9 @@ INTERFACE lif_dao_import.
   METHODS update
     IMPORTING is_import TYPE zcbam_import
     EXPORTING ev_ok TYPE c.
+  METHODS delete
+    IMPORTING iv_import_id TYPE ze_import_id
+    EXPORTING ev_ok TYPE c.
 ENDINTERFACE.
 
 INTERFACE lif_dao_defval.
@@ -255,6 +279,15 @@ CLASS lcl_dao_import_sql IMPLEMENTATION.
 
   METHOD lif_dao_import~update.
     UPDATE zcbam_import FROM is_import.
+    IF sy-subrc = 0.
+      ev_ok = 'X'.
+    ELSE.
+      ev_ok = ' '.
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD lif_dao_import~delete.
+    DELETE FROM zcbam_import WHERE import_id = @iv_import_id.
     IF sy-subrc = 0.
       ev_ok = 'X'.
     ELSE.
@@ -354,10 +387,19 @@ CLASS lcl_cbam_cert_manager DEFINITION.
       RAISING lcx_cbam.
     METHODS list_imports
       EXPORTING et_imports TYPE TABLE OF zcbam_import.
+    METHODS list_movements
+      EXPORTING et_movements TYPE TABLE OF zcbam_ledger.
     METHODS read_import
       IMPORTING iv_import_id TYPE ze_import_id
       EXPORTING es_import TYPE zcbam_import
                 ev_found TYPE c.
+    METHODS delete_import
+      IMPORTING iv_import_id TYPE ze_import_id
+      RAISING lcx_cbam.
+    METHODS copy_import
+      IMPORTING iv_import_id TYPE ze_import_id
+      EXPORTING ev_import_id TYPE ze_import_id
+      RAISING lcx_cbam.
     METHODS save_import
       IMPORTING is_import TYPE zcbam_import
                 iv_neu TYPE c
@@ -421,9 +463,61 @@ CLASS lcl_cbam_cert_manager IMPLEMENTATION.
     mo_import->read_all_for( EXPORTING iv_gjahr = mv_year IMPORTING et_imports = et_imports ).
   ENDMETHOD.
 
+  METHOD list_movements.
+    mo_ledger->read_all_for( EXPORTING iv_gjahr = mv_year IMPORTING et_movements = et_movements ).
+  ENDMETHOD.
+
   METHOD read_import.
     mo_import->read( EXPORTING iv_import_id = iv_import_id IMPORTING es_import = es_import ev_found = ev_found ).
   ENDMETHOD.
+
+* Import löschen. Die Position muss vorhanden sein.
+  METHOD delete_import.
+    DATA ls_imp TYPE zcbam_import.
+    DATA lv_found TYPE c LENGTH 1.
+    DATA lv_ok TYPE c LENGTH 1.
+    DATA lx TYPE REF TO lcx_cbam.
+    mo_import->read( EXPORTING iv_import_id = iv_import_id IMPORTING es_import = ls_imp ev_found = lv_found ).
+    IF lv_found = ' '.
+      CREATE OBJECT lx.
+      lx->mv_text = 'Import ist nicht mehr vorhanden.'.
+      RAISE EXCEPTION lx.
+    ENDIF.
+    mo_import->delete( EXPORTING iv_import_id = iv_import_id IMPORTING ev_ok = lv_ok ).
+    IF lv_ok = 'X'.
+      COMMIT WORK.
+    ELSE.
+      ROLLBACK WORK.
+      CREATE OBJECT lx.
+      lx->mv_text = 'Import konnte nicht gelöscht werden.'.
+      RAISE EXCEPTION lx.
+    ENDIF.
+  ENDMETHOD.
+
+* Kopie einer Importposition als neue Nummer. Die Eingebettete Emission wird wie beim Sichern neu berechnet.
+* Die Nachweisnummern (Verifikation, CO2-Nachweis) gehören zur Quelle und bleiben bei der Kopie leer.
+  METHOD copy_import.
+    DATA ls_imp TYPE zcbam_import.
+    DATA lv_found TYPE c LENGTH 1.
+    DATA lv_status TYPE c LENGTH 1.
+    DATA lx TYPE REF TO lcx_cbam.
+    mo_import->read( EXPORTING iv_import_id = iv_import_id IMPORTING es_import = ls_imp ev_found = lv_found ).
+    IF lv_found = ' '.
+      CREATE OBJECT lx.
+      lx->mv_text = 'Import ist nicht mehr vorhanden.'.
+      RAISE EXCEPTION lx.
+    ENDIF.
+    CLEAR ls_imp-verification_ref.
+    CLEAR ls_imp-carbon_price_proof.
+    save_import( EXPORTING is_import = ls_imp iv_neu = 'X'
+                 IMPORTING ev_status = lv_status ev_import_id = ev_import_id ).
+    IF lv_status <> 'O'.
+      CREATE OBJECT lx.
+      lx->mv_text = 'Import konnte nicht kopiert werden.'.
+      RAISE EXCEPTION lx.
+    ENDIF.
+  ENDMETHOD.
+
 
 * Eingebettete Emission je Import: verifizierter Wert mal Nettomasse, sonst Standardwert mal Nettomasse.
 * Fehlt beides, ist das eine Ausnahme (nicht still 0).
@@ -670,6 +764,9 @@ ENDCLASS.
 CLASS lcl_cbam_view DEFINITION.
   PUBLIC SECTION.
     DATA ms_maske TYPE ty_maske.
+* Zeilen der beiden Tabellenkontrollen. Die Dynpros kopieren sie in GT_IMP und GT_MOV (PBO).
+    DATA mt_imp TYPE TABLE OF ty_imp_row.
+    DATA mt_mov TYPE TABLE OF ty_mov_row.
 
     METHODS constructor
       IMPORTING io_service TYPE REF TO lcl_cbam_cert_manager.
@@ -679,26 +776,51 @@ CLASS lcl_cbam_view DEFINITION.
     METHODS handle_0100
       IMPORTING iv_ucomm TYPE c LENGTH 70
       RETURNING VALUE(rv_next) TYPE c.
+    METHODS load_imports.
+    METHODS load_movements.
+    METHODS put_import_row
+      IMPORTING iv_idx TYPE i
+                is_row TYPE ty_imp_row.
+    METHODS put_movement_row
+      IMPORTING iv_idx TYPE i
+                is_row TYPE ty_mov_row.
     METHODS handle_0200
+      IMPORTING iv_ucomm TYPE c LENGTH 70
+      RETURNING VALUE(rv_next) TYPE c.
+    METHODS handle_0210
       IMPORTING iv_ucomm TYPE c LENGTH 70.
     METHODS handle_0300
+      IMPORTING iv_ucomm TYPE c LENGTH 70
+      RETURNING VALUE(rv_next) TYPE c.
+    METHODS handle_0320
       IMPORTING iv_ucomm TYPE c LENGTH 70.
-    METHODS refresh_0300.
+    METHODS refresh_0320.
     METHODS clear_info.
   PRIVATE SECTION.
     DATA mo_service TYPE REF TO lcl_cbam_cert_manager.
     DATA mv_inew TYPE c LENGTH 1.
+* Ausstehender Befehl aus der Befehlsspalte (nur einer je Eingabe wird ausgeführt).
+    DATA mv_pend_n TYPE i.
+    DATA mv_pend_idx TYPE i.
+    DATA mv_pend_cmd TYPE c LENGTH 3.
 
+    METHODS note_cmd
+      IMPORTING iv_idx TYPE i
+                iv_cmd TYPE c LENGTH 3.
+    METHODS save_list
+      RETURNING VALUE(rv_ok) TYPE c.
+    METHODS run_import_cmd
+      RETURNING VALUE(rv_next) TYPE c.
+    METHODS run_movement_cmd
+      RETURNING VALUE(rv_next) TYPE c.
     METHODS open_imports.
     METHODS open_bewegung.
     METHODS show_import
       IMPORTING iv_import_id TYPE ze_import_id.
     METHODS new_import.
-    METHODS move_import
-      IMPORTING iv_step TYPE i.
-    METHODS save_import.
     METHODS maske_to_import
       EXPORTING es_imp TYPE zcbam_import.
+    METHODS save_import.
     METHODS buchen.
 ENDCLASS.
 
@@ -777,7 +899,7 @@ CLASS lcl_cbam_view IMPLEMENTATION.
           open_imports( ).
           rv_next = 'I'.
         WHEN 'ZERT'.
-          open_bewegung( ).
+          load_movements( ).
           rv_next = 'Z'.
         WHEN OTHERS.
           ms_maske-querg = ' '.
@@ -786,23 +908,230 @@ CLASS lcl_cbam_view IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD open_imports.
-    DATA lt_imp TYPE TABLE OF zcbam_import.
-    DATA ls_imp TYPE zcbam_import.
     DATA lv_n TYPE i.
-    DATA lv_id TYPE ze_import_id.
-    mo_service->list_imports( IMPORTING et_imports = lt_imp ).
-    DESCRIBE TABLE lt_imp LINES lv_n.
+    load_imports( ).
+    DESCRIBE TABLE mt_imp LINES lv_n.
     IF lv_n = 0.
-      new_import( ).
-      ms_maske-info = 'Noch keine Importe. Neue Position erfassen, dann F2 sichern.'.
+      ms_maske-info = 'Noch keine Importe. F7 legt eine neue Position an.'.
     ELSE.
-      LOOP AT lt_imp INTO ls_imp.
-        lv_id = ls_imp-import_id.
-        EXIT.
-      ENDLOOP.
-      show_import( lv_id ).
+      ms_maske-info = ' '.
     ENDIF.
   ENDMETHOD.
+
+* Importe des Berichtsjahrs in die Zeilen der Liste. Ungesicherte Eingaben der Liste gehen dabei verloren.
+  METHOD load_imports.
+    DATA lt_imp TYPE TABLE OF zcbam_import.
+    DATA ls_imp TYPE zcbam_import.
+    DATA ls_row TYPE ty_imp_row.
+    CLEAR mt_imp.
+    mo_service->list_imports( IMPORTING et_imports = lt_imp ).
+    LOOP AT lt_imp INTO ls_imp.
+      CLEAR ls_row.
+      ls_row-nr = ls_imp-import_id.
+      ls_row-cn = ls_imp-cn_code.
+      ls_row-netto = ls_imp-net_mass_t.
+      ls_row-vem = ls_imp-verified_em_per_t.
+      ls_row-emb = ls_imp-embedded_em_t.
+      APPEND ls_row TO mt_imp.
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD load_movements.
+    DATA lt_mov TYPE TABLE OF zcbam_ledger.
+    DATA ls_mov TYPE zcbam_ledger.
+    DATA ls_row TYPE ty_mov_row.
+    CLEAR mt_mov.
+    mo_service->list_movements( IMPORTING et_movements = lt_mov ).
+    LOOP AT lt_mov INTO ls_mov.
+      CLEAR ls_row.
+      ls_row-nr = ls_mov-movement_id.
+      ls_row-art = ls_mov-mvt_type.
+      ls_row-menge = ls_mov-qty.
+      ls_row-preis = ls_mov-price.
+      ls_row-betrag = ls_mov-amount.
+      APPEND ls_row TO mt_mov.
+    ENDLOOP.
+  ENDMETHOD.
+
+* Eine Zeile der Tabellenkontrolle nach der PAI-Schleife. Die Zeile ersetzt den Eintrag an Position iv_idx
+* (die Tabelle hat kein MODIFY, deshalb wird sie neu aufgebaut). Ein Befehl in der Spalte cmd wird vorgemerkt.
+  METHOD put_import_row.
+    DATA lt_neu TYPE TABLE OF ty_imp_row.
+    DATA ls_alt TYPE ty_imp_row.
+    DATA ls_neu TYPE ty_imp_row.
+    DATA lv_n TYPE i.
+    note_cmd( iv_idx = iv_idx iv_cmd = is_row-cmd ).
+    ls_neu = is_row.
+    CLEAR ls_neu-cmd.
+    lv_n = 0.
+    LOOP AT mt_imp INTO ls_alt.
+      lv_n = lv_n + 1.
+      IF lv_n = iv_idx.
+        APPEND ls_neu TO lt_neu.
+      ELSE.
+        APPEND ls_alt TO lt_neu.
+      ENDIF.
+    ENDLOOP.
+    mt_imp = lt_neu.
+  ENDMETHOD.
+
+  METHOD put_movement_row.
+    note_cmd( iv_idx = iv_idx iv_cmd = is_row-cmd ).
+  ENDMETHOD.
+
+  METHOD note_cmd.
+    IF iv_cmd <> ' '.
+      mv_pend_n = mv_pend_n + 1.
+      IF mv_pend_n = 1.
+        mv_pend_idx = iv_idx.
+        mv_pend_cmd = iv_cmd.
+      ENDIF.
+    ENDIF.
+  ENDMETHOD.
+
+* Alle Zeilen der Importliste sichern. Jede Zeile geht über den Service (Berechnung der eingebetteten Emission).
+* Bei einem Fehler stoppt die Schleife; die Meldung nennt die Zeile.
+  METHOD save_list.
+    DATA ls_row TYPE ty_imp_row.
+    DATA ls_imp TYPE zcbam_import.
+    DATA lv_found TYPE c LENGTH 1.
+    DATA lv_status TYPE c LENGTH 1.
+    DATA lv_idx TYPE i.
+    DATA lv_txt TYPE c LENGTH 4.
+    DATA lv_meld TYPE c LENGTH 70.
+    DATA lx TYPE REF TO lcx_cbam.
+    rv_ok = 'X'.
+    lv_idx = 0.
+    LOOP AT mt_imp INTO ls_row.
+      lv_idx = lv_idx + 1.
+      mo_service->read_import( EXPORTING iv_import_id = ls_row-nr IMPORTING es_import = ls_imp ev_found = lv_found ).
+      IF lv_found = ' '.
+        ms_maske-info = 'Import ist nicht mehr vorhanden.'.
+        rv_ok = ' '.
+        EXIT.
+      ENDIF.
+      ls_imp-cn_code = ls_row-cn.
+      ls_imp-net_mass_t = ls_row-netto.
+      ls_imp-verified_em_per_t = ls_row-vem.
+      TRY.
+          mo_service->save_import( EXPORTING is_import = ls_imp iv_neu = ' '
+                                   IMPORTING ev_status = lv_status ).
+          IF lv_status <> 'O'.
+            ms_maske-info = 'Import konnte nicht gespeichert werden.'.
+            rv_ok = ' '.
+            EXIT.
+          ENDIF.
+        CATCH lcx_cbam INTO lx.
+          lv_txt = lv_idx.
+          lv_meld = lx->mv_text.
+          CONCATENATE 'Zeile' lv_txt lv_meld INTO ms_maske-info.
+          rv_ok = ' '.
+          EXIT.
+      ENDTRY.
+    ENDLOOP.
+  ENDMETHOD.
+
+* Befehl aus der Spalte cmd der Importliste. S: Details, D: löschen, C: kopieren.
+* Vorher wird die Liste gesichert, damit der Befehl auf den gespeicherten Daten arbeitet.
+  METHOD run_import_cmd.
+    DATA ls_row TYPE ty_imp_row.
+    DATA lv_idx TYPE i.
+    DATA lv_n2 TYPE i.
+    DATA lv_cmd TYPE c LENGTH 3.
+    DATA lv_n TYPE i.
+    DATA lv_ok TYPE c LENGTH 1.
+    DATA lv_neu TYPE ze_import_id.
+    DATA lx TYPE REF TO lcx_cbam.
+    lv_idx = mv_pend_idx.
+    lv_cmd = mv_pend_cmd.
+    lv_n = mv_pend_n.
+    mv_pend_n = 0.
+    rv_next = ' '.
+    ms_maske-info = ' '.
+    IF lv_n > 1.
+      ms_maske-info = 'Nur ein Befehl je Eingabe. Der erste Befehl wurde ausgeführt.'.
+    ENDIF.
+    lv_ok = save_list( ).
+    IF lv_ok = 'X'.
+      lv_n2 = 0.
+      LOOP AT mt_imp INTO ls_row.
+        lv_n2 = lv_n2 + 1.
+        IF lv_n2 = lv_idx.
+          EXIT.
+        ENDIF.
+      ENDLOOP.
+      IF lv_cmd = 'S' OR lv_cmd = 's'.
+        show_import( ls_row-nr ).
+        rv_next = 'D'.
+      ELSEIF lv_cmd = 'D' OR lv_cmd = 'd'.
+        TRY.
+            mo_service->delete_import( iv_import_id = ls_row-nr ).
+            ms_maske-info = 'Import gelöscht.'.
+          CATCH lcx_cbam INTO lx.
+            ms_maske-info = lx->mv_text.
+        ENDTRY.
+        load_imports( ).
+      ELSEIF lv_cmd = 'C' OR lv_cmd = 'c'.
+        TRY.
+            mo_service->copy_import( EXPORTING iv_import_id = ls_row-nr IMPORTING ev_import_id = lv_neu ).
+            ms_maske-info = 'Import kopiert.'.
+          CATCH lcx_cbam INTO lx.
+            ms_maske-info = lx->mv_text.
+        ENDTRY.
+        load_imports( ).
+      ELSE.
+        ms_maske-info = 'Unbekannter Befehl. Zulässig: S, D, C.'.
+      ENDIF.
+    ENDIF.
+  ENDMETHOD.
+
+* Befehl aus der Spalte cmd der Bewegungsliste. S: Details, C: als neue Buchung kopieren.
+* Löschen ist nicht vorgesehen, Buchungen bleiben im Journal erhalten.
+  METHOD run_movement_cmd.
+    DATA ls_row TYPE ty_mov_row.
+    DATA lv_idx TYPE i.
+    DATA lv_n2 TYPE i.
+    DATA lv_cmd TYPE c LENGTH 3.
+    DATA lv_n TYPE i.
+    DATA lx TYPE REF TO lcx_cbam.
+    lv_idx = mv_pend_idx.
+    lv_cmd = mv_pend_cmd.
+    lv_n = mv_pend_n.
+    mv_pend_n = 0.
+    rv_next = ' '.
+    ms_maske-info = ' '.
+    IF lv_n > 1.
+      ms_maske-info = 'Nur ein Befehl je Eingabe. Der erste Befehl wurde ausgeführt.'.
+    ENDIF.
+    lv_n2 = 0.
+    LOOP AT mt_mov INTO ls_row.
+      lv_n2 = lv_n2 + 1.
+      IF lv_n2 = lv_idx.
+        EXIT.
+      ENDIF.
+    ENDLOOP.
+    IF lv_cmd = 'S' OR lv_cmd = 's'.
+      ms_maske-bnr = ls_row-nr.
+      ms_maske-art = ls_row-art.
+      ms_maske-menge = ls_row-menge.
+      ms_maske-preis = ls_row-preis.
+      ms_maske-betrag = ls_row-betrag.
+      rv_next = 'V'.
+    ELSEIF lv_cmd = 'C' OR lv_cmd = 'c'.
+      TRY.
+          mo_service->post_movement( iv_type = ls_row-art iv_qty = ls_row-menge iv_price = ls_row-preis ).
+          ms_maske-info = 'Bewegung als neue Buchung kopiert.'.
+        CATCH lcx_cbam INTO lx.
+          ms_maske-info = lx->mv_text.
+      ENDTRY.
+      load_movements( ).
+    ELSEIF lv_cmd = 'D' OR lv_cmd = 'd'.
+      ms_maske-info = 'Buchungen werden nicht gelöscht. Zulässig: S, C.'.
+    ELSE.
+      ms_maske-info = 'Unbekannter Befehl. Zulässig: S, C.'.
+    ENDIF.
+  ENDMETHOD.
+
 
 * Eine gespeicherte Importposition in die Maske holen.
   METHOD show_import.
@@ -852,45 +1181,6 @@ CLASS lcl_cbam_view IMPLEMENTATION.
 
 * Vorherige (iv_step < 0) oder nächste Position. Die Liste ist nach der Importnummer sortiert.
 * Bei einer neuen, noch nicht gesicherten Position geht F5 zur letzten Importposition.
-  METHOD move_import.
-    DATA lt_imp TYPE TABLE OF zcbam_import.
-    DATA ls_imp TYPE zcbam_import.
-    DATA lv_ziel TYPE ze_import_id.
-    DATA lv_found TYPE c LENGTH 1.
-    mo_service->list_imports( IMPORTING et_imports = lt_imp ).
-    lv_found = ' '.
-    IF mv_inew = 'X'.
-      IF iv_step < 0.
-        LOOP AT lt_imp INTO ls_imp.
-          lv_ziel = ls_imp-import_id.
-          lv_found = 'X'.
-        ENDLOOP.
-      ENDIF.
-    ELSE.
-      IF iv_step > 0.
-        LOOP AT lt_imp INTO ls_imp.
-          IF ls_imp-import_id > ms_maske-imp_id.
-            lv_ziel = ls_imp-import_id.
-            lv_found = 'X'.
-            EXIT.
-          ENDIF.
-        ENDLOOP.
-      ELSE.
-        LOOP AT lt_imp INTO ls_imp.
-          IF ls_imp-import_id < ms_maske-imp_id.
-            lv_ziel = ls_imp-import_id.
-            lv_found = 'X'.
-          ENDIF.
-        ENDLOOP.
-      ENDIF.
-    ENDIF.
-    IF lv_found = 'X'.
-      show_import( lv_ziel ).
-    ELSE.
-      ms_maske-info = 'Keine weitere Position in dieser Richtung.'.
-    ENDIF.
-  ENDMETHOD.
-
   METHOD maske_to_import.
     CLEAR es_imp.
     es_imp-import_id = ms_maske-imp_id.
@@ -933,15 +1223,37 @@ CLASS lcl_cbam_view IMPLEMENTATION.
     ENDTRY.
   ENDMETHOD.
 
+* Befehle der Importliste. Ein ausstehender Befehl hat Vorrang vor der Taste. Sonst F2 sichern, F7 neu.
   METHOD handle_0200.
+  DATA lv_ok TYPE c LENGTH 1.
+    rv_next = ' '.
+    ms_maske-info = ' '.
+    IF mv_pend_n > 0.
+      rv_next = run_import_cmd( ).
+    ELSE.
+      CASE iv_ucomm.
+        WHEN 'SAVE'.
+          lv_ok = save_list( ).
+          IF lv_ok = 'X'.
+            load_imports( ).
+            ms_maske-info = 'Liste gesichert.'.
+          ENDIF.
+        WHEN 'NEW'.
+          new_import( ).
+          ms_maske-info = 'Neue Position: Daten eingeben, dann F2 sichern.'.
+          rv_next = 'D'.
+        WHEN OTHERS.
+          ms_maske-info = ' '.
+      ENDCASE.
+    ENDIF.
+  ENDMETHOD.
+
+* Detailmaske einer Importposition (Dynpro 0210). Ohne Blättern: Rückkehr zur Liste mit F3.
+  METHOD handle_0210.
     ms_maske-info = ' '.
     CASE iv_ucomm.
       WHEN 'SAVE'.
         save_import( ).
-      WHEN 'PREV'.
-        move_import( -1 ).
-      WHEN 'NEXT'.
-        move_import( 1 ).
       WHEN 'NEW'.
         new_import( ).
         ms_maske-info = 'Neue Position: Daten eingeben, dann F2 sichern.'.
@@ -949,6 +1261,23 @@ CLASS lcl_cbam_view IMPLEMENTATION.
         " Enter: keine Berechnung. Die eingebettete Emission wird nur beim Sichern berechnet.
         ms_maske-info = ' '.
     ENDCASE.
+  ENDMETHOD.
+
+* Befehle der Bewegungsliste (Dynpro 0300). Liefert das nächste Dynpro: V Detail, B neue Buchung.
+  METHOD handle_0300.
+    rv_next = ' '.
+    ms_maske-info = ' '.
+    IF mv_pend_n > 0.
+      rv_next = run_movement_cmd( ).
+    ELSE.
+      CASE iv_ucomm.
+        WHEN 'NEW'.
+          open_bewegung( ).
+          rv_next = 'B'.
+        WHEN OTHERS.
+          ms_maske-info = ' '.
+      ENDCASE.
+    ENDIF.
   ENDMETHOD.
 
   METHOD open_bewegung.
@@ -959,12 +1288,12 @@ CLASS lcl_cbam_view IMPLEMENTATION.
     ms_maske-info = ' '.
   ENDMETHOD.
 
-  METHOD refresh_0300.
+  METHOD refresh_0320.
     ms_maske-best = mo_service->cert_balance( ).
     ms_maske-betrag = ms_maske-menge * ms_maske-preis.
   ENDMETHOD.
 
-  METHOD handle_0300.
+  METHOD handle_0320.
     ms_maske-info = ' '.
     CASE iv_ucomm.
       WHEN 'SAVE'.
@@ -1022,11 +1351,20 @@ DATA: fjahr     TYPE ze_gjahr,
       fmenge    TYPE ze_qty,
       fpreis    TYPE ze_price,
       fbetrag   TYPE ze_amount,
+      fbnr      TYPE ze_movement_id,
       finfo     TYPE c LENGTH 70.
 
 DATA ok_code TYPE c LENGTH 70.
 DATA gv_next TYPE c LENGTH 1.
 DATA gv_jahr TYPE ze_gjahr.
+DATA gv_idx TYPE i.
+* Arbeitstabellen der Tabellenkontrollen. Die PBO kopiert die Zeilen des Views hierhin.
+DATA gt_imp TYPE TABLE OF ty_imp_row.
+DATA gs_imp TYPE ty_imp_row.
+DATA gt_mov TYPE TABLE OF ty_mov_row.
+DATA gs_mov TYPE ty_mov_row.
+CONTROLS tc_imp TYPE TABLEVIEW USING SCREEN 0200.
+CONTROLS tc_mov TYPE TABLEVIEW USING SCREEN 0300.
 DATA go_dao_import TYPE REF TO lif_dao_import.
 DATA go_dao_defval TYPE REF TO lif_dao_defval.
 DATA go_dao_ledger TYPE REF TO lif_dao_ledger.
@@ -1077,6 +1415,7 @@ FORM to_dynpro.
   fmenge = go_view->ms_maske-menge.
   fpreis = go_view->ms_maske-preis.
   fbetrag = go_view->ms_maske-betrag.
+  fbnr = go_view->ms_maske-bnr.
   finfo = go_view->ms_maske-info.
 ENDFORM.
 
@@ -1131,35 +1470,50 @@ MODULE user_command_0100 INPUT.
 ENDMODULE.
 
 * ---------------------------------------------------------------
-* Dynpro 0200: Importposition
+* Dynpro 0200: Importliste (Tabellenkontrolle TC_IMP)
+* PBO kopiert die Zeilen des Views nach GT_IMP. PAI schreibt die Zeile zurück und merkt den Befehl vor.
 * ---------------------------------------------------------------
 MODULE status_0200 OUTPUT.
   SET PF-STATUS 'STATUS_0200'.
+  gt_imp = go_view->mt_imp.
   PERFORM to_dynpro.
+ENDMODULE.
+
+MODULE imp_pbo OUTPUT.
+  " Die Zeile steht in gs_imp und wird angezeigt.
+ENDMODULE.
+
+* Zeile der Tabellenkontrolle: absolute Zeile = SY-STEPL + TOP_LINE - 1 (1-basiert).
+MODULE imp_pai INPUT.
+  gv_idx = sy-stepl + tc_imp-top_line - 1.
+  go_view->put_import_row( iv_idx = gv_idx is_row = gs_imp ).
 ENDMODULE.
 
 MODULE user_command_0200 INPUT.
   ok_code = sy-ucomm.
   CLEAR sy-ucomm.
-  PERFORM from_dynpro.
   CASE ok_code.
     WHEN 'BACK'.
       LEAVE SCREEN.
     WHEN OTHERS.
-      go_view->handle_0200( ok_code ).
+      gv_next = go_view->handle_0200( ok_code ).
+      IF gv_next = 'D'.
+        CALL SCREEN 0210.
+        go_view->load_imports( ).
+        go_view->clear_info( ).
+      ENDIF.
   ENDCASE.
 ENDMODULE.
 
 * ---------------------------------------------------------------
-* Dynpro 0300: Zertifikatsbewegung
+* Dynpro 0210: Importposition im Detail
 * ---------------------------------------------------------------
-MODULE status_0300 OUTPUT.
-  SET PF-STATUS 'STATUS_0300'.
-  go_view->refresh_0300( ).
+MODULE status_0210 OUTPUT.
+  SET PF-STATUS 'STATUS_0210'.
   PERFORM to_dynpro.
 ENDMODULE.
 
-MODULE user_command_0300 INPUT.
+MODULE user_command_0210 INPUT.
   ok_code = sy-ucomm.
   CLEAR sy-ucomm.
   PERFORM from_dynpro.
@@ -1167,6 +1521,83 @@ MODULE user_command_0300 INPUT.
     WHEN 'BACK'.
       LEAVE SCREEN.
     WHEN OTHERS.
-      go_view->handle_0300( ok_code ).
+      go_view->handle_0210( ok_code ).
   ENDCASE.
 ENDMODULE.
+
+* ---------------------------------------------------------------
+* Dynpro 0300: Bewegungsliste (Tabellenkontrolle TC_MOV)
+* ---------------------------------------------------------------
+MODULE status_0300 OUTPUT.
+  SET PF-STATUS 'STATUS_0300'.
+  gt_mov = go_view->mt_mov.
+  PERFORM to_dynpro.
+ENDMODULE.
+
+MODULE mov_pbo OUTPUT.
+  " Die Zeile steht in gs_mov und wird angezeigt.
+ENDMODULE.
+
+MODULE mov_pai INPUT.
+  gv_idx = sy-stepl + tc_mov-top_line - 1.
+  go_view->put_movement_row( iv_idx = gv_idx is_row = gs_mov ).
+ENDMODULE.
+
+MODULE user_command_0300 INPUT.
+  ok_code = sy-ucomm.
+  CLEAR sy-ucomm.
+  CASE ok_code.
+    WHEN 'BACK'.
+      LEAVE SCREEN.
+    WHEN OTHERS.
+      gv_next = go_view->handle_0300( ok_code ).
+      IF gv_next = 'V'.
+        CALL SCREEN 0310.
+      ENDIF.
+      IF gv_next = 'B'.
+        CALL SCREEN 0320.
+      ENDIF.
+      IF gv_next = 'V' OR gv_next = 'B'.
+        go_view->load_movements( ).
+      ENDIF.
+  ENDCASE.
+ENDMODULE.
+
+* ---------------------------------------------------------------
+* Dynpro 0310: Bewegung im Detail (nur Anzeige)
+* ---------------------------------------------------------------
+MODULE status_0310 OUTPUT.
+  SET PF-STATUS 'STATUS_0310'.
+  PERFORM to_dynpro.
+ENDMODULE.
+
+MODULE user_command_0310 INPUT.
+  ok_code = sy-ucomm.
+  CLEAR sy-ucomm.
+  CASE ok_code.
+    WHEN 'BACK'.
+      LEAVE SCREEN.
+  ENDCASE.
+ENDMODULE.
+
+* ---------------------------------------------------------------
+* Dynpro 0320: neue Zertifikatsbewegung
+* ---------------------------------------------------------------
+MODULE status_0320 OUTPUT.
+  SET PF-STATUS 'STATUS_0320'.
+  go_view->refresh_0320( ).
+  PERFORM to_dynpro.
+ENDMODULE.
+
+MODULE user_command_0320 INPUT.
+  ok_code = sy-ucomm.
+  CLEAR sy-ucomm.
+  PERFORM from_dynpro.
+  CASE ok_code.
+    WHEN 'BACK'.
+      LEAVE SCREEN.
+    WHEN OTHERS.
+      go_view->handle_0320( ok_code ).
+  ENDCASE.
+ENDMODULE.
+

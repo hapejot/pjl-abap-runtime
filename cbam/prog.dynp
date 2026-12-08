@@ -37,9 +37,42 @@ DYNPRO 0100
   ENDFLOW
 ENDDYNPRO
 
-* Dynpro 0200: Importposition (Einzelposition mit Berechnung der eingebetteten Emission).
-* Felder, die im Dynpro fehlen (Nachweisnummer, Quelle, Status), setzt die Logik.
+* Dynpro 0200: Importliste als Tabellenkontrolle. Spalte Cmd: S Details, D löschen, C kopieren.
+* KN-Code, Nettomasse und verifizierter Wert sind in der Liste änderbar. Sektor, Land und die übrigen Felder
+* stehen im Detail (S). F2 sichert die Liste.
 DYNPRO 0200
+  SIZE 20 80
+  TITLE 'CBAM-Zertifikate: Importe'
+
+  TEXT 1 2 'Cmd: S Details, D löschen, C kopieren. Enter übernimmt, F2 sichert'
+  TABLECONTROL TC_IMP 3 2 ROWS 14
+    COLUMN GS_IMP-CMD WIDTH 3 HEADER 'Cmd' INPUT
+    COLUMN GS_IMP-NR WIDTH 11 HEADER 'Import-Nr' OUTPUT
+    COLUMN GS_IMP-CN WIDTH 8 HEADER 'KN-Code' INPUT
+    COLUMN GS_IMP-NETTO WIDTH 17 HEADER 'Netto (t)' INPUT
+    COLUMN GS_IMP-VEM WIDTH 17 HEADER 'Verif. EM je t' INPUT
+    COLUMN GS_IMP-EMB WIDTH 17 HEADER 'Eingebettet (t)' OUTPUT
+  ENDTABLECONTROL
+
+  FIELD FINFO 19 2 OUTPUT
+
+  FLOW
+    PROCESS BEFORE OUTPUT
+      MODULE STATUS_0200
+      LOOP AT GT_IMP INTO GS_IMP WITH CONTROL TC_IMP
+        MODULE IMP_PBO
+      ENDLOOP
+    PROCESS AFTER INPUT
+      LOOP AT GT_IMP
+        MODULE IMP_PAI
+      ENDLOOP
+      MODULE USER_COMMAND_0200
+  ENDFLOW
+ENDDYNPRO
+
+* Dynpro 0210: Importposition im Detail (Einzelposition mit Berechnung der eingebetteten Emission).
+* Felder, die im Dynpro fehlen (Nachweisnummer, Quelle, Status), setzt die Logik.
+DYNPRO 0210
   SIZE 20 80
   TITLE 'CBAM-Zertifikate: Importposition'
 
@@ -78,16 +111,73 @@ DYNPRO 0200
 
   FLOW
     PROCESS BEFORE OUTPUT
-      MODULE STATUS_0200
+      MODULE STATUS_0210
     PROCESS AFTER INPUT
-      MODULE USER_COMMAND_0200
+      MODULE USER_COMMAND_0210
   ENDFLOW
 ENDDYNPRO
 
-* Dynpro 0300: Zertifikatsbewegung (Kauf, Abgabe, Rückkauf). Buchung mit F2.
+* Dynpro 0300: Bewegungsliste als Tabellenkontrolle. Spalte Cmd: S Details, C als neue Buchung kopieren.
 DYNPRO 0300
   SIZE 20 80
-  TITLE 'CBAM-Zertifikate: Bewegung'
+  TITLE 'CBAM-Zertifikate: Bewegungen'
+
+  TEXT 1 2 'Cmd: S Details, C als neue Buchung kopieren. D ist nicht möglich'
+  TABLECONTROL TC_MOV 3 2 ROWS 14
+    COLUMN GS_MOV-CMD WIDTH 3 HEADER 'Cmd' INPUT
+    COLUMN GS_MOV-NR WIDTH 11 HEADER 'Bewegungs-Nr' OUTPUT
+    COLUMN GS_MOV-ART WIDTH 1 HEADER 'A' OUTPUT
+    COLUMN GS_MOV-MENGE WIDTH 17 HEADER 'Menge (t)' OUTPUT
+    COLUMN GS_MOV-PREIS WIDTH 17 HEADER 'Preis je t' OUTPUT
+    COLUMN GS_MOV-BETRAG WIDTH 21 HEADER 'Betrag (EUR)' OUTPUT
+  ENDTABLECONTROL
+
+  FIELD FINFO 19 2 OUTPUT
+
+  FLOW
+    PROCESS BEFORE OUTPUT
+      MODULE STATUS_0300
+      LOOP AT GT_MOV INTO GS_MOV WITH CONTROL TC_MOV
+        MODULE MOV_PBO
+      ENDLOOP
+    PROCESS AFTER INPUT
+      LOOP AT GT_MOV
+        MODULE MOV_PAI
+      ENDLOOP
+      MODULE USER_COMMAND_0300
+  ENDFLOW
+ENDDYNPRO
+
+* Dynpro 0310: Bewegung im Detail (nur Anzeige).
+DYNPRO 0310
+  SIZE 20 80
+  TITLE 'CBAM-Zertifikate: Bewegung (Anzeige)'
+
+  TEXT 1 2 'Bewegungs-Nr'
+  FIELD FBNR 1 32 OUTPUT
+  TEXT 2 2 'Art (P, S oder R)'
+  FIELD FART 2 32 OUTPUT
+  TEXT 4 2 'Menge (t)'
+  FIELD FMENGE 4 32 OUTPUT
+  TEXT 5 2 'Preis je t (EUR)'
+  FIELD FPREIS 5 32 OUTPUT
+  TEXT 6 2 'Betrag (EUR)'
+  FIELD FBETRAG 6 32 OUTPUT
+
+  FIELD FINFO 19 2 OUTPUT
+
+  FLOW
+    PROCESS BEFORE OUTPUT
+      MODULE STATUS_0310
+    PROCESS AFTER INPUT
+      MODULE USER_COMMAND_0310
+  ENDFLOW
+ENDDYNPRO
+
+* Dynpro 0320: neue Zertifikatsbewegung (Kauf, Abgabe, Rückkauf). Buchung mit F2.
+DYNPRO 0320
+  SIZE 20 80
+  TITLE 'CBAM-Zertifikate: Neue Bewegung'
 
   TEXT 1 2 'Art (P, S oder R)'
   FIELD FART 1 32 INPUT
@@ -107,28 +197,41 @@ DYNPRO 0300
 
   FLOW
     PROCESS BEFORE OUTPUT
-      MODULE STATUS_0300
+      MODULE STATUS_0320
     PROCESS AFTER INPUT
-      MODULE USER_COMMAND_0300
+      MODULE USER_COMMAND_0320
   ENDFLOW
 ENDDYNPRO
 
 GUISTATUS STATUS_0100
   FKEY F3 'Ende' CODE BACK TYPE B
   FKEY F5 'Importe' CODE IMPORTE
-  FKEY F6 'Zertifikate' CODE ZERT
+  FKEY F6 'Bewegungen' CODE ZERT
   FKEY F7 'Quartal prüfen' CODE QPRUEF
 ENDGUISTATUS
 
 GUISTATUS STATUS_0200
   FKEY F2 'Sichern' CODE SAVE
   FKEY F3 'Zurück' CODE BACK TYPE B
-  FKEY F5 '<Vorherige' CODE PREV
-  FKEY F6 'Nächste>' CODE NEXT
+  FKEY F7 'Neu' CODE NEW
+ENDGUISTATUS
+
+GUISTATUS STATUS_0210
+  FKEY F2 'Sichern' CODE SAVE
+  FKEY F3 'Zurück' CODE BACK TYPE B
   FKEY F7 'Neue Position' CODE NEW
 ENDGUISTATUS
 
 GUISTATUS STATUS_0300
+  FKEY F3 'Zurück' CODE BACK TYPE B
+  FKEY F6 'Neue Buchung' CODE NEW
+ENDGUISTATUS
+
+GUISTATUS STATUS_0310
+  FKEY F3 'Zurück' CODE BACK TYPE B
+ENDGUISTATUS
+
+GUISTATUS STATUS_0320
   FKEY F2 'Buchen' CODE SAVE
   FKEY F3 'Zurück' CODE BACK TYPE B
 ENDGUISTATUS
